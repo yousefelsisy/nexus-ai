@@ -1,0 +1,90 @@
+/* RTL Utilities */
+/* These utilities ensure proper RTL layout behavior for Arabic and other RTL languages */
+
+/* Text direction helpers */
+[dir="rtl"] {
+  direction: rtl;
+  text-align: right;
+}
+
+/* Flex row reversal for RTL */
+[dir="rtl"] .flex-row-reverse {
+  flex-direction: row-reverse;
+}
+
+[dir="rtl"] .flex-col-reverse {
+  flex-direction: column-reverse;
+}
+
+/* Transform helpers for RTL */
+[dir="rtl"] .transform-scale-x {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .mirror {
+  transform: scaleX(-1);
+}
+
+/* Margins and paddings - logical properties */
+[dir="rtl"] .m-start {
+  margin-inline-start: var(--spacing, 1rem);
+}
+
+[dir="rtl"] .m-end {
+  margin-inline-end: var(--spacing, 1rem);
+}
+
+[dir="rtl"] .p-start {
+  padding-inline-start: var(--spacing, 1rem);
+}
+
+[dir="rtl"] .p-end {
+  padding-inline-end: var(--spacing, 1rem);
+}
+
+/* Border radius helpers */
+[dir="rtl"] .border-start-radius {
+  border-start-start-radius: var(--radius);
+  border-end-start-radius: var(--radius);
+}
+
+[dir="rtl"] .border-end-radius {
+  border-start-end-radius: var(--radius);
+  border-end-end-radius: var(--radius);
+}
+
+/* Transform helpers - logical positions */
+[dir="rtl"] .float-start {
+  float: inline-start;
+}
+
+[dir="rtl"] .float-end {
+  float: inline-end;
+}
+
+/* Clear floats */
+[dir="rtl"] .clearfix::before,
+[dir="rtl"] .clearfix::after {
+  content: "";
+  display: table;
+}
+
+/* Table text alignment */
+[dir="rtl"] td,
+[dir="rtl"] th {
+  text-align: right;
+}
+
+/* SVG path mirroring */
+[dir="rtl"] svg path {
+  transform: scaleX(-1);
+}
+
+/* Arrow icons - flip horizontally in RTL */
+[dir="rtl"] .arrow-left {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .arrow-right {
+  transform: none;
+}

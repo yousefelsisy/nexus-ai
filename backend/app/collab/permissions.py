@@ -1,0 +1,240 @@
+"""Role-based permission matrix for company collaboration."""
+
+from enum import IntEnum
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import User
+from app.models.company import Company
+from app.models.membership import CompanyMembership, CompanyRole
+from app.errors import NotFoundError, PermissionDeniedError
+
+
+class RoleRank(IntEnum):
+    VIEWER = 1
+    MEMBER = 2
+    ADMIN = 3
+    OWNER = 4
+
+    @classmethod
+    def from_role(cls, role: str) -> "RoleRank":
+        try:
+            return cls[role.upper()]
+        except KeyError:
+            return cls.VIEWER
+
+
+# Permission matrix: minimum role required for each action
+# True means the role at that index or higher has permission
+
+# Read permissions
+CAN_READ = {
+    CompanyRole.VIEWER: True,
+    CompanyRole.MEMBER: True,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+# Write permissions for tasks/memory/office
+CAN_WRITE_TASKS = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: True,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+CAN_WRITE_MEMORY = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: True,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+CAN_WRITE_OFFICE = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: True,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+# Manage permissions (admin+)
+CAN_MANAGE_EMPLOYEES = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+CAN_MANAGE_TOOLS = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+CAN_MANAGE_BUDGETS = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+CAN_MANAGE_INVITES = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: True,
+    CompanyRole.OWNER: True,
+}
+
+# Owner-only permissions
+CAN_MANAGE_ADMINS = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: False,
+    CompanyRole.OWNER: True,
+}
+
+CAN_DELETE_COMPANY = {
+    CompanyRole.VIEWER: False,
+    CompanyRole.MEMBER: False,
+    CompanyRole.ADMIN: False,
+    CompanyRole.OWNER: True,
+}
+
+
+def has_permission(role: CompanyRole, permission_map: dict[CompanyRole, bool]) -> bool:
+    """Check if a role has a specific permission."""
+    return permission_map.get(role, False)
+
+
+async def get_membership(session: AsyncSession, company_id: str, user_id: str) -> Optional[CompanyMembership]:
+    """Get membership record for a user in a company."""
+    stmt = select(CompanyMembership).where(
+        CompanyMembership.company_id == company_id,
+        CompanyMembership.user_id == user_id
+    )
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
+async def get_user_role_in_company(session: AsyncSession, company_id: str, user_id: str) -> Optional[CompanyRole]:
+    """Get the effective role of a user in a company.
+
+    Owner of the company row counts as OWNER even without membership row (back-compat).
+    """
+    # Check if user is the company owner
+    company = await session.get(Company, company_id)
+    if company and company.owner_user_id == user_id:
+        return CompanyRole.OWNER
+
+    # Check membership
+    membership = await get_membership(session, company_id, user_id)
+    if membership:
+        return CompanyRole(membership.role)
+
+    return None
+
+
+async def require_company_role(
+    session: AsyncSession,
+    company_id: str,
+    user: User,
+    min_role: CompanyRole
+) -> CompanyMembership:
+    """Require that the user has at least the minimum role in the company.
+
+    Raises:
+        NotFoundError: If user is not a member (IDOR-safe per SEC-062)
+        PermissionDeniedError: If user has insufficient role
+    """
+    # Check if user is the company owner
+    company = await session.get(Company, company_id)
+    if company and company.owner_user_id == user.id:
+        # Create a pseudo-membership for owner
+        return CompanyMembership(
+            id="owner",
+            company_id=company_id,
+            user_id=user.id,
+            role=CompanyRole.OWNER.value,
+        )
+
+    membership = await get_membership(session, company_id, user.id)
+    if not membership:
+        # IDOR-safe: return 404 for non-members (don't leak company existence)
+        raise NotFoundError("Company not found")
+
+    user_role = CompanyRole(membership.role)
+    if RoleRank.from_role(user_role.value) < RoleRank.from_role(min_role.value):
+        raise PermissionDeniedError(f"Requires {min_role.value} role or higher")
+
+    return membership
+
+
+async def accessible_company_ids(session: AsyncSession, user_id: str) -> list[str]:
+    """Get all company IDs the user has access to (owned + member)."""
+    # Owned companies
+    owned_stmt = select(Company.id).where(Company.owner_user_id == user_id)
+    owned_result = await session.execute(owned_stmt)
+    owned_ids = [row[0] for row in owned_result.all()]
+
+    # Member companies
+    member_stmt = select(CompanyMembership.company_id).where(CompanyMembership.user_id == user_id)
+    member_result = await session.execute(member_stmt)
+    member_ids = [row[0] for row in member_result.all()]
+
+    # Combine and deduplicate
+    all_ids = list(set(owned_ids + member_ids))
+    return all_ids
+
+
+# Convenience functions for specific permissions
+async def can_read_company(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_READ)
+
+
+async def can_write_tasks(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_WRITE_TASKS)
+
+
+async def can_write_memory(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_WRITE_MEMORY)
+
+
+async def can_write_office(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_WRITE_OFFICE)
+
+
+async def can_manage_employees(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_MANAGE_EMPLOYEES)
+
+
+async def can_manage_tools(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_MANAGE_TOOLS)
+
+
+async def can_manage_budgets(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_MANAGE_BUDGETS)
+
+
+async def can_manage_invites(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_MANAGE_INVITES)
+
+
+async def can_manage_admins(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_MANAGE_ADMINS)
+
+
+async def can_delete_company(session: AsyncSession, company_id: str, user_id: str) -> bool:
+    role = await get_user_role_in_company(session, company_id, user_id)
+    return role is not None and has_permission(role, CAN_DELETE_COMPANY)

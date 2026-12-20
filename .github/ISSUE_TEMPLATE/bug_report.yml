@@ -1,0 +1,51 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please remove secrets, API keys, and personal
+        data from logs/screenshots. Security issues: see SECURITY.md instead.
+  - type: dropdown
+    id: run-mode
+    attributes:
+      label: How do you run NEXUS AI?
+      options:
+        - Dev mode (make dev)
+        - Desktop app (Linux AppImage/.deb)
+        - Desktop app (Windows)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      placeholder: "e.g. v0.1.0 or commit SHA"
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g. Ubuntu 24.04, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior (include redacted logs if useful)
+    validations:
+      required: true

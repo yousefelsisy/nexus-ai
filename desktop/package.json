@@ -1,0 +1,96 @@
+{
+  "name": "nexus-ai-desktop",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/lib.test.js",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33",
+    "electron-builder": "^25"
+  },
+  "dependencies": {
+    "electron-updater": "^6"
+  },
+  "build": {
+    "appId": "ai.nexus.desktop",
+    "productName": "NEXUS AI",
+    "files": [
+      "src/**/*",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend-dist",
+        "filter": [
+          "**/*",
+          "!**/*.map"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "executableName": "nexus-ai",
+      "artifactName": "NEXUS-AI-${version}-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "sidecar",
+          "to": "sidecar",
+          "filter": [
+            "nexus-backend"
+          ]
+        }
+      ],
+      "maintainer": "NEXUS AI contributors <nexus-ai@example.invalid>"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "sidecar",
+          "to": "sidecar",
+          "filter": [
+            "nexus-backend.exe"
+          ]
+        }
+      ]
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://example.invalid/nexus-updates"
+    },
+    "artifactName": "NEXUS-AI-${version}-${os}-${arch}.${ext}",
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NEXUS AI",
+      "artifactName": "NEXUS-AI-Setup-${version}.${ext}"
+    }
+  },
+  "author": {
+    "name": "NEXUS AI contributors"
+  },
+  "homepage": "https://github.com/yousefelsisy/nexus-ai",
+  "description": "NEXUS AI - virtual companies platform (local-first)"
+}

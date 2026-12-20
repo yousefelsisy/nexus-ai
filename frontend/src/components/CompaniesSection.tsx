@@ -1,0 +1,194 @@
+import { useState, useEffect } from 'react'
+import { notify } from './Toasts'
+import { friendlyError } from '../shared/errors'
+import {
+  listCompanies,
+  createCompany,
+  updateCompany,
+  archiveCompany,
+  CompanyPublic,
+} from '../api/companies'
+import { t } from '../i18n'
+import { SkeletonCards } from './uiStates'
+
+export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void } = {}) {
+  const [companies, setCompanies] = useState<CompanyPublic[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [showCreateForm, setShowCreateForm] = useState(false)
+  const [newCompanyName, setNewCompanyName] = useState('')
+  const [newCompanyDesc, setNewCompanyDesc] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editDesc, setEditDesc] = useState('')
+
+  useEffect(() => {
+    loadCompanies()
+  }, [])
+
+  const loadCompanies = async () => {
+    try {
+      setLoading(true)
+      const data = await listCompanies()
+      setCompanies(data)
+      setError(null)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل تحميل الشركات")))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleCreateCompany = async () => {
+    if (!newCompanyName.trim()) return
+
+    try {
+      const company = await createCompany(newCompanyName, newCompanyDesc)
+      notify('success', t("تم إنشاء الشركة"))
+      setCompanies([...companies, company])
+      setNewCompanyName('')
+      setNewCompanyDesc('')
+      setShowCreateForm(false)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل إنشاء الشركة")))
+    }
+  }
+
+  const handleUpdateCompany = async (id: string) => {
+    if (!editName.trim()) return
+
+    try {
+      const company = await updateCompany(id, { name: editName, description: editDesc })
+      setCompanies(companies.map(c => c.id === id ? company : c))
+      setEditingId(null)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل تحديث الشركة")))
+    }
+  }
+
+  const handleArchiveCompany = async (id: string) => {
+    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
+    try {
+      const company = await archiveCompany(id)
+      setCompanies(companies.filter(c => c.id !== id))
+    } catch (err) {
+      setError(friendlyError(err, t("فشل أرشفة الشركة")))
+    }
+  }
+
+  if (loading && companies.length === 0) {
+    return <SkeletonCards />
+  }
+
+  return (
+    <section className="section">
+      <div className="section-header">
+        <h2>{t("الشركات")}</h2>
+        <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
+          {showCreateForm ? t("إلغاء") : t("إنشاء شركة جديدة")}
+        </button>
+      </div>
+
+      {error && <div className="error-message">{error}</div>}
+
+      {showCreateForm && (
+        <div className="card">
+          <h3>{t("إنشاء شركة جديدة")}</h3>
+          <div className="form-group">
+            <label>{t("اسم الشركة")}</label>
+            <input
+              type="text"
+              value={newCompanyName}
+              onChange={(e) => setNewCompanyName(e.target.value)}
+              placeholder={t("اسم الشركة")}
+            />
+          </div>
+          <div className="form-group">
+            <label>{t("وصف الشركة")}</label>
+            <textarea
+              value={newCompanyDesc}
+              onChange={(e) => setNewCompanyDesc(e.target.value)}
+              placeholder={t("وصف اختياري")}
+              rows={3}
+            />
+          </div>
+          <button className="btn btn-primary" onClick={handleCreateCompany}>
+            {t("إنشاء")}
+          </button>
+        </div>
+      )}
+
+      {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}
+
+      {!loading && companies.length === 0 && (
+        <div className="empty-state">
+          <p>{t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
+        </div>
+      )}
+
+      {!loading && companies.length > 0 && (
+        <div className="companies-list">
+          {companies.map((company) => (
+            <div key={company.id} className="company-card">
+              {editingId === company.id ? (
+                <div className="company-edit-form">
+                  <div className="form-group">
+                    <input
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <textarea
+                      value={editDesc}
+                      onChange={(e) => setEditDesc(e.target.value)}
+                      rows={2}
+                    />
+                  </div>
+                  <div className="company-actions">
+                    <button className="btn btn-success" onClick={() => handleUpdateCompany(company.id)}>
+                      {t("حفظ")}
+                    </button>
+                    <button className="btn btn-secondary" onClick={() => setEditingId(null)}>
+                      {t("إلغاء")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="company-card-content">
+                  <div className="company-info">
+                    <h3>{company.name}</h3>
+                    {company.description && <p className="company-desc">{company.description}</p>}
+                    <span className={`status-badge status-${company.status}`}>{company.status === 'active' ? t("نشطة") : company.status}</span>
+                  </div>
+                  <div className="company-actions">
+                    <button className="btn btn-primary" onClick={() => onSelect?.(company.id)}>
+                      {t("فتح الشركة")}
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setEditingId(company.id)
+                        setEditName(company.name)
+                        setEditDesc(company.description || '')
+                      }}
+                    >
+                      {t("تعديل")}
+                    </button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={() => handleArchiveCompany(company.id)}
+                    >
+                      {t("أرشفة")}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

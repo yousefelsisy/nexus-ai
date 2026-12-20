@@ -1,0 +1,442 @@
+import structlog
+import json
+from datetime import datetime
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select, and_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import db
+from app.db import User
+from app.auth import get_current_user
+from app.errors import (
+    ErrorCodes,
+    NotFoundError,
+    ValidationError,
+    PermissionDeniedError,
+    error_response,
+)
+from app.models.company import Company
+from app.models.employee import Employee, EmployeeTaskScope
+from app.models.task import Task, TaskStatus
+from app.models.memory import Memory, MemoryScope
+from app.models.board_card import BoardCard, BoardType
+from app.collab.permissions import (
+    require_company_role,
+    get_user_role_in_company,
+    CompanyRole,
+)
+
+logger = structlog.get_logger()
+
+router = APIRouter(prefix="/boards", tags=["boards"])
+
+
+# --- Pydantic Models ---
+
+class BoardCardCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    board: str  # tasks/memory/hr
+    column: str
+    title: str
+    body: Optional[str] = None
+    task_id: Optional[str] = None
+    memory_id: Optional[str] = None
+    employee_id: Optional[str] = None
+    position: int = 0
+
+    @field_validator("board")
+    @classmethod
+    def validate_board(cls, v: str) -> str:
+        if v not in [BoardType.TASKS.value, BoardType.MEMORY.value, BoardType.HR.value]:
+            raise ValueError("Board must be one of: tasks, memory, hr")
+        return v
+
+
+class BoardCardUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    column: Optional[str] = None
+    title: Optional[str] = None
+    body: Optional[str] = None
+    position: Optional[int] = None
+
+
+class BoardCardPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    company_id: str
+    board: str
+    column: str
+    title: str
+    body: Optional[str] = None
+    task_id: Optional[str] = None
+    memory_id: Optional[str] = None
+    employee_id: Optional[str] = None
+    position: int
+    created_by_user_id: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class TaskBoardColumn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    column: str
+    title: str
+    cards: List[BoardCardPublic]
+
+
+class TaskBoardResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    columns: List[TaskBoardColumn]
+
+
+# Task status to column mapping
+TASK_STATUS_TO_COLUMN = {
+    TaskStatus.DRAFT.value: "planned",
+    TaskStatus.QUEUED.value: "planned",
+    TaskStatus.RUNNING.value: "in_progress",
+    TaskStatus.WAITING_FOR_APPROVAL.value: "in_progress",
+    TaskStatus.WAITING_FOR_INPUT.value: "in_progress",
+    TaskStatus.BLOCKED.value: "in_progress",
+    TaskStatus.COMPLETED.value: "done",
+    TaskStatus.FAILED.value: "done",
+    TaskStatus.CANCELLED.value: "done",
+}
+
+COLUMN_ORDER = ["planned", "in_progress", "done"]
+COLUMN_TITLES = {
+    "planned": "Planned",
+    "in_progress": "In Progress",
+    "done": "Done",
+}
+
+
+# --- Helper Functions ---
+
+async def get_board_card_in_company(
+    card_id: str, company_id: str
+) -> Optional[BoardCard]:
+    async with db.async_session_factory() as session:
+        stmt = select(BoardCard).where(
+            BoardCard.id == card_id,
+            BoardCard.company_id == company_id
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+
+# --- Endpoints ---
+
+@router.get("/{company_id}/tasks", response_model=TaskBoardResponse)
+async def get_task_board(
+    company_id: str,
+    user: User = Depends(get_current_user),
+):
+    """Get task board with real tasks grouped into columns + manual cards. Requires viewer+ role."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        company = await session.get(Company, company_id)
+        if not company:
+            raise NotFoundError("Company not found")
+
+        # Get all tasks for this company
+        task_stmt = select(Task).where(Task.company_id == company_id)
+        task_result = await session.execute(task_stmt)
+        tasks = task_result.scalars().all()
+
+        # Get manual board cards for tasks board
+        card_stmt = select(BoardCard).where(
+            BoardCard.company_id == company_id,
+            BoardCard.board == BoardType.TASKS.value
+        ).order_by(BoardCard.position)
+        card_result = await session.execute(card_stmt)
+        manual_cards = card_result.scalars().all()
+
+        # Group tasks by column
+        columns = {col: [] for col in COLUMN_ORDER}
+
+        # Add real tasks
+        for task in tasks:
+            column = TASK_STATUS_TO_COLUMN.get(task.status, "planned")
+            # Create a board card representation for the task
+            task_card = BoardCardPublic(
+                id=f"task_{task.id}",
+                company_id=company_id,
+                board=BoardType.TASKS.value,
+                column=column,
+                title=task.title,
+                body=task.prompt,
+                task_id=task.id,
+                memory_id=None,
+                employee_id=task.employee_id,
+                position=0,
+                created_by_user_id="",
+                created_at=task.created_at,
+                updated_at=task.updated_at,
+            )
+            columns[column].append(task_card)
+
+        # Add manual cards
+        for card in manual_cards:
+            if card.column in columns:
+                columns[card.column].append(BoardCardPublic.model_validate(card))
+
+        # Sort by position
+        for col in columns:
+            columns[col].sort(key=lambda c: c.position)
+
+        # Build response
+        board_columns = []
+        for col in COLUMN_ORDER:
+            board_columns.append(TaskBoardColumn(
+                column=col,
+                title=COLUMN_TITLES[col],
+                cards=columns[col],
+            ))
+
+        return TaskBoardResponse(columns=board_columns)
+
+
+@router.post("/{company_id}/cards", response_model=BoardCardPublic, status_code=status.HTTP_201_CREATED)
+async def create_board_card(
+    company_id: str,
+    card_in: BoardCardCreate,
+    user: User = Depends(get_current_user),
+):
+    """Create a manual board card. Requires member+ role."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        # Validate references
+        if card_in.task_id:
+            task = await session.get(Task, card_in.task_id)
+            if not task or task.company_id != company_id:
+                raise NotFoundError("Task not found in this company")
+
+        if card_in.memory_id:
+            memory = await session.get(Memory, card_in.memory_id)
+            if not memory or memory.company_id != company_id:
+                raise NotFoundError("Memory not found in this company")
+
+        if card_in.employee_id:
+            employee = await session.get(Employee, card_in.employee_id)
+            if not employee or employee.company_id != company_id:
+                raise NotFoundError("Employee not found in this company")
+
+        card = BoardCard(
+            company_id=company_id,
+            board=card_in.board,
+            column=card_in.column,
+            title=card_in.title,
+            body=card_in.body,
+            task_id=card_in.task_id,
+            memory_id=card_in.memory_id,
+            employee_id=card_in.employee_id,
+            position=card_in.position,
+            created_by_user_id=user.id,
+        )
+        session.add(card)
+        await session.commit()
+        await session.refresh(card)
+
+    logger.info("board_card_created", card_id=card.id, company_id=company_id, user_id=user.id)
+    return BoardCardPublic.model_validate(card)
+
+
+@router.patch("/{company_id}/cards/{card_id}", response_model=BoardCardPublic)
+async def update_board_card(
+    company_id: str,
+    card_id: str,
+    card_in: BoardCardUpdate,
+    user: User = Depends(get_current_user),
+):
+    """Update a manual board card. Requires member+ role."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        card = await get_board_card_in_company(card_id, company_id)
+        if not card:
+            raise NotFoundError("Board card not found")
+
+        # Only allow updates to manual cards (not task-generated)
+        if card.task_id is not None:
+            raise ValidationError("Cannot update task-generated cards. Update the task instead.")
+
+        if card_in.column is not None:
+            card.column = card_in.column
+        if card_in.title is not None:
+            card.title = card_in.title
+        if card_in.body is not None:
+            card.body = card_in.body
+        if card_in.position is not None:
+            card.position = card_in.position
+
+        session.add(card)
+        await session.commit()
+        await session.refresh(card)
+
+    logger.info("board_card_updated", card_id=card.id, user_id=user.id)
+    return BoardCardPublic.model_validate(card)
+
+
+@router.delete("/{company_id}/cards/{card_id}")
+async def delete_board_card(
+    company_id: str,
+    card_id: str,
+    user: User = Depends(get_current_user),
+):
+    """Delete a manual board card. Requires member+ role."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        card = await get_board_card_in_company(card_id, company_id)
+        if not card:
+            raise NotFoundError("Board card not found")
+
+        # Only allow deletion of manual cards
+        if card.task_id is not None:
+            raise ValidationError("Cannot delete task-generated cards. Archive the task instead.")
+
+        from sqlalchemy import delete
+        stmt = delete(BoardCard).where(BoardCard.id == card_id)
+        await session.execute(stmt)
+        await session.commit()
+
+    logger.info("board_card_deleted", card_id=card_id, user_id=user.id)
+    return {"message": "Board card deleted"}
+
+
+@router.get("/{company_id}/memory", response_model=List[BoardCardPublic])
+async def get_memory_board(
+    company_id: str,
+    employee_id: Optional[str] = Query(None, description="Filter memories by employee's memory_scopes"),
+    user: User = Depends(get_current_user),
+):
+    """Get memory board. With employee_id, filter by that employee's memory_scopes + own employee scope. Requires viewer+ role."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        company = await session.get(Company, company_id)
+        if not company:
+            raise NotFoundError("Company not found")
+
+        employee = None
+        if employee_id:
+            stmt = select(Employee).where(
+                Employee.id == employee_id,
+                Employee.company_id == company_id
+            )
+            employee = (await session.execute(stmt)).scalar_one_or_none()
+            if not employee:
+                raise NotFoundError("Employee not found in this company")
+
+        # Get manual memory board cards
+        card_stmt = select(BoardCard).where(
+            BoardCard.company_id == company_id,
+            BoardCard.board == BoardType.MEMORY.value
+        ).order_by(BoardCard.position)
+        card_result = await session.execute(card_stmt)
+        manual_cards = card_result.scalars().all()
+
+        # If no employee filter, return all company memories + manual cards
+        if not employee:
+            # Get all company-scope memories
+            mem_stmt = select(Memory).where(
+                Memory.company_id == company_id,
+                Memory.scope == MemoryScope.COMPANY.value
+            )
+            mem_result = await session.execute(mem_stmt)
+            company_memories = mem_result.scalars().all()
+
+            cards = [BoardCardPublic.model_validate(c) for c in manual_cards]
+            for mem in company_memories:
+                cards.append(BoardCardPublic(
+                    id=f"memory_{mem.id}",
+                    company_id=company_id,
+                    board=BoardType.MEMORY.value,
+                    column="company",
+                    title=mem.title,
+                    body=mem.content,
+                    task_id=None,
+                    memory_id=mem.id,
+                    employee_id=None,
+                    position=0,
+                    created_by_user_id=mem.owner_user_id or "",
+                    created_at=mem.created_at,
+                    updated_at=mem.updated_at,
+                ))
+            return cards
+
+        # Filter memories by employee's memory_scopes
+        try:
+            memory_scopes = json.loads(employee.memory_scopes)
+        except json.JSONDecodeError:
+            memory_scopes = ["company", "employee", "task"]
+
+        # Always include employee's own employee scope
+        if "employee" not in memory_scopes:
+            memory_scopes.append("employee")
+
+        # Build query based on scopes
+        scope_conditions = []
+        if "company" in memory_scopes:
+            scope_conditions.append(
+                and_(Memory.scope == MemoryScope.COMPANY.value, Memory.company_id == company_id)
+            )
+        if "employee" in memory_scopes:
+            scope_conditions.append(
+                and_(Memory.scope == MemoryScope.EMPLOYEE.value, Memory.employee_id == employee.id)
+            )
+        if "task" in memory_scopes:
+            scope_conditions.append(
+                and_(Memory.scope == MemoryScope.TASK.value, Memory.company_id == company_id)
+            )
+        if "user" in memory_scopes:
+            scope_conditions.append(
+                and_(Memory.scope == MemoryScope.USER.value, Memory.user_id == user.id)
+            )
+
+        if not scope_conditions:
+            # No valid scopes, return empty
+            return [BoardCardPublic.model_validate(c) for c in manual_cards]
+
+        from sqlalchemy import or_
+        mem_stmt = select(Memory).where(or_(*scope_conditions))
+        mem_result = await session.execute(mem_stmt)
+        filtered_memories = mem_result.scalars().all()
+
+        # Combine with manual cards
+        cards = [BoardCardPublic.model_validate(c) for c in manual_cards]
+        for mem in filtered_memories:
+            # Determine column based on scope
+            column = mem.scope
+            if column not in ["company", "employee", "task", "user"]:
+                column = "company"
+            cards.append(BoardCardPublic(
+                id=f"memory_{mem.id}",
+                company_id=company_id,
+                board=BoardType.MEMORY.value,
+                column=column,
+                title=mem.title,
+                body=mem.content,
+                task_id=None,
+                memory_id=mem.id,
+                employee_id=mem.employee_id,
+                position=0,
+                created_by_user_id=mem.owner_user_id or "",
+                created_at=mem.created_at,
+                updated_at=mem.updated_at,
+            ))
+
+        # Sort: pinned first, then by updated_at descending
+        cards.sort(key=lambda c: (not getattr(c, 'pinned', False), -(c.updated_at.timestamp() if c.updated_at else 0)))
+
+        return cards

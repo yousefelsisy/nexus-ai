@@ -1,0 +1,695 @@
+"""Tools API endpoints: manifests, grants, execution, audit log, MCP servers."""
+
+import json
+from datetime import datetime
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select, delete, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import db
+from app.db import User
+from app.auth import get_current_user
+from app.errors import NotFoundError, ValidationError
+from app.models.tool_grant import ToolGrant
+from app.models.mcp_server import McpServer
+from app.models.tool_execution import ToolExecution
+from app.models.company import Company
+from app.models.employee import Employee
+from app.tools.registry import ToolManifest, list_manifests, get_manifest
+from app.tools.execution import execute_tool
+from app.tools.mcp_client import discover_tools as mcp_discover_tools
+from app.collab.permissions import (
+    require_company_role,
+    accessible_company_ids,
+    can_manage_tools,
+    CompanyRole,
+)
+
+router = APIRouter(prefix="/tools", tags=["tools"])
+
+
+# ============================================================
+# Pydantic models
+# ============================================================
+
+class ToolManifestPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    name: str
+    description: str
+    parameters: dict
+    permissions: list[str]
+    risk: str
+    source: str
+
+
+class GrantCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    employee_id: str
+    tool_name: str
+    constraints: Optional[dict] = None
+
+    @field_validator("tool_name")
+    @classmethod
+    def validate_tool_name(cls, v: str) -> str:
+        # Built-in tools
+        if get_manifest(v):
+            return v
+        # MCP tools (namespaced: mcp.{server_name}.{tool_name})
+        if v.startswith("mcp."):
+            parts = v.split(".", 2)
+            if len(parts) >= 3:
+                return v
+            raise ValueError(f"Invalid MCP tool name: {v}")
+        raise ValueError(f"Unknown tool: {v}")
+
+
+class GrantPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    employee_id: str
+    company_id: str
+    owner_user_id: str
+    tool_name: str
+    constraints: Optional[str] = None
+    created_at: datetime
+
+
+class ExecuteRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    employee_id: str
+    tool_name: str
+    args: dict
+    task_id: Optional[str] = None
+
+
+class ExecuteResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    ok: bool
+    result: Optional[dict] = None
+    error: Optional[str] = None
+    execution_id: str
+    duration_ms: int
+
+
+class ExecutionPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    company_id: str
+    employee_id: str
+    task_id: Optional[str] = None
+    tool_name: str
+    args_json: str
+    result_json: Optional[str] = None
+    status: str
+    error: Optional[str] = None
+    duration_ms: int
+    created_at: datetime
+
+
+class McpServerCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    name: str
+    transport: str  # stdio | http
+    command: Optional[str] = None
+    args: Optional[list[str]] = None
+    url: Optional[str] = None
+    secret_ref: Optional[str] = None
+    employee_id: Optional[str] = None
+    discovered_tools: Optional[str] = None
+    health_status: str = "unknown"
+    last_checked_at: Optional[datetime] = None
+    has_secret: bool = False
+    secret_value: Optional[str] = None
+    employee_id: Optional[str] = None
+    enabled: bool = True
+
+    @field_validator("transport")
+    @classmethod
+    def validate_transport(cls, v: str) -> str:
+        if v not in ("stdio", "http"):
+            raise ValueError("Transport must be 'stdio' or 'http'")
+        return v
+
+
+class McpServerUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    name: Optional[str] = None
+    transport: Optional[str] = None
+    command: Optional[str] = None
+    args: Optional[list[str]] = None
+    url: Optional[str] = None
+    secret_ref: Optional[str] = None
+    secret_value: Optional[str] = None
+    employee_id: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class McpServerPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    company_id: str
+    owner_user_id: str
+    name: str
+    transport: str
+    command: Optional[str] = None
+    args: Optional[str] = None
+    url: Optional[str] = None
+    secret_ref: Optional[str] = None
+    employee_id: Optional[str] = None
+    discovered_tools: Optional[str] = None
+    health_status: str = "unknown"
+    last_checked_at: Optional[datetime] = None
+    has_secret: bool = False
+    enabled: bool
+    created_at: datetime
+
+
+def _mcp_public(server):
+    d={c.name:getattr(server,c.name) for c in server.__table__.columns}
+    d["has_secret"]=bool(server.secret_ref); d["secret_ref"]=None
+    return McpServerPublic(**d)
+
+# ============================================================
+# Helpers
+# ============================================================
+
+async def get_employee_in_company(employee_id: str, company_id: str) -> Optional[Employee]:
+    async with db.async_session_factory() as session:
+        stmt = select(Employee).where(
+            Employee.id == employee_id,
+            Employee.company_id == company_id
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+
+# ============================================================
+# Tool Manifests
+# ============================================================
+
+@router.get("", response_model=List[ToolManifestPublic])
+async def list_tools(
+    user: User = Depends(get_current_user),
+    employee_id: Optional[str] = Query(None, description="Filter MCP tools for this employee's grants"),
+):
+    """List all built-in tool manifests, optionally including discovered MCP tools."""
+    manifests = list_manifests()
+    result = [ToolManifestPublic(
+        name=m.name,
+        description=m.description,
+        parameters=m.parameters,
+        permissions=m.permissions,
+        risk=m.risk,
+        source=m.source,
+    ) for m in manifests]
+
+    # If employee_id provided, include discovered MCP tools for enabled servers
+    if employee_id:
+        async with db.async_session_factory() as session:
+            emp = await session.get(Employee, employee_id)
+            if emp is None:
+                raise NotFoundError("Employee not found")
+            await require_company_role(session, emp.company_id, user, CompanyRole.VIEWER)
+            # Get employee's grants
+            grant_stmt = select(ToolGrant).where(ToolGrant.employee_id == employee_id)
+            grants = (await session.execute(grant_stmt)).scalars().all()
+
+            # Find MCP grants
+            mcp_grant_tool_names = [g.tool_name for g in grants if g.tool_name.startswith("mcp.")]
+
+            # Get enabled MCP servers for the employee's company
+            if mcp_grant_tool_names:
+                server_names = set()
+                for tool_name in mcp_grant_tool_names:
+                    parts = tool_name.split(".", 2)
+                    if len(parts) >= 2:
+                        server_names.add(parts[1])
+
+                # Get servers
+                for server_name in server_names:
+                    server_stmt = select(McpServer).where(
+                        McpServer.name == server_name,
+                        McpServer.company_id == emp.company_id,
+                        McpServer.enabled == True,
+                    )
+                    server = (await session.execute(server_stmt)).scalars().first()
+                    if server:
+                        try:
+                            # Never execute MCP commands on a GET; use cache only.
+                            discovered = json.loads(server.discovered_tools) if getattr(server, "discovered_tools", None) else []
+                            for tool in discovered:
+                                tool_name_ns = f"mcp.{server_name}.{tool.get('name', '')}"
+                                # Check if employee has grant for this tool
+                                has_grant = any(g == tool_name_ns for g in mcp_grant_tool_names)
+                                if has_grant:
+                                    result.append(ToolManifestPublic(
+                                        name=tool_name_ns,
+                                        description=tool.get("description", ""),
+                                        parameters=tool.get("parameters", {}),
+                                        permissions=["mcp"],
+                                        risk="medium",  # Default risk for MCP tools
+                                        source="mcp",
+                                    ))
+                        except Exception:
+                            pass  # Skip unreachable servers
+
+    return result
+
+
+# ============================================================
+# MCP Server Tools Discovery
+# ============================================================
+
+class DiscoveredTool(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    name: str
+    description: str = ""
+    parameters: dict = {}
+    source: str = "mcp"
+
+
+class DiscoverResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    server_id: str
+    server_name: str
+    tools: List[DiscoveredTool]
+    error: Optional[str] = None
+
+
+@router.post("/mcp-servers/{server_id}/discover", response_model=DiscoverResponse)
+async def discover_mcp_tools(
+    server_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Discover tools from an MCP server. Requires admin+ (executes stdio command)."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(McpServer).where(
+            McpServer.id == server_id,
+            McpServer.company_id == company_id,
+        )
+        server = (await session.execute(stmt)).scalar_one_or_none()
+        if not server:
+            raise NotFoundError("MCP server not found")
+
+        if not server.enabled:
+            raise ValidationError("Cannot discover tools from disabled MCP server")
+
+        # Validate transport requirements
+        if server.transport == "stdio" and not server.command:
+            raise ValidationError("stdio transport requires 'command'")
+        if server.transport == "http" and not server.url:
+            raise ValidationError("http transport requires 'url'")
+
+        try:
+            from app.secret_store import retrieve_secret as _rs
+            discovered = await mcp_discover_tools(
+                server.command or "",
+                json.loads(server.args) if server.args else [],
+                server.transport,
+                server.url,
+                _rs(server.secret_ref) if server.secret_ref else None,
+                timeout=10.0,
+            )
+            server.discovered_tools=json.dumps(discovered); server.health_status="healthy"
+            server.last_checked_at=datetime.utcnow(); session.add(server); await session.commit()
+
+            tools = [DiscoveredTool(
+                name=f"mcp.{server.name}.{t.get('name', '')}",
+                description=t.get("description", ""),
+                parameters=t.get("parameters", {}),
+                source="mcp",
+            ) for t in discovered]
+
+            return DiscoverResponse(
+                server_id=server.id,
+                server_name=server.name,
+                tools=tools,
+            )
+
+        except Exception as e:
+            server.health_status="unhealthy"; server.last_checked_at=datetime.utcnow()
+            session.add(server); await session.commit()
+            return DiscoverResponse(
+                server_id=server.id,
+                server_name=server.name,
+                tools=[],
+                error=str(e),
+            )
+
+
+# ============================================================
+# Tool Grants
+# ============================================================
+
+@router.post("/grants", response_model=GrantPublic, status_code=status.HTTP_201_CREATED)
+async def create_grant(
+    grant_in: GrantCreate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Create a tool grant for an employee. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        employee = await get_employee_in_company(grant_in.employee_id, company_id)
+        if not employee:
+            raise NotFoundError("Employee not found")
+
+        # Check if grant already exists
+        stmt = select(ToolGrant).where(
+            ToolGrant.employee_id == grant_in.employee_id,
+            ToolGrant.tool_name == grant_in.tool_name,
+            ToolGrant.company_id == company_id,
+        )
+        existing = (await session.execute(stmt)).scalar_one_or_none()
+        if existing:
+            raise ValidationError(f"Grant for tool '{grant_in.tool_name}' already exists for this employee")
+
+        grant = ToolGrant(
+            company_id=company_id,
+            employee_id=grant_in.employee_id,
+            owner_user_id=user.id,
+            tool_name=grant_in.tool_name,
+            constraints=json.dumps(grant_in.constraints) if grant_in.constraints else None,
+        )
+        session.add(grant)
+        await session.commit()
+        await session.refresh(grant)
+
+    return GrantPublic.model_validate(grant)
+
+
+@router.get("/grants", response_model=List[GrantPublic])
+async def list_grants(
+    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    employee_id: Optional[str] = Query(None, description="Filter by employee"),
+    user: User = Depends(get_current_user),
+):
+    """List tool grants for a company, optionally filtered by employee. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        if company_id:
+            await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+            stmt = select(ToolGrant).where(ToolGrant.company_id == company_id)
+        else:
+            accessible = await accessible_company_ids(session, user.id)
+            if not accessible:
+                return []
+            stmt = select(ToolGrant).where(ToolGrant.company_id.in_(accessible))
+
+        if employee_id:
+            stmt = stmt.where(ToolGrant.employee_id == employee_id)
+        stmt = stmt.order_by(ToolGrant.created_at.desc())
+        result = await session.execute(stmt)
+        grants = result.scalars().all()
+
+    return [GrantPublic.model_validate(g) for g in grants]
+
+
+@router.delete("/grants/{grant_id}")
+async def delete_grant(
+    grant_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Delete a tool grant. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(ToolGrant).where(
+            ToolGrant.id == grant_id,
+            ToolGrant.company_id == company_id,
+        )
+        grant = (await session.execute(stmt)).scalar_one_or_none()
+        if not grant:
+            raise NotFoundError("Grant not found")
+
+        await session.delete(grant)
+        await session.commit()
+
+    return {"message": "Grant deleted"}
+
+
+# ============================================================
+# Tool Execution
+# ============================================================
+
+@router.post("/execute", response_model=ExecuteResponse)
+async def execute_tool_endpoint(
+    request: ExecuteRequest,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Execute a tool for an employee. Requires admin+ for manual execution."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        employee = await get_employee_in_company(request.employee_id, company_id)
+        if not employee:
+            raise NotFoundError("Employee not found")
+
+        # Validate task if provided
+        if request.task_id:
+            from app.models.task import Task
+            stmt = select(Task).where(
+                Task.id == request.task_id,
+                Task.company_id == company_id,
+                Task.employee_id == request.employee_id,
+            )
+            task = (await session.execute(stmt)).scalar_one_or_none()
+            if not task:
+                raise NotFoundError("Task not found")
+
+        result = await execute_tool(
+            session,
+            company_id=company_id,
+            employee_id=request.employee_id,
+            task_id=request.task_id,
+            tool_name=request.tool_name,
+            args=request.args,
+        )
+        await session.commit()
+
+    if not result["ok"]:
+        # Return 403 for permission denied
+        if "PermissionDenied" in result.get("error", ""):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=result["error"],
+            )
+
+    return ExecuteResponse(**result)
+
+
+# ============================================================
+# Tool Execution Audit Log
+# ============================================================
+
+@router.get("/executions", response_model=List[ExecutionPublic])
+async def list_executions(
+    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    employee_id: Optional[str] = Query(None, description="Filter by employee"),
+    limit: int = Query(100, ge=1, le=1000, description="Max results"),
+    user: User = Depends(get_current_user),
+):
+    """Get tool execution audit log, newest first. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        if company_id:
+            await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+            stmt = select(ToolExecution).where(ToolExecution.company_id == company_id)
+        else:
+            accessible = await accessible_company_ids(session, user.id)
+            if not accessible:
+                return []
+            stmt = select(ToolExecution).where(ToolExecution.company_id.in_(accessible))
+
+        if employee_id:
+            stmt = stmt.where(ToolExecution.employee_id == employee_id)
+        stmt = stmt.order_by(ToolExecution.created_at.desc()).limit(limit)
+        result = await session.execute(stmt)
+        executions = result.scalars().all()
+
+    return [ExecutionPublic.model_validate(e) for e in executions]
+
+
+# ============================================================
+# MCP Servers (store only; client in next batch)
+# ============================================================
+
+@router.post("/mcp-servers", response_model=McpServerPublic, status_code=status.HTTP_201_CREATED)
+async def create_mcp_server(
+    server_in: McpServerCreate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Create an MCP server configuration. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        # Validate transport-specific fields
+        if server_in.transport == "stdio" and not server_in.command:
+            raise ValidationError("stdio transport requires 'command'")
+        if server_in.transport == "http" and not server_in.url:
+            raise ValidationError("http transport requires 'url'")
+
+        if server_in.employee_id:
+            emp=await session.get(Employee, server_in.employee_id)
+            if not emp or emp.company_id!=company_id: raise NotFoundError("Employee not found")
+        secret_ref=server_in.secret_ref
+        if server_in.secret_value:
+            import uuid as _uuid
+            from app.secret_store import store_secret
+            secret_ref=f"mcp-{_uuid.uuid4()}"
+            store_secret(secret_ref, server_in.secret_value)
+        server = McpServer(
+            company_id=company_id,
+            owner_user_id=user.id,
+            name=server_in.name,
+            transport=server_in.transport,
+            command=server_in.command,
+            args=json.dumps(server_in.args) if server_in.args else None,
+            url=server_in.url,
+            secret_ref=secret_ref,
+            employee_id=server_in.employee_id,
+            enabled=server_in.enabled,
+        )
+        session.add(server)
+        await session.commit()
+        await session.refresh(server)
+
+    return _mcp_public(server)
+
+
+@router.get("/mcp-servers", response_model=List[McpServerPublic])
+async def list_mcp_servers(
+    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    employee_id: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+):
+    """List MCP servers for a company. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        if company_id:
+            await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+            stmt = select(McpServer).where(McpServer.company_id == company_id)
+        else:
+            accessible = await accessible_company_ids(session, user.id)
+            if not accessible:
+                return []
+            stmt = select(McpServer).where(McpServer.company_id.in_(accessible))
+
+        if employee_id:
+            stmt = stmt.where((McpServer.employee_id == employee_id) | (McpServer.employee_id.is_(None)))
+        stmt = stmt.order_by(McpServer.created_at.desc())
+        result = await session.execute(stmt)
+        servers = result.scalars().all()
+
+    return [_mcp_public(s) for s in servers]
+
+
+@router.get("/mcp-servers/{server_id}", response_model=McpServerPublic)
+async def get_mcp_server(
+    server_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get an MCP server by ID. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(McpServer).where(
+            McpServer.id == server_id,
+            McpServer.company_id == company_id,
+        )
+        server = (await session.execute(stmt)).scalar_one_or_none()
+        if not server:
+            raise NotFoundError("MCP server not found")
+
+    return _mcp_public(server)
+
+
+@router.patch("/mcp-servers/{server_id}", response_model=McpServerPublic)
+async def update_mcp_server(
+    server_id: str,
+    server_in: McpServerUpdate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Update an MCP server. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(McpServer).where(
+            McpServer.id == server_id,
+            McpServer.company_id == company_id,
+        )
+        server = (await session.execute(stmt)).scalar_one_or_none()
+        if not server:
+            raise NotFoundError("MCP server not found")
+
+        # Update fields
+        if server_in.name is not None:
+            server.name = server_in.name
+        if server_in.transport is not None:
+            server.transport = server_in.transport
+        if server_in.command is not None:
+            server.command = server_in.command
+        if server_in.args is not None:
+            server.args = json.dumps(server_in.args)
+        if server_in.url is not None:
+            server.url = server_in.url
+        if server_in.secret_ref is not None:
+            server.secret_ref = server_in.secret_ref
+        if server_in.secret_value:
+            import uuid as _uuid
+            from app.secret_store import store_secret
+            server.secret_ref=f"mcp-{_uuid.uuid4()}"; store_secret(server.secret_ref, server_in.secret_value)
+        if server_in.employee_id is not None:
+            server.employee_id = server_in.employee_id or None
+        if server_in.enabled is not None:
+            server.enabled = server_in.enabled
+
+        session.add(server)
+        await session.commit()
+        await session.refresh(server)
+
+    return _mcp_public(server)
+
+
+@router.delete("/mcp-servers/{server_id}")
+async def delete_mcp_server(
+    server_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Delete an MCP server. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(McpServer).where(
+            McpServer.id == server_id,
+            McpServer.company_id == company_id,
+        )
+        server = (await session.execute(stmt)).scalar_one_or_none()
+        if not server:
+            raise NotFoundError("MCP server not found")
+
+        await session.delete(server)
+        await session.commit()
+
+    return {"message": "MCP server deleted"}

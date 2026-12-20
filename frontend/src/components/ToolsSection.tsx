@@ -1,0 +1,553 @@
+import { useState, useEffect, useMemo } from 'react'
+import { notify } from './Toasts'
+import { friendlyError } from '../shared/errors'
+import {
+  listTools,
+  listGrants,
+  createGrant,
+  deleteGrant,
+  listExecutions,
+  listMcpServers,
+  createMcpServer,
+  deleteMcpServer,
+  discoverMcpServer,
+  ToolManifest,
+  GrantPublic,
+  GrantCreate,
+  ExecutionPublic,
+  McpServerPublic,
+  McpServerCreate,
+  DiscoverResponse,
+} from '../api/tools'
+import { listEmployees, EmployeePublic } from '../api/employees'
+import {t, formatDateTime, tDynamic } from '../i18n'
+
+interface ToolsSectionProps {
+  companyId: string
+}
+
+const RISK_LABELS: Record<string, string> = {
+  low: t("منخفض"),
+  medium: t("متوسط"),
+  high: t("عالي"),
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  success: t("ناجح"),
+  denied: t("مرفوض"),
+  error: t("خطأ"),
+  timeout: t("انتهت المهلة"),
+}
+
+const STATUS_CLASSES: Record<string, string> = {
+  success: 'status-completed',
+  denied: 'status-error',
+  error: 'status-error',
+  timeout: 'status-warning',
+}
+
+export function ToolsSection({ companyId }: ToolsSectionProps) {
+  const [tools, setTools] = useState<ToolManifest[]>([])
+  const [employees, setEmployees] = useState<EmployeePublic[]>([])
+  const [grants, setGrants] = useState<GrantPublic[]>([])
+  const [executions, setExecutions] = useState<ExecutionPublic[]>([])
+  const [mcpServers, setMcpServers] = useState<McpServerPublic[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  // Tool grants form state
+  const [showGrantForm, setShowGrantForm] = useState(false)
+  const [grantEmployeeId, setGrantEmployeeId] = useState('')
+  const [grantToolName, setGrantToolName] = useState('')
+  const [grantConstraints, setGrantConstraints] = useState('')
+  const [grantError, setGrantError] = useState<string | null>(null)
+
+  // MCP server form state
+  const [showMcpForm, setShowMcpForm] = useState(false)
+  const [mcpName, setMcpName] = useState('')
+  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http'>('stdio')
+  const [mcpCommand, setMcpCommand] = useState('')
+  const [mcpArgs, setMcpArgs] = useState('')
+  const [mcpUrl, setMcpUrl] = useState('')
+  const [mcpError, setMcpError] = useState<string | null>(null)
+
+  // MCP discover state
+  const [discoveredTools, setDiscoveredTools] = useState<{ serverId: string; tools: any[]; error: string | null } | null>(null)
+
+  const loadData = async () => {
+    try {
+      setLoading(true)
+      setError(null)
+      const [toolsData, employeesData, grantsData, executionsData, mcpServersData] = await Promise.all([
+        listTools(),
+        listEmployees(companyId),
+        listGrants(companyId),
+        listExecutions(companyId),
+        listMcpServers(companyId),
+      ])
+      setTools(toolsData)
+      setEmployees(employeesData)
+      setGrants(grantsData)
+      setExecutions(executionsData)
+      setMcpServers(mcpServersData)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل تحميل البيانات")))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [companyId])
+
+  const handleCreateGrant = async () => {
+    if (!grantEmployeeId || !grantToolName) {
+      setGrantError(t("اختر موظفاً وأداة"))
+      return
+    }
+
+    try {
+      setGrantError(null)
+      const constraints = grantConstraints.trim()
+        ? JSON.parse(grantConstraints)
+        : undefined
+      const grant = await createGrant(companyId, {
+        employee_id: grantEmployeeId,
+        tool_name: grantToolName,
+        constraints,
+      })
+      setGrants([grant, ...grants])
+      notify('success', t("تم منح الصلاحية"))
+      setShowGrantForm(false)
+      setGrantEmployeeId('')
+      setGrantToolName('')
+      setGrantConstraints('')
+    } catch (err) {
+      setGrantError(friendlyError(err, t("فشل إنشاء المنح")))
+    }
+  }
+
+  const handleDeleteGrant = async (grantId: string) => {
+    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
+    try {
+      await deleteGrant(companyId, grantId)
+      notify('success', t("تم سحب الصلاحية"))
+      setGrants(grants.filter(g => g.id !== grantId))
+    } catch (err) {
+      setError(friendlyError(err, t("فشل حذف المنح")))
+    }
+  }
+
+  const handleCreateMcpServer = async () => {
+    if (!mcpName || (mcpTransport === 'stdio' && !mcpCommand) || (mcpTransport === 'http' && !mcpUrl)) {
+      setMcpError(t("املأ جميع الحقول المطلوبة"))
+      return
+    }
+
+    try {
+      setMcpError(null)
+      const serverData: McpServerCreate = {
+        name: mcpName,
+        transport: mcpTransport,
+        enabled: true,
+      }
+      if (mcpTransport === 'stdio') {
+        serverData.command = mcpCommand
+        serverData.args = mcpArgs.trim() ? mcpArgs.split(',').map(s => s.trim()) : []
+      } else {
+        serverData.url = mcpUrl
+      }
+      const server = await createMcpServer(companyId, serverData)
+      setMcpServers([server, ...mcpServers])
+      setShowMcpForm(false)
+      setMcpName('')
+      setMcpCommand('')
+      setMcpArgs('')
+      setMcpUrl('')
+    } catch (err) {
+      setMcpError(friendlyError(err, t("فشل إنشاء خادم MCP")))
+    }
+  }
+
+  const handleDeleteMcpServer = async (serverId: string) => {
+    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
+    try {
+      await deleteMcpServer(companyId, serverId)
+      setMcpServers(mcpServers.filter(s => s.id !== serverId))
+    } catch (err) {
+      setError(friendlyError(err, t("فشل حذف خادم MCP")))
+    }
+  }
+
+  const handleDiscoverMcpServer = async (serverId: string) => {
+    try {
+      const result = await discoverMcpServer(companyId, serverId)
+      setDiscoveredTools({ serverId, tools: result.tools, error: result.error })
+    } catch (err) {
+      setDiscoveredTools({ serverId, tools: [], error: friendlyError(err, t("فشل اكتشاف الأدوات")) })
+    }
+  }
+
+  const closeDiscoveredTools = () => {
+    setDiscoveredTools(null)
+  }
+
+  const riskClass = (risk: string) => {
+    switch (risk) {
+      case 'low': return 'status-completed'
+      case 'medium': return 'status-warning'
+      case 'high': return 'status-error'
+      default: return 'status-unknown'
+    }
+  }
+
+  const statusClass = (status: string) => STATUS_CLASSES[status] || 'status-unknown'
+  const statusLabel = (status: string) => STATUS_LABELS[status] || status
+
+  const builtInTools = useMemo(() => tools.filter(t => t.source === 'builtin'), [tools])
+  const mcpTools = useMemo(() => tools.filter(t => t.source === 'mcp'), [tools])
+
+  if (loading && tools.length === 0) {
+    return <div className="section-loading">{t("جاري التحميل...")}</div>
+  }
+
+  return (
+    <section className="section">
+      <h2>{t("الأدوات")}</h2>
+      {error && <div className="error-message">{error}</div>}
+
+      {/* Tool List */}
+      <div className="card" style={{ marginBottom: 'var(--spacing-lg)', padding: 'var(--spacing-lg)' }}>
+        <h3>{t("الأدوات المتاحة")}</h3>
+        {builtInTools.length > 0 && (
+          <div>
+            <h4 style={{ marginBottom: 'var(--spacing-sm)', color: 'var(--color-text-secondary)' }}>{t("أدوات مدمجة")}</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+              {builtInTools.map((tool) => (
+                <div key={tool.name} className="tool-card" style={{ padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
+                    <div>
+                      <strong>{tool.name}</strong>
+                      <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
+                    </div>
+                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] || tool.risk}</span>
+                  </div>
+                  <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
+                  <details style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                    <summary>{t("المعاملات")}</summary>
+                    <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 'var(--spacing-xs)', background: 'var(--color-bg-secondary)', padding: 'var(--spacing-xs)', borderRadius: 'var(--border-radius)' }}>
+                      {JSON.stringify(tool.parameters, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {mcpTools.length > 0 && (
+          <div style={{ marginTop: 'var(--spacing-lg)' }}>
+            <h4 style={{ marginBottom: 'var(--spacing-sm)', color: 'var(--color-text-secondary)' }}>{t("أدوات MCP")}</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+              {mcpTools.map((tool) => (
+                <div key={tool.name} className="tool-card" style={{ padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
+                    <div>
+                      <strong>{tool.name}</strong>
+                      <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
+                    </div>
+                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] || tool.risk}</span>
+                  </div>
+                  <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {builtInTools.length === 0 && mcpTools.length === 0 && (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لا توجد أدوات متاحة")}</p>
+        )}
+      </div>
+
+      {/* Tool Grants */}
+      <div className="card" style={{ marginBottom: 'var(--spacing-lg)', padding: 'var(--spacing-lg)' }}>
+        <div className="section-header">
+          <h3>{t("منح الأدوات")}</h3>
+          <button className="btn btn-primary" onClick={() => setShowGrantForm(true)}>
+            {t("منح أداة")}
+          </button>
+        </div>
+
+        {showGrantForm && (
+          <div className="modal-overlay" onClick={() => setShowGrantForm(false)}>
+            <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+              <h3>{t("منح أداة لموظف")}</h3>
+              {grantError && <div className="error-message small">{grantError}</div>}
+              <div className="form-group">
+                <label htmlFor="grant-employee">{t("الموظف")}</label>
+                <select
+                  id="grant-employee"
+                  value={grantEmployeeId}
+                  onChange={e => setGrantEmployeeId(e.target.value)}
+                  style={{ width: '100%' }}
+                >
+                  <option value="">{t("اختر موظفاً")}</option>
+                  {employees.map(e => (
+                    <option key={e.id} value={e.id}>{e.name} ({e.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label htmlFor="grant-tool">{t("الأداة")}</label>
+                <select
+                  id="grant-tool"
+                  value={grantToolName}
+                  onChange={e => setGrantToolName(e.target.value)}
+                  style={{ width: '100%' }}
+                >
+                  <option value="">{t("اختر أداة")}</option>
+                  {tools.map(t => (
+                    <option key={t.name} value={t.name}>{t.name} ({t.source})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>{t("القيود (JSON) - اختياري")}</label>
+                <textarea
+                  value={grantConstraints}
+                  onChange={e => setGrantConstraints(e.target.value)}
+                  placeholder={t("مثال: {\"paths\": [\"/home/user/docs\"], \"domains\": [\"example.com\"]}")}
+                  rows={3}
+                  style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}
+                />
+              </div>
+              <div className="modal-actions">
+                <button className="btn btn-secondary" onClick={() => setShowGrantForm(false)}>{t("إلغاء")}</button>
+                <button className="btn btn-primary" onClick={handleCreateGrant}>{t("منح")}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {grants.length === 0 && !showGrantForm && (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لا توجد منح أدوات")}</p>
+        )}
+
+        {grants.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+            {grants.map((grant) => {
+              const employee = employees.find(e => e.id === grant.employee_id)
+              const tool = tools.find(t => t.name === grant.tool_name)
+              return (
+                <div key={grant.id} className="grant-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-xs)' }}>
+                      <strong>{employee?.name || grant.employee_id}</strong>
+                      <span className="status-badge" style={{ fontSize: '0.7rem' }}>{tool?.source || 'builtin'}</span>
+                    </div>
+                    <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
+                      {tool?.name || grant.tool_name}
+                      {grant.constraints && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| القيود:")}{grant.constraints}</span>}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>{t("تم الإنشاء:")}{formatDateTime(grant.created_at)}</div>
+                  </div>
+                  <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("إلغاء")}</button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* MCP Servers */}
+      <div className="card" style={{ marginBottom: 'var(--spacing-lg)', padding: 'var(--spacing-lg)' }}>
+        <div className="section-header">
+          <h3>{t("خوادم MCP")}</h3>
+          <button className="btn btn-primary" onClick={() => setShowMcpForm(true)}>
+            {t("إضافة خادم")}
+          </button>
+        </div>
+
+        {showMcpForm && (
+          <div className="modal-overlay" onClick={() => setShowMcpForm(false)}>
+            <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+              <h3>{t("إضافة خادم MCP")}</h3>
+              {mcpError && <div className="error-message small">{mcpError}</div>}
+              <div className="form-group">
+                <label>{t("الاسم")}</label>
+                <input
+                  type="text"
+                  value={mcpName}
+                  onChange={e => setMcpName(e.target.value)}
+                  placeholder={t("اسم الخادم")}
+                />
+              </div>
+              <div className="form-group">
+                <label>{t("نوع النقل")}</label>
+                <select
+                  value={mcpTransport}
+                  onChange={e => setMcpTransport(e.target.value as 'stdio' | 'http')}
+                >
+                  <option value="stdio">{t("stdio (سطر الأوامر)")}</option>
+                  <option value="http">HTTP</option>
+                </select>
+              </div>
+              {mcpTransport === 'stdio' && (
+                <>
+                  <div className="form-group">
+                    <label>{t("الأمر")}</label>
+                    <input
+                      type="text"
+                      value={mcpCommand}
+                      onChange={e => setMcpCommand(e.target.value)}
+                      placeholder={t("مثال: npx")}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>{t("المعاملات (مفصولة بفواصل)")}</label>
+                    <input
+                      type="text"
+                      value={mcpArgs}
+                      onChange={e => setMcpArgs(e.target.value)}
+                      placeholder={t("مثال: -y, @modelcontextprotocol/server-filesystem, /home/user/docs")}
+                    />
+                  </div>
+                </>
+              )}
+              {mcpTransport === 'http' && (
+                <div className="form-group">
+                  <label>{t("الرابط (URL)")}</label>
+                  <input
+                    type="url"
+                    value={mcpUrl}
+                    onChange={e => setMcpUrl(e.target.value)}
+                    placeholder="https://example.com/mcp"
+                  />
+                </div>
+              )}
+              <div className="modal-actions">
+                <button className="btn btn-secondary" onClick={() => setShowMcpForm(false)}>{t("إلغاء")}</button>
+                <button className="btn btn-primary" onClick={handleCreateMcpServer}>{t("إنشاء")}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mcpServers.length === 0 && !showMcpForm && (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لا توجد خوادم MCP")}</p>
+        )}
+
+        {mcpServers.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+            {mcpServers.map((server) => (
+              <div key={server.id} className="mcp-server-card" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--spacing-sm)', padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
+                    <strong>{server.name}</strong>
+                    <span className={`status-badge ${server.enabled ? 'status-completed' : 'status-error'}`} style={{ fontSize: '0.7rem' }}>
+                      {server.enabled ? t("مفعل") : t("معطل")}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
+                    {t("النقل:")}{server.transport}
+                    {server.command && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الأمر:")}{server.command}</span>}
+                    {server.args && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| المعاملات:")}{server.args}</span>}
+                    {server.url && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الرابط:")}{server.url}</span>}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
+                  <button className="btn btn-secondary" onClick={() => handleDiscoverMcpServer(server.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
+                    {t("اكتشاف الأدوات")}
+                  </button>
+                  <button className="btn btn-danger" onClick={() => handleDeleteMcpServer(server.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
+                    {t("حذف")}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {discoveredTools && (
+          <div className="modal-overlay" onClick={closeDiscoveredTools} style={{ zIndex: 200 }}>
+            <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '600px', maxHeight: '70vh', overflow: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
+                <h3>{t("الأدوات المكتشفة من")}{discoveredTools.tools.length > 0 ? t("الخادم") : t("الخادم (لا توجد أدوات)")}</h3>
+                <button className="btn btn-secondary" onClick={closeDiscoveredTools}>{t("إغلاق")}</button>
+              </div>
+              {discoveredTools.error && (
+                <div className="error-message small" style={{ marginBottom: 'var(--spacing-md)' }}>{discoveredTools.error}</div>
+              )}
+              {discoveredTools.tools.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+                  {discoveredTools.tools.map((tool: any, idx: number) => (
+                    <div key={idx} style={{ padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--spacing-xs)' }}>
+                        <strong>{tool.name}</strong>
+                        <span className="status-badge" style={{ fontSize: '0.7rem' }}>{tool.source}</span>
+                      </div>
+                      <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
+                      <details style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                        <summary>{t("المعاملات")}</summary>
+                        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 'var(--spacing-xs)', background: 'var(--color-bg-secondary)', padding: 'var(--spacing-xs)', borderRadius: 'var(--border-radius)' }}>
+                          {JSON.stringify(tool.parameters, null, 2)}
+                        </pre>
+                      </details>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لم يتم اكتشاف أي أدوات")}</p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Execution Audit Log */}
+      <div className="card" style={{ padding: 'var(--spacing-lg)' }}>
+        <h3>{t("سجل تنفيذ الأدوات")}</h3>
+        {executions.length === 0 && (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لا توجد تنفيذات مسجلة")}</p>
+        )}
+        {executions.length > 0 && (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+              <thead>
+                <tr style={{ textAlign: 'right', borderBottom: '2px solid var(--color-border)' }}>
+                  <th style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{t("الأداة")}</th>
+                  <th style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{t("الحالة")}</th>
+                  <th style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{t("المدة (مللي ثانية)")}</th>
+                  <th style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{t("الوقت")}</th>
+                  <th style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{t("الموظف")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {executions.map((exec) => {
+                  const employee = employees.find(e => e.id === exec.employee_id)
+                  return (
+                    <tr key={exec.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                      <td style={{ padding: 'var(--spacing-sm)', fontFamily: 'monospace', fontSize: '0.8rem' }}>
+                        {exec.tool_name}
+                      </td>
+                      <td style={{ padding: 'var(--spacing-sm)' }}>
+                        <span className={`status-badge ${statusClass(exec.status)}`}>{statusLabel(exec.status)}</span>
+                      </td>
+                      <td style={{ padding: 'var(--spacing-sm)', textAlign: 'right' }}>{exec.duration_ms}</td>
+                      <td style={{ padding: 'var(--spacing-sm)', whiteSpace: 'nowrap' }}>
+                        {formatDateTime(exec.created_at)}
+                      </td>
+                      <td style={{ padding: 'var(--spacing-sm)' }}>
+                        {employee?.name || exec.employee_id}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

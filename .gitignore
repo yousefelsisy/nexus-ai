@@ -1,0 +1,147 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+/build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.python-version
+venv/
+ENV/
+env/
+.venv/
+BACKEND/.venv/
+backend/venv/
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment files
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Test coverage
+coverage.xml
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Build outputs
+/frontend/dist/
+/frontend/build/
+
+# Node modules
+node_modules/
+frontend/node_modules/
+
+# Vite
+frontend/.vite/
+
+# Package manager lock files (optional - uncomment if not using lockfile verification)
+# npm-shrinkwrap.json
+# yarn.lock
+# pnpm-lock.yaml
+
+# Miscellaneous
+*.tmp
+*.temp
+.nyc_output/
+.vagrant/
+*.orig
+desktop/node_modules/
+desktop/dist/
+desktop/sidecar/
+
+# --- Public-repo hardening (2026-12-19) ---
+# Secrets & local config: never commit real env/keys (only .env.example)
+.env*
+!.env.example
+*.key
+*.pem
+*.p12
+secrets.json
+secret.key
+jwt.secret
+# Databases & runtime data (incl. WAL sidecars)
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+data/
+# Build / packaging artifacts
+dist/
+desktop/dist/
+desktop/sidecar/
+frontend/dist/
+*.AppImage
+*.deb
+*.exe
+*.blockmap
+*.tsbuildinfo
+*.egg-info/
+.vite/
+coverage/
+.pytest_cache/
+# Logs (any depth)
+*.log
+# Local-only project files — excluded from the public repo by default.
+# To publish any of these, delete its line here BEFORE the first commit
+# and re-check it for personal data (see docs/GITHUB_PUBLISH_CHECKLIST.md).
+/memory/
+/NEXUS_AI_MASTER_BRIEF.md
+/REPORT.md
+/CLAUDE.md
+/claude-code-run.log
+# Screenshots: only curated README images are published (whitelist).
+# All other captures may contain demo/personal data or outdated UI.
+/screenshots/*
+!/screenshots/office-2d.png
+!/screenshots/office-3d.png
+!/screenshots/skills-mcp.png
+!/screenshots/dashboard.png
+# Internal maintainer docs (not part of public repo)
+/docs/GITHUB_PUBLISH_CHECKLIST.md
+/docs/UPGRADE_2026-12-19.md
+# Runtime leftovers
+settings.json
+*.db-journal
+*.sqlite-journal

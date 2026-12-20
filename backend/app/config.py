@@ -1,0 +1,84 @@
+import os
+from typing import Optional
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Server settings
+    HOST: str = "127.0.0.1"
+    # Phase 6 LAN hosting: opt-in only. Default localhost; set LAN_MODE=true
+    # AND HOST=0.0.0.0 to serve the local network. Never port-forward to internet.
+    LAN_MODE: bool = False
+    PORT: int = 7333
+    DEBUG: bool = False
+
+    # Database
+    DATABASE_URL: str = "sqlite+aiosqlite:///./nexus.db"
+
+    # JWT settings
+    # If unset (or left as the old public placeholder), a random secret is
+    # generated once and persisted 0600 under ~/.nexus-ai/jwt.secret, so a
+    # published default can never be used to forge tokens.
+    SECRET_KEY: str = ""
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+
+    # Security
+    Bcrypt_ROUNDS: int = 12
+
+    # Rate limiting
+    MAX_LOGIN_ATTEMPTS: int = 5
+    LOCKOUT_DURATION_MINUTES: int = 15
+
+    # Registration
+    OPEN_REGISTRATION: bool = True
+
+    # Task queue (Phase 2): low default for modest hardware
+    TASK_CONCURRENCY: int = 2
+
+    # Memory settings (Phase 4)
+    MEMORY_INJECTION_ENABLED: bool = True
+    MEMORY_INJECTION_CHAR_BUDGET: int = 4000
+    MEMORY_AUTO_CAPTURE: bool = True
+    MEMORY_AUTO_CAPTURE_SCOPE: str = "employee"  # "employee" | "task" | "company" | "user"
+
+    @model_validator(mode="after")
+    def _ensure_secret_key(self):
+        if self.SECRET_KEY and self.SECRET_KEY != "change-me-in-production":
+            return self
+        import secrets as _secrets
+        from pathlib import Path
+        base = Path(os.environ.get("NEXUS_SECRET_DIR", Path.home() / ".nexus-ai")).expanduser()
+        key_file = base / "jwt.secret"
+        try:
+            if key_file.exists():
+                value = key_file.read_text().strip()
+                if value:
+                    self.SECRET_KEY = value
+                    return self
+            base.mkdir(parents=True, exist_ok=True)
+            value = _secrets.token_urlsafe(48)
+            key_file.write_text(value)
+            os.chmod(key_file, 0o600)
+            self.SECRET_KEY = value
+        except OSError:
+            # Read-only home etc.: ephemeral secret (tokens reset on restart)
+            # is still safer than a known public default.
+            self.SECRET_KEY = _secrets.token_urlsafe(48)
+        return self
+
+    @property
+    def is_development(self) -> bool:
+        return self.DEBUG
+
+
+settings = Settings()

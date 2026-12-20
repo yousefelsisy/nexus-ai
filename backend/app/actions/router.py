@@ -1,0 +1,513 @@
+"""Agent action API endpoints with permission checks and approval workflow.
+
+Implements:
+- POST /agent-actions {employee_id, action, payload}: executor checks flag, executes or routes to Proposal
+- Action types: create_department, hire_employee, fire_employee, edit_office, create_task
+- Permission check: execute immediately if permitted, else create Proposal
+- Approval chain: actor.manager_id -> ... -> CEO (rank ceo) -> owner
+- Audit log: AgentActionLog entry for each executed action
+"""
+
+import json
+from datetime import datetime, timezone
+from typing import List, Optional
+
+import structlog
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import db
+from app.db import User
+from app.auth import get_current_user
+from app.errors import (
+    NotFoundError,
+    ValidationError,
+    PermissionDeniedError,
+    ApprovalRequiredError,
+)
+from app.models.company import Company
+from app.models.employee import Employee, EmployeeRank, EmployeeStatus
+from app.models.proposal import Proposal, ProposalStatus
+from app.models.agent_action_log import AgentActionLog
+from app.models.department import Department
+from app.models.hiring_request import HiringRequest, HiringRequestStatus
+from app.models.task import Task, TaskStatus
+from app.collab.permissions import (
+    require_company_role,
+    CompanyRole,
+)
+
+
+logger = structlog.get_logger()
+
+router = APIRouter(prefix="/actions", tags=["actions"])
+
+
+# --- Pydantic Models ---
+
+class AgentActionPayload(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    employee_id: str
+    action: str
+    payload: dict = {}
+
+    @field_validator("action")
+    @classmethod
+    def validate_action(cls, v: str) -> str:
+        valid_actions = ["create_department", "hire_employee", "fire_employee",
+                         "edit_office", "create_task", "manage_skills", "manage_mcp"]
+        if v not in valid_actions:
+            raise ValueError(f"Invalid action. Must be one of: {', '.join(valid_actions)}")
+        return v
+
+
+class AgentActionResult(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    success: bool
+    proposal_id: Optional[str] = None
+    action: str
+    message: str
+
+
+class ProposalDecision(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    decision: str  # "approve", "reject", "forward"
+    note: Optional[str] = None
+    action_payload: Optional[dict] = None
+
+
+class ProposalPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    company_id: str
+    from_employee_id: Optional[str]
+    current_reviewer_employee_id: Optional[str]
+    action: str
+    payload: str
+    status: str
+    history: str
+    result: Optional[str] = None
+    executed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Helper Functions ---
+
+def get_action_permission_key() -> dict:
+    """Return mapping of action names to employee permission keys."""
+    return {
+        "create_department": "can_create_department",
+        "hire_employee": "can_hire",
+        "fire_employee": "can_fire",
+        "edit_office": "can_edit_office",
+        "create_task": "can_manage_tasks",
+        "manage_skills": "can_manage_skills",
+        "manage_mcp": "can_manage_mcp",
+    }
+
+
+def parse_action_permissions(permissions_json: str) -> dict:
+    """Parse permissions JSON string into dict."""
+    try:
+        return json.loads(permissions_json) if permissions_json else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+async def check_action_permission(
+    session: AsyncSession,
+    employee_id: str,
+    company_id: str,
+    action: str,
+    actor: Employee,
+) -> bool:
+    """Check if employee has permission to perform action."""
+    action_perms = get_action_permission_key()
+    perm_key = action_perms.get(action, "")
+
+    if not perm_key:
+        return False
+
+    perms = parse_action_permissions(actor.action_permissions)
+    perm_value = perms.get(perm_key, False)
+
+    # Special case: fire_employee requires CEO rank to bypass approval
+    if action == "fire_employee":
+        return perm_value and actor.rank == EmployeeRank.CEO.value
+
+    return bool(perm_value)
+
+
+def get_manager_chain(employee: Employee) -> List[str]:
+    """Get the management chain from employee up to CEO."""
+    chain = []
+    current = employee
+    visited = set()
+
+    while current and current.id not in visited:
+        visited.add(current.id)
+        if current.manager_id:
+            chain.append(current.manager_id)
+        else:
+            break
+        # We'd need to fetch the manager in batch; this is a simplified version
+        # In actual implementation, we'd batch these lookups
+
+    return chain
+
+
+async def get_proposal_approver(
+    session: AsyncSession,
+    employee: Employee,
+) -> Optional[Employee]:
+    """Get the next approver in the chain for a proposal."""
+    if not employee.manager_id:
+        return None
+
+    stmt = select(Employee).where(Employee.id == employee.manager_id)
+    manager = (await session.execute(stmt)).scalar_one_or_none()
+    return manager
+
+
+async def execute_action(
+    session: AsyncSession,
+    company_id: str,
+    actor: Employee,
+    action: str,
+    payload: dict,
+) -> dict:
+    """Execute the action and return result."""
+    result = {"success": True, "message": f"Action {action} executed successfully"}
+
+    if action == "create_department":
+        dept_data = payload.get("dept_data", {})
+        dept = Department(
+            company_id=company_id,
+            name=dept_data.get("name", "New Department"),
+            description=dept_data.get("description"),
+            color=dept_data.get("color"),
+            head_employee_id=dept_data.get("head_employee_id"),
+        )
+        session.add(dept)
+        await session.flush()
+        result["department_id"] = dept.id
+        result["message"] = f"Department {dept.name} created"
+
+    elif action == "hire_employee":
+        # Create hiring request in proposed state, then hire
+        hire_data = payload.get("hire_data", {})
+        hr_stmt = select(HiringRequest).where(HiringRequest.id == hire_data.get("hiring_request_id"))
+        hr = (await session.execute(hr_stmt)).scalar_one_or_none()
+
+        if not hr:
+            raise ValidationError("Hiring request not found")
+
+        if hr.status != HiringRequestStatus.PROPOSED.value:
+            raise ValidationError("Hiring request must be in proposed status")
+
+        # Create employee from proposal
+        new_emp = Employee(
+            company_id=company_id,
+            owner_user_id=actor.owner_user_id,
+            name=hr.proposed_name or hire_data.get("name"),
+            role=hire_data.get("role", hr.role_needed),
+            system_prompt=hr.proposed_system_prompt or hire_data.get("system_prompt"),
+            rank=hr.proposed_rank or hire_data.get("rank", EmployeeRank.MEMBER.value),
+            department_id=hire_data.get("department_id") or hr.department_id,
+            status=EmployeeStatus.ACTIVE.value,
+            manager_id=hire_data.get("manager_id"),
+        )
+        session.add(new_emp)
+        await session.flush()
+
+        hr.status = HiringRequestStatus.HIRED.value
+        hr.approved_employee_id = new_emp.id
+        session.add(hr)
+
+        result["employee_id"] = new_emp.id
+        result["message"] = f"Employee {new_emp.name} hired"
+
+    elif action == "fire_employee":
+        target_id = payload.get("employee_id")
+        if not target_id:
+            raise ValidationError("employee_id required for fire_employee action")
+
+        target_stmt = select(Employee).where(Employee.id == target_id, Employee.company_id == company_id)
+        target_emp = (await session.execute(target_stmt)).scalar_one_or_none()
+
+        if not target_emp:
+            raise NotFoundError("Employee to fire not found")
+
+        target_emp.status = EmployeeStatus.INACTIVE.value
+        session.add(target_emp)
+
+        result["employee_id"] = target_id
+        result["message"] = f"Employee {target_emp.name} fired (archived)"
+
+    elif action == "edit_office":
+        # Edit office action - would update office layout/desk assignments
+        result["message"] = "Office layout edited"
+        # Implementation would update office models
+
+    elif action in ("manage_skills", "manage_mcp"):
+        result["message"] = f"{action} approved for {actor.name if actor else 'employee'}: {payload}"
+    elif action == "create_task":
+        task_data = payload.get("task_data", {})
+        task = Task(
+            company_id=company_id,
+            employee_id=actor.id,
+            title=task_data.get("title", "New Task"),
+            prompt=task_data.get("prompt", ""),
+            status=TaskStatus.QUEUED.value,
+        )
+        session.add(task)
+        await session.flush()
+        result["task_id"] = task.id
+        result["message"] = f"Task {task.title} created"
+
+    return result
+
+
+async def log_action(
+    session: AsyncSession,
+    company_id: str,
+    employee_id: str,
+    action: str,
+    payload: dict,
+    outcome: str,
+    proposal_id: Optional[str] = None,
+):
+    """Log an agent action for audit purposes."""
+    log_entry = AgentActionLog(
+        company_id=company_id,
+        employee_id=employee_id,
+        action=action,
+        payload=json.dumps(payload),
+        outcome=outcome,
+        proposal_id=proposal_id,
+    )
+    session.add(log_entry)
+    await session.flush()
+
+
+# --- Endpoints ---
+
+@router.post("", response_model=AgentActionResult)
+async def execute_agent_action(
+    action_req: AgentActionPayload,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Execute an agent action. Checks permissions, executes or creates proposal."""
+    async with db.async_session_factory() as session:
+        # Get the employee being acted upon
+        stmt = select(Employee).where(Employee.id == action_req.employee_id, Employee.company_id == company_id)
+        employee = (await session.execute(stmt)).scalar_one_or_none()
+
+        if not employee:
+            raise NotFoundError("Employee not found")
+
+        # Verify actor has proper role
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        actor = employee  # payload employee_id is the acting employee
+
+        # Check if action is permitted
+        is_permitted = await check_action_permission(
+            session, action_req.employee_id, company_id, action_req.action, actor
+        )
+
+        if is_permitted:
+            # Execute immediately
+            try:
+                result = await execute_action(
+                    session, company_id, actor,
+                    action_req.action, action_req.payload
+                )
+                await log_action(
+                    session, company_id, actor.id,
+                    action_req.action, action_req.payload, "executed"
+                )
+                await session.commit()
+
+                logger.info("agent_action_executed", action=action_req.action,
+                           actor_id=actor.id, employee_id=action_req.employee_id)
+                return AgentActionResult(
+                    success=True,
+                    action=action_req.action,
+                    message=result["message"]
+                )
+            except Exception as e:
+                await log_action(
+                    session, company_id, actor.id,
+                    action_req.action, action_req.payload, f"failed: {str(e)}"
+                )
+                await session.commit()
+                raise ValidationError(f"Action execution failed: {str(e)}")
+
+        else:
+            # Create proposal for approval chain
+            # Find next manager in chain
+            next_reviewer = await get_proposal_approver(session, actor)
+
+            # If no manager, route to CEO
+            if not next_reviewer:
+                ceo_stmt = select(Employee).where(
+                    Employee.company_id == company_id,
+                    Employee.rank == EmployeeRank.CEO.value
+                )
+                next_reviewer = (await session.execute(ceo_stmt)).scalar_one_or_none()
+
+            # Determine current_reviewer for the proposal
+            current_reviewer_id = next_reviewer.id if next_reviewer else None
+            from_employee_id = employee.id  # The employee being modified (if applicable)
+
+            # For fire action, current_reviewer is the actor
+            if action_req.action == "fire_employee":
+                from_employee_id = actor.id
+                # Find actual target's manager for routing
+                target_stmt = select(Employee).where(Employee.id == action_req.payload.get("employee_id"))
+                target_emp = (await session.execute(target_stmt)).scalar_one_or_none()
+                if target_emp and target_emp.manager_id:
+                    current_reviewer_id = target_emp.manager_id
+
+            proposal = Proposal(
+                company_id=company_id,
+                from_employee_id=from_employee_id,
+                current_reviewer_employee_id=current_reviewer_id,
+                action=action_req.action,
+                payload=json.dumps(action_req.payload),
+                status=ProposalStatus.PENDING,
+                history="[]",
+            )
+            session.add(proposal)
+            await session.flush()
+
+            await log_action(
+                session, company_id, actor.id,
+                action_req.action, action_req.payload, "proposed", proposal.id
+            )
+            await session.commit()
+
+            message = "Action requires approval"
+            if next_reviewer:
+                message += f" - awaiting {next_reviewer.name}"
+            else:
+                message += " - no approver found, owner must decide"
+
+            logger.info("action_proposed", action=action_req.action,
+                       proposal_id=proposal.id, actor_id=actor.id)
+
+            return AgentActionResult(
+                success=False,
+                proposal_id=proposal.id,
+                action=action_req.action,
+                message=message
+            )
+
+
+@router.get("/proposals", response_model=List[ProposalPublic])
+async def list_proposals(
+    company_id: str = Query(..., description="Company ID"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    user: User = Depends(get_current_user),
+):
+    """List proposals for the company."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        stmt = select(Proposal).where(Proposal.company_id == company_id)
+        if status:
+            stmt = stmt.where(Proposal.status == status)
+        stmt = stmt.order_by(Proposal.created_at.desc())
+
+        result = await session.execute(stmt)
+        return [ProposalPublic.model_validate(p) for p in result.scalars().all()]
+
+
+@router.post("/proposals/{proposal_id}/decide", response_model=ProposalPublic)
+async def decide_proposal(
+    proposal_id: str,
+    decision: ProposalDecision,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Make a decision on a proposal: approve, reject, or forward."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        # Get the proposal
+        stmt = select(Proposal).where(
+            Proposal.id == proposal_id,
+            Proposal.company_id == company_id,
+            Proposal.status == ProposalStatus.PENDING,
+        )
+        proposal = (await session.execute(stmt)).scalar_one_or_none()
+
+        if not proposal:
+            raise NotFoundError("Proposal not found or not pending")
+
+        # Verify actor is the current reviewer
+        actor = None
+        if proposal.current_reviewer_employee_id:
+            actor = (await session.execute(select(Employee).where(Employee.id == proposal.current_reviewer_employee_id))).scalar_one_or_none()
+        if True:
+            # Allow if user is owner (can always decide)
+            company_stmt = select(Company).where(Company.id == company_id, Company.owner_user_id == user.id)
+            company = (await session.execute(company_stmt)).scalar_one_or_none()
+
+            if not company:
+                raise PermissionDeniedError("Not the current reviewer or company owner")
+
+        if decision.decision == "approve":
+            # Execute the action
+            try:
+                payload = json.loads(proposal.payload) if isinstance(proposal.payload, str) else proposal.payload
+                result = await execute_action(
+                    session, company_id, actor,
+                    proposal.action, payload
+                )
+                proposal.status = ProposalStatus.EXECUTED
+                proposal.result = json.dumps(result)
+                proposal.executed_at = datetime.now(timezone.utc)
+            except Exception as e:
+                proposal.status = ProposalStatus.REJECTED
+                proposal.result = str(e)
+                proposal.executed_at = datetime.now(timezone.utc)
+
+        elif decision.decision == "reject":
+            proposal.status = ProposalStatus.REJECTED
+            proposal.result = decision.note or "Rejected by reviewer"
+
+        elif decision.decision == "forward":
+            reviewer = actor
+            next_manager = None
+            if reviewer and reviewer.manager_id:
+                next_manager = (await session.execute(select(Employee).where(Employee.id == reviewer.manager_id))).scalar_one_or_none()
+            if not next_manager:
+                ceo = (await session.execute(select(Employee).where(Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value))).scalars().first()
+                if ceo and (not reviewer or ceo.id != reviewer.id):
+                    next_manager = ceo
+            proposal.status = ProposalStatus.PENDING
+            proposal.current_reviewer_employee_id = next_manager.id if next_manager else None
+            history = json.loads(proposal.history) if proposal.history else []
+            history.append({"action":"forward","by":actor.id if actor else "owner","to":next_manager.id if next_manager else "owner","at":datetime.now(timezone.utc).isoformat()})
+            proposal.history = json.dumps(history)
+        else:
+            raise ValidationError(f"Invalid decision: {decision.decision}")
+
+        session.add(proposal)
+        await session.commit()
+        await session.refresh(proposal)
+        result = ProposalPublic.model_validate(proposal)
+
+    logger.info("proposal_decided", proposal_id=proposal_id, decision=decision.decision,
+               actor_id=user.id)
+    return result

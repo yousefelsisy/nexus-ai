@@ -1,0 +1,482 @@
+"""Chat API endpoints with memory injection and provider reply.
+
+Implements:
+- GET /chat/threads?company_id= - list threads for employees in company
+- GET /chat/threads/{employee_id}/messages - get messages for a thread
+- POST directive - post a message to a thread, employee replies via provider
+- Memory injection respects employee.memory_scopes
+- Arabic text direction support for RTL messages
+"""
+
+import json
+from datetime import datetime, timezone
+from typing import List, Optional
+
+import structlog
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select, func
+
+from app import db
+from app.db import User
+from app.auth import get_current_user
+from app.errors import (
+    NotFoundError,
+    ValidationError,
+    PermissionDeniedError,
+    UnauthenticatedError,
+)
+from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
+from app.models.chat import ChatThread
+from app.models.chat import ChatMessage
+from app.models.company import Company
+from app.collab.permissions import (
+    require_company_role,
+    CompanyRole,
+)
+
+
+logger = structlog.get_logger()
+
+router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+# --- Pydantic Models ---
+
+class ChatMessageCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    content: str
+    role: str = "user"  # user, employee, system
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Message content cannot be empty")
+        return v.strip()
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v: str) -> str:
+        valid_roles = ["user", "employee", "system"]
+        if v not in valid_roles:
+            raise ValueError(f"Invalid role. Must be one of: {', '.join(valid_roles)}")
+        return v
+
+
+class ChatMessagePublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    thread_id: str
+    role: str
+    content: str
+    is_visible: bool
+    created_at: datetime
+
+
+class ChatThreadPublic(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    id: str
+    company_id: str
+    employee_id: str
+    user_id: Optional[str] = None
+    title: Optional[str] = None
+    is_active: bool
+    last_message_at: Optional[datetime] = None
+    messages: List[ChatMessagePublic] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Helper Functions ---
+
+def is_arabic_text(text: str) -> bool:
+    """Check if text contains Arabic characters (RTL detection)."""
+    arabic_range = range(0x0600, 0x06FF)
+    for char in text:
+        if ord(char) in arabic_range:
+            return True
+    return False
+
+
+def inject_context_metadata(employee: Employee, company: Company) -> str:
+    """Generate context string for memory injection."""
+    import json
+
+    scopes = json.loads(employee.memory_scopes) if employee.memory_scopes else ["company", "employee", "task"]
+    context_parts = []
+
+    if "company" in scopes:
+        context_parts.append(f"Company: {company.name}")
+
+    if "department" in scopes and employee.department_id:
+        context_parts.append(f"Department: {employee.department_id}")
+
+    if "role" in scopes:
+        context_parts.append(f"Role: {employee.role}")
+
+    if "rank" in scopes:
+        context_parts.append(f"Rank: {employee.rank}")
+
+    return "\n".join(context_parts)
+
+
+def detect_language(text: str) -> str:
+    """Detect if content is primarily Arabic, English, or mixed."""
+    arabic_chars = sum(1 for c in text if 0x0600 <= ord(c) <= 0x06FF)
+    latin_chars = sum(1 for c in text if ord(c) < 128 and c.isalpha())
+
+    if arabic_chars > latin_chars:
+        return "ar"
+    elif latin_chars > arabic_chars:
+        return "en"
+    return "mixed"
+
+
+# --- Endpoints ---
+
+@router.get("/threads", response_model=List[ChatThreadPublic])
+async def list_chat_threads(
+    company_id: str = Query(..., description="Company ID"),
+    employee_id: Optional[str] = Query(None, description="Filter by employee ID"),
+    user: User = Depends(get_current_user),
+):
+    """List chat threads for employees in a company."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        stmt = select(ChatThread).where(ChatThread.company_id == company_id)
+
+        if employee_id:
+            stmt = stmt.where(ChatThread.employee_id == employee_id)
+
+        stmt = stmt.order_by(ChatThread.updated_at.desc())
+
+        result = await session.execute(stmt)
+        threads = result.scalars().all()
+        out = []
+
+        # Load messages for each thread
+        for thread in threads:
+            msg_stmt = select(ChatMessage).where(
+                ChatMessage.thread_id == thread.id,
+                ChatMessage.is_visible == True
+            ).order_by(ChatMessage.created_at.asc())
+            messages = (await session.execute(msg_stmt)).scalars().all()
+            data = {c.name: getattr(thread, c.name) for c in thread.__table__.columns}
+            data["messages"] = [ChatMessagePublic.model_validate(m) for m in messages]
+            out.append(ChatThreadPublic(**data))
+
+    return out
+
+
+@router.get("/threads/{employee_id}", response_model=ChatThreadPublic)
+async def get_employee_chat_thread(
+    employee_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get or create chat thread for a specific employee."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        # Find the employee
+        emp_stmt = select(Employee).where(
+            Employee.id == employee_id,
+            Employee.company_id == company_id
+        )
+        employee = (await session.execute(emp_stmt)).scalar_one_or_none()
+
+        if not employee:
+            # allow passing thread id directly
+            th = (await session.execute(select(ChatThread).where(ChatThread.id == employee_id, ChatThread.company_id == company_id))).scalar_one_or_none()
+            if not th:
+                raise NotFoundError("Employee not found")
+            employee_id = th.employee_id
+            employee = (await session.execute(select(Employee).where(Employee.id == employee_id))).scalar_one_or_none()
+
+        # Find existing thread
+        thread_stmt = select(ChatThread).where(
+            ChatThread.employee_id == employee_id,
+            ChatThread.company_id == company_id,
+            ChatThread.is_active == True
+        )
+        thread = (await session.execute(thread_stmt)).scalar_one_or_none()
+
+        if not thread:
+            # Create new thread
+            thread = ChatThread(
+                company_id=company_id,
+                employee_id=employee_id,
+                is_active=True,
+            )
+            session.add(thread)
+            await session.commit()
+            await session.refresh(thread)
+
+        # Load messages within the same session
+        msg_stmt = select(ChatMessage).where(
+            ChatMessage.thread_id == thread.id,
+            ChatMessage.is_visible == True
+        ).order_by(ChatMessage.created_at.asc())
+        messages = (await session.execute(msg_stmt)).scalars().all()
+        data = {c.name: getattr(thread, c.name) for c in thread.__table__.columns}
+        data["messages"] = [ChatMessagePublic.model_validate(m) for m in messages]
+        return ChatThreadPublic(**data)
+
+
+@router.get("/threads/{thread_id}/messages", response_model=List[ChatMessagePublic])
+async def get_thread_messages(
+    thread_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get all messages in a thread."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+
+        thread_stmt = select(ChatThread).where(
+            ChatThread.id == thread_id,
+            ChatThread.company_id == company_id
+        )
+        thread = (await session.execute(thread_stmt)).scalar_one_or_none()
+
+        if not thread:
+            raise NotFoundError("Thread not found")
+
+        msg_stmt = select(ChatMessage).where(
+            ChatMessage.thread_id == thread_id,
+            ChatMessage.is_visible == True
+        ).order_by(ChatMessage.created_at.asc())
+        messages = (await session.execute(msg_stmt)).scalars().all()
+
+    return [ChatMessagePublic.model_validate(m) for m in messages]
+
+
+@router.post("/threads/{thread_id}/messages", response_model=ChatMessagePublic)
+async def post_message(
+    thread_id: str,
+    msg_in: ChatMessageCreate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Post a message to a thread and get employee reply."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+
+        # Find thread and employee
+        thread_stmt = select(ChatThread).where(
+            ChatThread.id == thread_id,
+            ChatThread.company_id == company_id
+        )
+        thread = (await session.execute(thread_stmt)).scalar_one_or_none()
+
+        if not thread:
+            raise NotFoundError("Thread not found")
+
+        emp_stmt = select(Employee).where(Employee.id == thread.employee_id)
+        employee = (await session.execute(emp_stmt)).scalar_one_or_none()
+
+        if not employee:
+            raise NotFoundError("Employee not found")
+
+        # Get company
+        comp_stmt = select(Company).where(Company.id == company_id)
+        company = (await session.execute(comp_stmt)).scalar_one_or_none()
+
+        # Create user message
+        user_msg = ChatMessage(
+            thread_id=thread_id,
+            role="user",
+            content=msg_in.content,
+            is_visible=True,
+        )
+        session.add(user_msg)
+        await session.flush()
+        emp_provider_id = employee.provider_connection_id
+        emp_model_id = employee.provider_model_id
+        emp_id = employee.id
+        await session.commit()
+
+    # Get provider connection for employee reply
+    provider_secret_value = None
+    provider_base_url = None
+    model_id = emp_model_id
+
+    if emp_provider_id and emp_model_id:
+        from app.adapters.openai import OpenAIAdapter, OpenAIConfig
+        from app.secret_store import retrieve_secret
+        from app.models.provider_connection import ProviderConnection
+        async with db.async_session_factory() as session:
+            prov_stmt = select(ProviderConnection).where(ProviderConnection.id == emp_provider_id)
+            provider = (await session.execute(prov_stmt)).scalar_one_or_none()
+            if provider:
+                provider_base_url = provider.base_url
+                provider_secret_value = retrieve_secret(provider.secret_ref) if provider.secret_ref else None
+
+    # Prepare the prompt with memory injection
+    # Re-fetch in new session for memory injection
+    async with db.async_session_factory() as session:
+        emp_stmt = select(Employee).where(Employee.id == emp_id)
+        employee = (await session.execute(emp_stmt)).scalar_one_or_none()
+
+        comp_stmt = select(Company).where(Company.id == company_id)
+        company = (await session.execute(comp_stmt)).scalar_one_or_none()
+
+        from app.memory.injection import inject_memory_into_task
+
+        # Inject memory for chat context
+        updated_prompt, injected_ids = await inject_memory_into_task(
+            session, None, employee, company, user.id, msg_in.content
+        )
+
+        # Get system prompt
+        system_prompt = employee.system_prompt or "You are a helpful AI assistant."
+        try:
+            from app.skills.service import build_skill_context as _bsc
+            _ctx = await _bsc(session, employee.id, msg_in.content, context="chat")
+            if _ctx: system_prompt += "\n\n" + _ctx
+        except Exception:
+            pass
+
+        # Build context-aware system prompt
+        if injected_ids or employee.memory_scopes:
+            context_meta = inject_context_metadata(employee, company)
+            system_prompt += f"\n\nContext:\n{context_meta}"
+
+        # Check if provider is available
+        if employee.provider_connection_id and employee.provider_model_id and provider_secret_value and provider_base_url:
+            if True:
+                adapter = OpenAIAdapter(OpenAIConfig(
+                    base_url=provider_base_url,
+                    secret_ref=None,
+                ))
+
+                messages = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": updated_prompt}
+                ]
+
+                try:
+                    completion = await adapter.chat_completion_messages(
+                        messages=messages,
+                        tools=[],
+                        secret_value=provider_secret_value,
+                        model=model_id,
+                    )
+
+                    # Get response
+                    reply_content = getattr(completion, "content", "") or ""
+                    if not reply_content and getattr(completion, "choices", None):
+                        choice = completion.choices[0]
+                        reply_content = choice.get("message", {}).get("content", "") if isinstance(choice, dict) else ""
+
+                    # Create employee message
+                    emp_msg = ChatMessage(
+                        thread_id=thread_id,
+                        role="employee",
+                        content=reply_content,
+                        is_visible=True,
+                    )
+                    session.add(emp_msg)
+                    await session.commit()
+                    await session.refresh(emp_msg)
+
+
+                    logger.info("chat_message_posted", thread_id=thread_id,
+                               employee_id=emp_id, user_id=user.id)
+                    return ChatMessagePublic.model_validate(emp_msg)
+
+                except Exception as e:
+                    # Provider error - send system message
+                    if is_arabic_text(str(e)) or is_arabic_text(msg_in.content):
+                        system_msg = (
+                            "عذرًا، فشلت الاتصال بالمزود. يرجى المحاولة لاحقًا.\n"
+                            "apologize, the provider connection failed. Please try again later."
+                        )
+                    else:
+                        system_msg = (
+                            "apologize, the provider connection failed. Please try again later.\n"
+                            "عذرًا، فشلت الاتصال بالمزود. يرجى المحاولة لاحقًا."
+                        )
+
+                    emp_msg = ChatMessage(
+                        thread_id=thread_id,
+                        role="system",
+                        content=system_msg,
+                        is_visible=True,
+                    )
+                    session.add(emp_msg)
+                    await session.commit()
+                    await session.refresh(emp_msg)
+
+                    return ChatMessagePublic.model_validate(emp_msg)
+        else:
+            # No provider - honest system message
+            lang = detect_language(msg_in.content)
+
+            if lang == "ar":
+                apology = (
+                    "عذرًا، لا يوجد مزود خدمة متصل بهذه الوحدة. يرجى ربط وحدة بمزود خدمة للحصول على ردود.\n"
+                    "apologize, no provider is connected to this employee. Please connect a provider for responses."
+                )
+            else:
+                apology = (
+                    "apologize, no provider is connected to this employee. Please connect a provider for responses.\n"
+                    "عذرًا، لا يوجد مزود خدمة متصل بهذه الوحدة. يرجى ربط وحدة بمزود خدمة للحصول على ردود."
+                )
+
+            emp_msg = ChatMessage(
+                thread_id=thread_id,
+                role="system",
+                content=apology,
+                is_visible=True,
+            )
+            session.add(emp_msg)
+            await session.commit()
+            await session.refresh(emp_msg)
+
+            return ChatMessagePublic.model_validate(emp_msg)
+
+class DirectiveCreate(BaseModel):
+    kind: str  # hiring | department
+    title: str
+    department_id: Optional[str] = None
+
+
+@router.post("/threads/{employee_id}/directive")
+async def post_directive(employee_id: str, body: DirectiveCreate,
+                         company_id: str = Query(...),
+                         user: User = Depends(get_current_user)):
+    """CEO/manager directive from chat -> hiring request or department proposal."""
+    from app.models.hiring_request import HiringRequest
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        emp = (await session.execute(select(Employee).where(
+            Employee.id == employee_id, Employee.company_id == company_id))).scalar_one_or_none()
+        if not emp:
+            raise NotFoundError("Employee not found")
+        if body.kind == "hiring":
+            hr = HiringRequest(company_id=company_id, requested_by_employee_id=employee_id,
+                               title=body.title, role_needed=body.title,
+                               department_id=body.department_id,
+                               justification="طلب من محادثة المدير", status="open",
+                               created_by_user_id=user.id)
+            session.add(hr)
+            await session.commit()
+            await session.refresh(hr)
+            return {"kind": "hiring", "id": hr.id, "status": hr.status}
+        elif body.kind == "department":
+            from app.models.proposal import Proposal
+            prop = Proposal(company_id=company_id, from_employee_id=employee_id,
+                            current_reviewer_employee_id=None, action="create_department",
+                            payload=json.dumps({"dept_data": {"name": body.title}}),
+                            status="pending", history="[]")
+            session.add(prop)
+            await session.commit()
+            await session.refresh(prop)
+            return {"kind": "department", "id": prop.id, "status": prop.status}
+        raise ValidationError("kind must be hiring or department")

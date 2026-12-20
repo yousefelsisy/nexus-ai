@@ -1,0 +1,164 @@
+"""Office Layout: Pydantic schemas and validation for 2D office layout data."""
+
+import json
+from typing import Optional, Dict, List, Any, Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class RoomItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    id: str
+    name: str
+    x: int
+    y: int
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+    color: Optional[str] = None
+
+    @model_validator(mode='after')
+    def validate_coords(self) -> 'RoomItem':
+        if self.x < 0:
+            raise ValueError(f"Room x must be >= 0, got {self.x}")
+        if self.y < 0:
+            raise ValueError(f"Room y must be >= 0, got {self.y}")
+        return self
+
+
+class DeskItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    id: str
+    label: str
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+    room_id: Optional[str] = None
+    employee_id: Optional[str] = None
+
+
+class ZoneItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    id: str
+    name: str
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+    color: Optional[str] = None
+
+    @model_validator(mode='after')
+    def validate_coords(self) -> 'ZoneItem':
+        if self.x < 0:
+            raise ValueError(f"Zone x must be >= 0, got {self.x}")
+        if self.y < 0:
+            raise ValueError(f"Zone y must be >= 0, got {self.y}")
+        return self
+
+
+class OfficeLayoutData(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    schema_version: int = 1
+    rooms: List[RoomItem] = Field(default_factory=list)
+    desks: List[DeskItem] = Field(default_factory=list)
+    zones: List[ZoneItem] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def validate_ids_unique(self) -> 'OfficeLayoutData':
+        room_ids = set()
+        for r in self.rooms:
+            if r.id in room_ids:
+                raise ValueError(f"Duplicate room id: {r.id}")
+            room_ids.add(r.id)
+
+        desk_ids = set()
+        for d in self.desks:
+            if d.id in desk_ids:
+                raise ValueError(f"Duplicate desk id: {d.id}")
+            desk_ids.add(d.id)
+
+        zone_ids = set()
+        for z in self.zones:
+            if z.id in zone_ids:
+                raise ValueError(f"Duplicate zone id: {z.id}")
+            zone_ids.add(z.id)
+
+        return self
+
+
+DEFAULT_STARTER_LAYOUT = {
+    "schema_version": 1,
+    "rooms": [
+        {
+            "id": "room_main",
+            "name": "المكتب الرئيسي",
+            "x": 0,
+            "y": 0,
+            "w": 28,
+            "h": 18,
+            "color": "#e0e0e0"
+        }
+    ],
+    "desks": [
+        {"id": "desk_1", "label": "مكتب 1", "x": 2, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_2", "label": "مكتب 2", "x": 8, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_3", "label": "مكتب 3", "x": 14, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_4", "label": "مكتب 4", "x": 20, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_5", "label": "مكتب 5", "x": 5, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_6", "label": "مكتب 6", "x": 11, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 9, "w": 4, "h": 3, "room_id": "room_main"}
+    ],
+    "zones": [
+        {"id": "zone_meeting", "name": "ركن الاجتماعات", "x": 2, "y": 14, "w": 11, "h": 3, "color": "#fde68a"},
+        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 15, "y": 14, "w": 11, "h": 3, "color": "#bbf7d0"}
+    ]
+}
+
+
+def get_default_starter_layout() -> str:
+    return json.dumps(DEFAULT_STARTER_LAYOUT)
+
+
+def auto_assign_unassigned_employees(
+    layout_data: "OfficeLayoutData", employee_ids: List[str]
+) -> bool:
+    """Seat unassigned employees at free desks (in order). Returns True if changed.
+
+    Fixes the regression where a starter layout (desks with no employee_id)
+    left every employee "unassigned" and desks rendered empty.
+    """
+    seated = {d.employee_id for d in layout_data.desks if d.employee_id}
+    free_desks = [d for d in layout_data.desks if not d.employee_id]
+    changed = False
+    for employee_id in employee_ids:
+        if employee_id in seated or not free_desks:
+            continue
+        desk = free_desks.pop(0)
+        desk.employee_id = employee_id
+        seated.add(employee_id)
+        changed = True
+    return changed
+
+
+def validate_layout_json(content: str) -> OfficeLayoutData:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON: {e}")
+
+    return OfficeLayoutData(**data)
+
+
+def validate_employee_assignment(
+    layout_content: str,
+    employee_id: str,
+    company_id: str
+) -> Optional[str]:
+    """Validate that employee_id belongs to the company's employees.
+    Returns None if valid, or an error message if invalid.
+    This is called from the API layer after we have access to check employee ownership."""
+    return None

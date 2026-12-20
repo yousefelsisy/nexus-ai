@@ -1,0 +1,129 @@
+name: Release
+
+# On a version tag (v*): build Linux (AppImage/.deb) + Windows (NSIS .exe)
+# desktop packages and attach them to a GitHub Release with SHA256 checksums.
+# Installers are unsigned unless signing secrets are configured (docs/DESKTOP.md).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: win
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches package versions
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          for f in frontend/package.json desktop/package.json; do
+            V=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$f")
+            [ "$V" = "$TAG" ] || { echo "$f version $V != tag $TAG"; exit 1; }
+          done
+          grep -q "^version = \"$TAG\"" backend/pyproject.toml || { echo "backend version != tag $TAG"; exit 1; }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend deps + PyInstaller
+        shell: bash
+        run: |
+          python -m venv backend/.venv
+          if [ -f backend/.venv/bin/pip ]; then PIP=backend/.venv/bin/pip; else PIP=backend/.venv/Scripts/pip; fi
+          "$PIP" install -e backend "pyinstaller>=6.0,<7"
+
+      - name: Build frontend (same-origin API)
+        shell: bash
+        working-directory: frontend
+        env:
+          VITE_API_BASE: ""
+        run: |
+          npm ci || npm install
+          npm run build
+
+      - name: Build backend sidecar (PyInstaller)
+        shell: bash
+        run: |
+          if [ -f backend/.venv/bin/pyinstaller ]; then PYI=backend/.venv/bin/pyinstaller; else PYI=backend/.venv/Scripts/pyinstaller; fi
+          "$PYI" packaging/backend/nexus-backend.spec --noconfirm --distpath desktop/sidecar --workpath "$RUNNER_TEMP/pyi-build"
+
+      - name: Smoke test sidecar (boots + /health)
+        shell: bash
+        env:
+          NEXUS_DATA_DIR: ${{ runner.temp }}/nexus-smoke-data
+          NEXUS_PORT: "18765"
+          NEXUS_HOST: "127.0.0.1"
+        run: |
+          if [ -f desktop/sidecar/nexus-backend.exe ]; then BIN=desktop/sidecar/nexus-backend.exe; else BIN=desktop/sidecar/nexus-backend; fi
+          "$BIN" > "$RUNNER_TEMP/sidecar.log" 2>&1 &
+          PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18765/health; then echo; echo "sidecar healthy"; kill $PID || true; exit 0; fi
+            sleep 2
+          done
+          echo "sidecar failed to become healthy"; cat "$RUNNER_TEMP/sidecar.log"; kill $PID || true; exit 1
+
+      - name: Install desktop deps
+        working-directory: desktop
+        run: npm ci
+
+      - name: Package desktop app
+        working-directory: desktop
+        shell: bash
+        run: |
+          if [ "${{ matrix.target }}" = "win" ]; then
+            npx electron-builder --win nsis --publish never
+          else
+            npx electron-builder --linux AppImage deb --publish never
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-ai-${{ matrix.target }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1 && gh release upload "${{ github.ref_name }}" artifacts/* --repo "${{ github.repository }}" --clobber || gh release create "${{ github.ref_name }}" artifacts/* \
+            --repo "${{ github.repository }}" \
+            --title "NEXUS AI ${{ github.ref_name }}" \
+            --generate-notes \
+            --notes "Desktop installers are unsigned; Windows SmartScreen may warn on first run. Verify downloads against SHA256SUMS.txt."

@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'react'
+import { friendlyError } from '../shared/errors'
+import { notify } from './Toasts'
+import { listEmployees } from '../api/employees'
+import * as api from '../api/skills'
+import { t } from '../i18n'
+
+export function SkillsSection({ companyId }: { companyId: string }) {
+  const [skills, setSkills] = useState<api.Skill[]>([])
+  const [employees, setEmployees] = useState<any[]>([])
+  const [empId, setEmpId] = useState('')
+  const [assigned, setAssigned] = useState<api.EmployeeSkill[]>([])
+  const [mcps, setMcps] = useState<api.McpServer[]>([])
+  const [msg, setMsg] = useState('')
+  const [form, setForm] = useState({ name: '', description: '', instructions: '' })
+  const [imp, setImp] = useState('')
+  const [mcpForm, setMcpForm] = useState({ name: '', transport: 'stdio', command: '', args: '', url: '', secret_value: '' })
+
+  const load = async () => {
+    try {
+      const [s, e] = await Promise.all([api.listSkills(companyId), listEmployees(companyId)])
+      setSkills(s); setEmployees(e)
+      if (!empId && e.length) setEmpId(e[0].id)
+    } catch (err: any) { setMsg(friendlyError(err, t("فشل التنفيذ"))) }
+  }
+  useEffect(() => { load() }, [companyId])
+  useEffect(() => {
+    if (!empId) return
+    api.employeeSkills(companyId, empId).then(setAssigned).catch(() => {})
+    api.listMcp(companyId, empId).then(setMcps).catch(() => {})
+  }, [empId, companyId, skills])
+
+  const assignedIds = new Set(assigned.map(a => a.skill_id))
+  const act = async (fn: () => Promise<any>, ok: string) => {
+    try { await fn(); setMsg(ok); notify('success', ok); await load() } catch (err: any) { setMsg(friendlyError(err, t("فشل التنفيذ"))) }
+  }
+
+  return (
+    <div>
+      <h2>{t("المهارات وMCP لكل موظف")}</h2>
+      <p>{t("كل موظف له مهاراته الخاصة وخوادم MCP المرتبطة به وحده. الأسرار تُحفظ مشفرة ولا تظهر أبدًا.")}</p>
+      {msg && <div className="error-message" role="status">{msg}</div>}
+      <div className="form-group">
+        <label>{t("الموظف")}</label>
+        <select value={empId} onChange={e => setEmpId(e.target.value)}>
+          {employees.map(e => <option key={e.id} value={e.id}>{e.name} — {e.role}</option>)}
+        </select>
+      </div>
+
+      <h3>{t("مكتبة المهارات")}</h3>
+      <div style={{ display: 'grid', gap: 16 }}>
+        {skills.map(s => {
+          const a = assigned.find(x => x.skill_id === s.id)
+          return (
+            <div key={s.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong>{s.display_name || s.name}</strong>
+                <span className="badge">{s.is_builtin ? t("مدمجة") : s.source}</span>
+                <span className="badge">{t("فحص:")}{s.vetting_status}</span>
+                <span className="badge">v{s.version}</span>
+              </div>
+              <div>{s.description}</div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {!a && <button className="btn btn-primary" disabled={!empId} onClick={() => act(() => api.assignSkill(empId, { company_id: companyId, skill_id: s.id }), t("تم تعيين المهارة"))}>{t("تعيين للموظف")}</button>}
+                {a && <>
+                  <button className="btn btn-secondary" onClick={() => act(() => api.toggleEmployeeSkill(companyId, empId, s.id, !a.enabled), a.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{a.enabled ? t("تعطيل") : t("تفعيل")}</button>
+                  <button className="btn btn-danger" onClick={() => act(() => api.unassignSkill(companyId, empId, s.id), t("تم إلغاء التعيين"))}>{t("إلغاء التعيين")}</button>
+                </>}
+                {!s.is_builtin && <button className="btn btn-danger" onClick={() => act(() => api.deleteSkill(companyId, s.id), t("تم الحذف"))}>{t("حذف من المكتبة")}</button>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <h3>{t("مهارة جديدة")}</h3>
+      <div className="form" style={{ display: 'grid', gap: 12 }}>
+        <div className="form-group"><label>{t("الاسم")}</label><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
+        <div className="form-group"><label>{t("الوصف")}</label><input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
+        <div className="form-group"><label>{t("التعليمات")}</label><textarea rows={5} value={form.instructions} onChange={e => setForm({ ...form, instructions: e.target.value })} /></div>
+        <button className="btn btn-primary" onClick={() => act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة"))}>{t("إنشاء")}</button>
+      </div>
+
+      <h3>{t("استيراد مهارة")}</h3>
+      <div className="form" style={{ display: 'grid', gap: 12 }}>
+        <div className="form-group"><label>{t("محتوى SKILL.md أو رابط GitHub")}</label><textarea rows={4} value={imp} onChange={e => setImp(e.target.value)} /></div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" onClick={() => act(() => api.importSkill({ company_id: companyId, kind: imp.trim().startsWith('http') ? 'github' : 'markdown', content: imp, url: imp.trim() }), t("تم الاستيراد بعد الفحص"))}>{t("استيراد نص/رابط")}</button>
+          <label className="btn btn-secondary">{t("استيراد ZIP")}
+            <input type="file" accept=".zip" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) act(() => api.importSkillZip(companyId, f), t("تم استيراد ZIP بعد الفحص")) }} />
+          </label>
+        </div>
+      </div>
+
+      <h3>{t("خوادم MCP المرتبطة بهذا الموظف")}</h3>
+      <div style={{ display: 'grid', gap: 16 }}>
+        {mcps.map(m => (
+          <div key={m.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <strong>{m.name}</strong><span className="badge">{m.transport}</span>
+              <span className="badge">{t("الحالة:")}{m.health_status}</span>
+              <span className="badge">{m.employee_id ? t("خاص بالموظف") : t("عام للشركة")}</span>
+              {m.has_secret && <span className="badge">{t("سر محفوظ مشفر")}</span>}
+            </div>
+            <div dir="ltr" style={{ textAlign: 'left' }}>{m.command || m.url}</div>
+            {m.discovered_tools && <div>{t("الأدوات المكتشفة:")}{(() => { try { return JSON.parse(m.discovered_tools).map((t: any) => t.name).join(t("،")) } catch { return '' } })()}</div>}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary" onClick={() => act(async () => { const r = await api.discoverMcp(companyId, m.id); if (r.error) throw new Error(r.error) }, t("تم اكتشاف الأدوات"))}>{t("اختبار واكتشاف الأدوات")}</button>
+              <button className="btn btn-secondary" onClick={() => act(() => api.patchMcp(companyId, m.id, { enabled: !m.enabled }), m.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{m.enabled ? t("تعطيل") : t("تفعيل")}</button>
+              <button className="btn btn-danger" onClick={() => act(() => api.deleteMcp(companyId, m.id), t("تم الحذف"))}>{t("حذف")}</button>
+            </div>
+          </div>
+        ))}
+        {!mcps.length && <p>{t("لا خوادم MCP مرتبطة بعد.")}</p>}
+      </div>
+
+      <h3>{t("ربط MCP جديد بهذا الموظف")}</h3>
+      <div className="form" style={{ display: 'grid', gap: 12 }}>
+        <div className="form-group"><label>{t("الاسم")}</label><input value={mcpForm.name} onChange={e => setMcpForm({ ...mcpForm, name: e.target.value })} /></div>
+        <div className="form-group"><label>{t("النوع")}</label>
+          <select value={mcpForm.transport} onChange={e => setMcpForm({ ...mcpForm, transport: e.target.value })}>
+            <option value="stdio">{t("stdio (أمر محلي)")}</option><option value="http">HTTP</option>
+          </select></div>
+        {mcpForm.transport === 'stdio' ? <>
+          <div className="form-group"><label>{t("الأمر")}</label><input dir="ltr" value={mcpForm.command} onChange={e => setMcpForm({ ...mcpForm, command: e.target.value })} /></div>
+          <div className="form-group"><label>{t("الوسائط (مفصولة بمسافات)")}</label><input dir="ltr" value={mcpForm.args} onChange={e => setMcpForm({ ...mcpForm, args: e.target.value })} /></div>
+        </> : <div className="form-group"><label>{t("الرابط")}</label><input dir="ltr" value={mcpForm.url} onChange={e => setMcpForm({ ...mcpForm, url: e.target.value })} /></div>}
+        <div className="form-group"><label>{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><input type="password" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
+        <button className="btn btn-primary" disabled={!empId} onClick={() => act(() => api.createMcp(companyId, { name: mcpForm.name, transport: mcpForm.transport, command: mcpForm.command || undefined, args: mcpForm.args ? mcpForm.args.split(/\s+/) : undefined, url: mcpForm.url || undefined, secret_value: mcpForm.secret_value || undefined, employee_id: empId }), t("تم ربط MCP بالموظف"))}>{t("ربط بالموظف")}</button>
+      </div>
+    </div>
+  )
+}

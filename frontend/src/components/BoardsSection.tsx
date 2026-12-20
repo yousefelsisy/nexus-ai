@@ -1,0 +1,762 @@
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { notify } from './Toasts'
+import { friendlyError } from '../shared/errors'
+import {
+  getTaskBoard,
+  createBoardCard,
+  updateBoardCard,
+  deleteBoardCard,
+  getMemoryBoard,
+  BoardCardPublic,
+  BoardCardCreate,
+  BoardCardUpdate,
+  TaskBoardResponse,
+  TaskBoardColumn,
+  getColumnTitle,
+  getColumnOrder,
+} from '../api/boards'
+import { listHiringRequests, createHiringRequest, proposeHiringRequest, approveHiringRequest, rejectHiringRequest, HiringRequestPublic } from '../api/hiring'
+import { listProposals, decideProposal, ProposalPublic, ProposalDecision } from '../api/actions'
+import { listEmployees, EmployeePublic } from '../api/employees'
+import { t } from '../i18n'
+
+interface BoardsSectionProps {
+  companyId: string
+  myRole: string
+}
+
+const canManage = (role: string) => role === 'owner' || role === 'admin' || role === 'member'
+const canApprove = (role: string) => role === 'owner' || role === 'admin'
+
+export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
+  const [activeTab, setActiveTab] = useState<'tasks' | 'memory' | 'hr' | 'proposals'>('tasks')
+
+  // Task Board State
+  const [taskBoard, setTaskBoard] = useState<TaskBoardResponse | null>(null)
+  const [taskBoardLoading, setTaskBoardLoading] = useState(true)
+  const [taskBoardError, setTaskBoardError] = useState<string | null>(null)
+
+  // Memory Board State
+  const [memoryCards, setMemoryCards] = useState<BoardCardPublic[]>([])
+  const [memoryLoading, setMemoryLoading] = useState(false)
+  const [memoryError, setMemoryError] = useState<string | null>(null)
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null)
+  const [employees, setEmployees] = useState<EmployeePublic[]>([])
+
+  // HR Board State
+  const [hiringRequests, setHiringRequests] = useState<HiringRequestPublic[]>([])
+  const [hrLoading, setHrLoading] = useState(true)
+  const [hrError, setHrError] = useState<string | null>(null)
+
+  // Create Hiring Request Form
+  const [showCreateHiring, setShowCreateHiring] = useState(false)
+  const [hiringTitle, setHiringTitle] = useState('')
+  const [hiringRole, setHiringRole] = useState('')
+  const [hiringDeptId, setHiringDeptId] = useState('')
+  const [hiringJustification, setHiringJustification] = useState('')
+  const [hiringError, setHiringError] = useState<string | null>(null)
+
+  // Proposals Inbox
+  const [proposals, setProposals] = useState<ProposalPublic[]>([])
+  const [proposalsLoading, setProposalsLoading] = useState(false)
+  const [proposalsError, setProposalsError] = useState<string | null>(null)
+
+  // Add Card Modal (for task board)
+  const [showAddCard, setShowAddCard] = useState(false)
+  const [addCardColumn, setAddCardColumn] = useState('planned')
+  const [addCardTitle, setAddCardTitle] = useState('')
+  const [addCardBody, setAddCardBody] = useState('')
+  const [addCardError, setAddCardError] = useState<string | null>(null)
+
+  // Employee options for memory board filter
+  useEffect(() => {
+    const fetchEmployees = async () => {
+      try {
+        const emps = await listEmployees(companyId)
+        setEmployees(emps)
+      } catch (err) {
+        console.error('Failed to load employees:', err)
+      }
+    }
+    fetchEmployees()
+  }, [companyId])
+
+  // Load task board
+  const loadTaskBoard = useCallback(async () => {
+    try {
+      setTaskBoardLoading(true)
+      setTaskBoardError(null)
+      const board = await getTaskBoard(companyId)
+      setTaskBoard(board)
+    } catch (err) {
+      setTaskBoardError(friendlyError(err, t("فشل تحميل لوحة المهام")))
+    } finally {
+      setTaskBoardLoading(false)
+    }
+  }, [companyId])
+
+  useEffect(() => {
+    if (activeTab === 'tasks') loadTaskBoard()
+  }, [activeTab, loadTaskBoard])
+
+  // Load memory board
+  const loadMemoryBoard = useCallback(async () => {
+    try {
+      setMemoryLoading(true)
+      setMemoryError(null)
+      const cards = await getMemoryBoard(companyId, selectedEmployeeId || undefined)
+      setMemoryCards(cards)
+    } catch (err) {
+      setMemoryError(friendlyError(err, t("فشل تحميل لوحة الذاكرة")))
+    } finally {
+      setMemoryLoading(false)
+    }
+  }, [companyId, selectedEmployeeId])
+
+  useEffect(() => {
+    if (activeTab === 'memory') loadMemoryBoard()
+  }, [activeTab, loadMemoryBoard, selectedEmployeeId])
+
+  // Load hiring requests
+  const loadHiringRequests = useCallback(async () => {
+    try {
+      setHrLoading(true)
+      setHrError(null)
+      const requests = await listHiringRequests(companyId)
+      setHiringRequests(requests)
+    } catch (err) {
+      setHrError(friendlyError(err, t("فشل تحميل طلبات التوظيف")))
+    } finally {
+      setHrLoading(false)
+    }
+  }, [companyId])
+
+  useEffect(() => {
+    if (activeTab === 'hr') loadHiringRequests()
+  }, [activeTab, loadHiringRequests])
+
+  // Load proposals
+  const loadProposals = useCallback(async () => {
+    try {
+      setProposalsLoading(true)
+      setProposalsError(null)
+      const props = await listProposals(companyId)
+      setProposals(props)
+    } catch (err) {
+      setProposalsError(friendlyError(err, t("فشل تحميل المقترحات")))
+    } finally {
+      setProposalsLoading(false)
+    }
+  }, [companyId])
+
+  useEffect(() => {
+    if (activeTab === 'proposals') loadProposals()
+  }, [activeTab, loadProposals])
+
+  // Task Board Actions
+  const handleMoveCard = async (card: BoardCardPublic, newColumn: string) => {
+    try {
+      await updateBoardCard(companyId, card.id, { column: newColumn })
+      setTaskBoard(prev => {
+        if (!prev) return null
+        return {
+          ...prev,
+          columns: prev.columns.map(col => ({
+            ...col,
+            cards: col.column === card.column
+              ? col.cards.filter(c => c.id !== card.id)
+              : col.column === newColumn
+                ? [...col.cards, { ...card, column: newColumn }].sort((a, b) => a.position - b.position)
+                : col.cards,
+          })),
+        }
+      })
+    } catch (err) {
+      setTaskBoardError(friendlyError(err, t("فشل نقل البطاقة")))
+      loadTaskBoard()
+    }
+  }
+
+  const handleCreateCard = async () => {
+    if (!addCardTitle.trim()) return
+    try {
+      setAddCardError(null)
+      const data: BoardCardCreate = {
+        board: 'tasks',
+        column: addCardColumn,
+        title: addCardTitle.trim(),
+        body: addCardBody.trim() || undefined,
+        position: 0,
+      }
+      const card = await createBoardCard(companyId, data)
+      notify('success', t("تمت إضافة البطاقة"))
+      setTaskBoard(prev => {
+        if (!prev) return null
+        return {
+          ...prev,
+          columns: prev.columns.map(col =>
+            col.column === addCardColumn
+              ? { ...col, cards: [...col.cards, card].sort((a, b) => a.position - b.position) }
+              : col
+          ),
+        }
+      })
+      setShowAddCard(false)
+      setAddCardTitle('')
+      setAddCardBody('')
+      setAddCardColumn('planned')
+    } catch (err) {
+      setAddCardError(friendlyError(err, t("فشل إنشاء البطاقة")))
+    }
+  }
+
+  const handleDeleteCard = async (card: BoardCardPublic) => {
+    if (!window.confirm(t("هل أنت متأكد من حذف هذه البطاقة؟"))) return
+    try {
+      await deleteBoardCard(companyId, card.id)
+      setTaskBoard(prev => {
+        if (!prev) return null
+        return {
+          ...prev,
+          columns: prev.columns.map(col => ({
+            ...col,
+            cards: col.cards.filter(c => c.id !== card.id),
+          })),
+        }
+      })
+    } catch (err) {
+      setTaskBoardError(friendlyError(err, t("فشل حذف البطاقة")))
+      loadTaskBoard()
+    }
+  }
+
+  // HR Board Actions
+  const handleCreateHiringRequest = async () => {
+    if (!hiringTitle.trim() || !hiringRole.trim()) return
+    try {
+      setHiringError(null)
+      const hr = await createHiringRequest(companyId, {
+        title: hiringTitle.trim(),
+        role_needed: hiringRole.trim(),
+        department_id: hiringDeptId || undefined,
+        justification: hiringJustification.trim() || undefined,
+      })
+      setHiringRequests([hr, ...hiringRequests])
+      notify('success', t("تم إرسال طلب التوظيف"))
+      setShowCreateHiring(false)
+      setHiringTitle('')
+      setHiringRole('')
+      setHiringDeptId('')
+      setHiringJustification('')
+    } catch (err) {
+      setHiringError(friendlyError(err, t("فشل إنشاء طلب التوظيف")))
+    }
+  }
+
+  const handlePropose = async (hrId: string) => {
+    try {
+      const hr = await proposeHiringRequest(companyId, hrId)
+      setHiringRequests(hiringRequests.map(r => r.id === hrId ? hr : r))
+    } catch (err) {
+      setHrError(friendlyError(err, t("فشل إنشاء المقترح")))
+    }
+  }
+
+  const handleApprove = async (hrId: string) => {
+    try {
+      const hr = await approveHiringRequest(companyId, hrId)
+      setHiringRequests(hiringRequests.map(r => r.id === hrId ? hr : r))
+    } catch (err) {
+      setHrError(friendlyError(err, t("فشل الموافقة على طلب التوظيف")))
+    }
+  }
+
+  const handleReject = async (hrId: string) => {
+    try {
+      const hr = await rejectHiringRequest(companyId, hrId)
+      setHiringRequests(hiringRequests.map(r => r.id === hrId ? hr : r))
+    } catch (err) {
+      setHrError(friendlyError(err, t("فشل رفض طلب التوظيف")))
+    }
+  }
+
+  // Proposals Actions
+  const handleDecideProposal = async (proposalId: string, decision: 'approve' | 'reject' | 'forward') => {
+    try {
+      const prop = await decideProposal(companyId, proposalId, { decision })
+      setProposals(proposals.map(p => p.id === proposalId ? prop : p))
+    } catch (err) {
+      setProposalsError(friendlyError(err, t("فشل اتخاذ القرار")))
+    }
+  }
+
+  // Task Board Render
+  const renderTaskBoard = () => {
+    if (taskBoardLoading) return <div className="section-loading">{t("جاري تحميل لوحة المهام...")}</div>
+    if (taskBoardError) return <div className="error-message">{taskBoardError}</div>
+    if (!taskBoard) return null
+
+    return (
+      <div className="board-kanban" style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)', minHeight: '500px' }}>
+        {getColumnOrder().map(columnKey => {
+          const column = taskBoard.columns.find(c => c.column === columnKey)
+          if (!column) return null
+          return (
+            <div key={columnKey} className="board-column" style={{
+              flex: '1 1 300px',
+              minWidth: '280px',
+              backgroundColor: 'var(--color-bg-secondary)',
+              borderRadius: 'var(--border-radius)',
+              padding: 'var(--spacing-md)',
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: '400px',
+            }}>
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 'var(--spacing-md)',
+                paddingBottom: 'var(--spacing-sm)',
+                borderBottom: '2px solid var(--color-border)',
+              }}>
+                <h4 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
+                  {getColumnTitle(columnKey)}
+                  <span className="status-badge" style={{
+                    backgroundColor: columnKey === 'planned' ? '#96600a' :
+                                   columnKey === 'in_progress' ? '#0e7490' : '#146c43',
+                    fontSize: '0.7rem',
+                    padding: '2px 8px',
+                  }}>{column.cards.length}</span>
+                </h4>
+                {canManage(myRole) && (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => { setAddCardColumn(columnKey); setShowAddCard(true); }}
+                    style={{ fontSize: '0.75rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}
+                  >
+                    {t("+ بطاقة")}
+                  </button>
+                )}
+              </div>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)', minHeight: '200px' }}>
+                {column.cards.length === 0 ? (
+                  <div style={{
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--color-text-secondary)',
+                    fontSize: '0.875rem',
+                    padding: 'var(--spacing-lg)',
+                    border: '2px dashed var(--color-border)',
+                    borderRadius: 'var(--border-radius)',
+                    textAlign: 'center',
+                  }}>
+                    {t("لا توجد بطاقات")}
+                  </div>
+                ) : (
+                  column.cards.map((card, index) => (
+                    <div key={card.id} className="board-card" style={{
+                      backgroundColor: 'var(--color-bg-primary)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--border-radius)',
+                      padding: 'var(--spacing-md)',
+                      boxShadow: 'var(--shadow-sm)',
+                      animation: `fadeSlideIn 0.3s ease-out ${index * 0.03}s both`,
+                    }}>
+                      <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
+                      {card.body && (
+                        <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.75rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                          {card.body}
+                        </p>
+                      )}
+                      {card.task_id && (
+                        <span className="status-badge status-warning" style={{ fontSize: '0.65rem' }}>{t("مهمة حقيقية")}</span>
+                      )}
+                      <div style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginTop: 'var(--spacing-sm)',
+                        paddingTop: 'var(--spacing-sm)',
+                        borderTop: '1px solid var(--color-border)',
+                        fontSize: '0.7rem',
+                        color: 'var(--color-text-secondary)',
+                      }}>
+                        {card.employee_id && <span>{employees.find(e => e.id === card.employee_id)?.name || t("الموظف")}</span>}
+                        <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
+                          {getColumnOrder().filter(c => c !== card.column).map(col => (
+                            <button
+                              key={col}
+                              className="btn btn-secondary"
+                              onClick={() => handleMoveCard(card, col)}
+                              style={{ fontSize: '0.65rem', padding: '2px 8px' }}
+                            >
+                              → {getColumnTitle(col)}
+                            </button>
+                          ))}
+                          {!card.task_id && canManage(myRole) && (
+                            <button
+                              className="btn btn-danger"
+                              onClick={() => handleDeleteCard(card)}
+                              style={{ fontSize: '0.65rem', padding: '2px 8px' }}
+                            >
+                              {t("حذف")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
+  // Memory Board Render
+  const renderMemoryBoard = () => {
+    if (memoryLoading) return <div className="section-loading">{t("جاري تحميل لوحة الذاكرة...")}</div>
+    if (memoryError) return <div className="error-message">{memoryError}</div>
+
+    // Group by column
+    const columns = useMemo(() => {
+      const groups: Record<string, BoardCardPublic[]> = {}
+      memoryCards.forEach(card => {
+        if (!groups[card.column]) groups[card.column] = []
+        groups[card.column].push(card)
+      })
+      return groups
+    }, [memoryCards])
+
+    return (
+      <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+        <div style={{ display: 'flex', gap: 'var(--spacing-md)', flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', fontSize: '0.875rem' }}>
+            {t("تصفية بموظف:")}
+            <select
+              value={selectedEmployeeId || ''}
+              onChange={e => setSelectedEmployeeId(e.target.value || null)}
+              style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', borderRadius: 'var(--border-radius)', border: '1px solid var(--color-border)' }}
+            >
+              <option value="">{t("— جميع الموظفين —")}</option>
+              {employees.map(emp => (
+                <option key={emp.id} value={emp.id}>{emp.name} ({emp.role})</option>
+              ))}
+            </select>
+          </label>
+          {selectedEmployeeId && (
+            <button className="btn btn-secondary" onClick={() => setSelectedEmployeeId(null)} style={{ fontSize: '0.75rem' }}>
+              {t("مسح التصفية")}
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)' }}>
+          {Object.entries(columns).map(([colName, cards]) => (
+            <div key={colName} style={{ flex: '1 1 300px', minWidth: '280px' }}>
+              <h4 style={{ marginBottom: 'var(--spacing-sm)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
+                {colName}
+                <span className="status-badge" style={{ fontSize: '0.7rem' }}>{cards.length}</span>
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+                {cards.map((card, index) => (
+                  <div key={card.id} className="board-card" style={{
+                    backgroundColor: 'var(--color-bg-primary)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--border-radius)',
+                    padding: 'var(--spacing-md)',
+                    boxShadow: 'var(--shadow-sm)',
+                    animation: `fadeSlideIn 0.3s ease-out ${index * 0.03}s both`,
+                  }}>
+                    <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
+                    {card.body && (
+                      <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.75rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                        {card.body}
+                      </p>
+                    )}
+                    <div style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                      {card.memory_id ? t("الذاكرة") : t("بطاقة يدوية")}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // HR Board Render
+  const renderHRBoard = () => {
+    if (hrLoading) return <div className="section-loading">{t("جاري تحميل طلبات التوظيف...")}</div>
+    if (hrError) return <div className="error-message">{hrError}</div>
+
+    const STATUS_LABELS: Record<string, string> = {
+      open: t("مفتوح"),
+      proposed: t("مقترح"),
+      approved: t("موافق عليه"),
+      rejected: t("مرفوض"),
+      hired: t("تم التعيين"),
+    }
+
+    const STATUS_COLORS: Record<string, string> = {
+      open: '#96600a',
+      proposed: '#0e7490',
+      approved: '#146c43',
+      rejected: '#dc2626',
+      hired: '#7c3aed',
+    }
+
+    return (
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-lg)' }}>
+          <h3>{t("طلبات التوظيف")}</h3>
+          {canManage(myRole) && (
+            <button className="btn btn-primary" onClick={() => setShowCreateHiring(true)}>
+              {t("طلب توظيف جديد")}
+            </button>
+          )}
+        </div>
+
+        {showCreateHiring && (
+          <div className="modal-overlay" onClick={() => setShowCreateHiring(false)} role="dialog" aria-modal="true" aria-labelledby="create-hiring-title">
+            <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+              <h3 id="create-hiring-title">{t("طلب توظيف جديد")}</h3>
+              {hiringError && <div className="error-message small">{hiringError}</div>}
+              <div className="form-group">
+                <label htmlFor="hiring-title">{t("عنوان الطلب *")}</label>
+                <input id="hiring-title" type="text" value={hiringTitle} onChange={e => setHiringTitle(e.target.value)} placeholder={t("مثال: توظيف مطور واجهات أمامية")} autoFocus />
+              </div>
+              <div className="form-group">
+                <label htmlFor="hiring-role">{t("الدور المطلوب *")}</label>
+                <input id="hiring-role" type="text" value={hiringRole} onChange={e => setHiringRole(e.target.value)} placeholder={t("مثال: Frontend Developer")} />
+              </div>
+              <div className="form-group">
+                <label htmlFor="hiring-dept">{t("القسم")}</label>
+                <select id="hiring-dept" value={hiringDeptId} onChange={e => setHiringDeptId(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">{t("— لا يوجد —")}</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label htmlFor="hiring-justification">{t("السبب")}</label>
+                <textarea id="hiring-justification" value={hiringJustification} onChange={e => setHiringJustification(e.target.value)} rows={3} placeholder={t("سبب الحاجة لهذا الموظف")} />
+              </div>
+              <div className="modal-actions">
+                <button className="btn btn-secondary" onClick={() => setShowCreateHiring(false)}>{t("إلغاء")}</button>
+                <button className="btn btn-primary" onClick={handleCreateHiringRequest}>{t("إنشاء")}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {hiringRequests.length === 0 ? (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-xl)' }}>{t("لا توجد طلبات توظيف")}</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
+            {hiringRequests.map((hr, index) => (
+              <div key={hr.id} className="card" style={{
+                borderLeft: `4px solid ${STATUS_COLORS[hr.status] || '#64748b'}`,
+                animation: `fadeSlideIn 0.3s ease-out ${index * 0.05}s both`,
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-sm)' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{hr.title}</h4>
+                    <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("الدور:")}{hr.role_needed}</p>
+                  </div>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[hr.status] || '#64748b', fontSize: '0.75rem' }}>
+                    {STATUS_LABELS[hr.status] || hr.status}
+                  </span>
+                </div>
+                {hr.justification && (
+                  <p style={{ margin: '0 0 var(--spacing-sm)', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{hr.justification}</p>
+                )}
+                {hr.proposed_name && (
+                  <div style={{ backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', marginBottom: 'var(--spacing-sm)', fontSize: '0.875rem' }}>
+                    <strong>{t("المقترح:")}</strong> {hr.proposed_name}{t("— الرتبة:")}{hr.proposed_rank}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
+                  {hr.status === 'open' && canManage(myRole) && (
+                    <button className="btn btn-primary" onClick={() => handlePropose(hr.id)} style={{ fontSize: '0.75rem' }}>{t("إنشاء مقترح")}</button>
+                  )}
+                  {hr.status === 'proposed' && canApprove(myRole) && (
+                    <>
+                      <button className="btn btn-success" onClick={() => handleApprove(hr.id)} style={{ fontSize: '0.75rem' }}>{t("موافقة وتعيين")}</button>
+                      <button className="btn btn-danger" onClick={() => handleReject(hr.id)} style={{ fontSize: '0.75rem' }}>{t("رفض")}</button>
+                    </>
+                  )}
+                  {hr.status === 'hired' && (
+                    <span className="status-badge status-completed" style={{ fontSize: '0.75rem' }}>{t("تم التعيين:")} {employees.find(e => e.id === hr.approved_employee_id)?.name || hr.proposed_name || ''}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Proposals Inbox Render
+  const renderProposalsInbox = () => {
+    if (proposalsLoading) return <div className="section-loading">{t("جاري تحميل المقترحات...")}</div>
+    if (proposalsError) return <div className="error-message">{proposalsError}</div>
+
+    const STATUS_LABELS: Record<string, string> = {
+      pending: t("قيد المراجعة"),
+      forwarded: t("مُحول"),
+      approved: t("موافق عليه"),
+      rejected: t("مرفوض"),
+      executed: t("تم التنفيذ"),
+    }
+
+    const STATUS_COLORS: Record<string, string> = {
+      pending: '#96600a',
+      forwarded: '#0e7490',
+      approved: '#146c43',
+      rejected: '#dc2626',
+      executed: '#7c3aed',
+    }
+
+    return (
+      <div>
+        <h3>{t("صندوق المقترحات الواردة")}</h3>
+        {proposals.length === 0 ? (
+          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-xl)' }}>{t("لا توجد مقترحات")}</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
+            {proposals.map((prop, index) => (
+              <div key={prop.id} className="card" style={{
+                borderLeft: `4px solid ${STATUS_COLORS[prop.status] || '#64748b'}`,
+                animation: `fadeSlideIn 0.3s ease-out ${index * 0.05}s both`,
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-sm)' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{t("إجراء:")}{prop.action}</h4>
+                    <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("من موظف:")} {employees.find(e => e.id === prop.from_employee_id)?.name || t("الموظف")}</p>
+                  </div>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[prop.status] || '#64748b', fontSize: '0.75rem' }}>
+                    {STATUS_LABELS[prop.status] || prop.status}
+                  </span>
+                </div>
+                <details style={{ marginBottom: 'var(--spacing-sm)' }}>
+                  <summary style={{ cursor: 'pointer', color: 'var(--color-primary)', fontSize: '0.875rem' }}>{t("عرض البيانات")}</summary>
+                  <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.7rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
+                    {prop.payload}
+                  </pre>
+                </details>
+                {prop.history && prop.history !== '[]' && (
+                  <details>
+                    <summary style={{ cursor: 'pointer', color: 'var(--color-primary)', fontSize: '0.875rem' }}>{t("سلسلة الموافقة")}</summary>
+                    <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.7rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
+                      {prop.history}
+                    </pre>
+                  </details>
+                )}
+                {prop.status === 'pending' && (
+                  <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
+                    <button className="btn btn-success" onClick={() => handleDecideProposal(prop.id, 'approve')} style={{ fontSize: '0.75rem' }}>{t("موافقة")}</button>
+                    <button className="btn btn-danger" onClick={() => handleDecideProposal(prop.id, 'reject')} style={{ fontSize: '0.75rem' }}>{t("رفض")}</button>
+                    <button className="btn btn-secondary" onClick={() => handleDecideProposal(prop.id, 'forward')} style={{ fontSize: '0.75rem' }}>{t("تحويل")}</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (taskBoardLoading && activeTab === 'tasks') {
+    return <div className="section-loading">{t("جاري التحميل...")}</div>
+  }
+
+  return (
+    <section className="section boards-section">
+      <div className="section-header">
+        <h2>{t("اللوحات")}</h2>
+      </div>
+
+      {/* Tab Navigation */}
+      <div className="board-tabs" style={{
+        display: 'flex',
+        gap: 'var(--spacing-xs)',
+        marginBottom: 'var(--spacing-lg)',
+        borderBottom: '2px solid var(--color-border)',
+        paddingBottom: 'var(--spacing-sm)',
+      }}>
+        <button
+          className={`btn ${activeTab === 'tasks' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('tasks')}
+          style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
+        >
+          {t("المهام (كانبان)")}
+        </button>
+        <button
+          className={`btn ${activeTab === 'memory' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('memory')}
+          style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
+        >
+          {t("الذاكرة")}
+        </button>
+        <button
+          className={`btn ${activeTab === 'hr' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('hr')}
+          style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
+        >
+          {t("الموارد البشرية")}
+        </button>
+        <button
+          className={`btn ${activeTab === 'proposals' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('proposals')}
+          style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
+        >
+          {t("المقترحات")}
+        </button>
+      </div>
+
+      {activeTab === 'tasks' && renderTaskBoard()}
+      {activeTab === 'memory' && renderMemoryBoard()}
+      {activeTab === 'hr' && renderHRBoard()}
+      {activeTab === 'proposals' && renderProposalsInbox()}
+
+      {/* Add Card Modal */}
+      {showAddCard && (
+        <div className="modal-overlay" onClick={() => setShowAddCard(false)} role="dialog" aria-modal="true" aria-labelledby="add-card-title">
+          <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+            <h3 id="add-card-title">{t("إضافة بطاقة يدوية")}</h3>
+            {addCardError && <div className="error-message small">{addCardError}</div>}
+            <div className="form-group">
+              <label htmlFor="add-card-column">{t("العمود")}</label>
+              <select id="add-card-column" value={addCardColumn} onChange={e => setAddCardColumn(e.target.value)} style={{ width: '100%' }}>
+                {getColumnOrder().map(col => (
+                  <option key={col} value={col}>{getColumnTitle(col)}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="add-card-title">{t("العنوان *")}</label>
+              <input id="add-card-title" type="text" value={addCardTitle} onChange={e => setAddCardTitle(e.target.value)} placeholder={t("عنوان البطاقة")} autoFocus />
+            </div>
+            <div className="form-group">
+              <label htmlFor="add-card-body">{t("الوصف")}</label>
+              <textarea id="add-card-body" value={addCardBody} onChange={e => setAddCardBody(e.target.value)} rows={3} placeholder={t("تفاصيل البطاقة")} />
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setShowAddCard(false)}>{t("إلغاء")}</button>
+              <button className="btn btn-primary" onClick={handleCreateCard}>{t("إضافة")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

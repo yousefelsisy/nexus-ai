@@ -1,0 +1,156 @@
+"""Budget configuration API endpoints.
+
+Provides endpoints for managing company and employee budget settings.
+"""
+
+from datetime import datetime
+from typing import Optional
+
+import structlog
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app import db
+from app.db import User
+from app.auth import get_current_user
+from app.errors import (
+    NotFoundError,
+    BudgetExhaustedError,
+    ValidationError,
+    error_response,
+)
+from app.budgets.service import BudgetService
+from app.models.employee import Employee
+from app.collab.permissions import (
+    require_company_role,
+    CompanyRole,
+)
+
+logger = structlog.get_logger()
+
+router = APIRouter(prefix="/budgets", tags=["budgets"])
+
+
+class BudgetUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    monthly_budget_usd: Optional[float] = None
+
+
+class EmployeeBudgetUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    per_task_cap_usd: Optional[float] = None
+
+
+class BudgetInfo(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    company_id: str
+    monthly_budget_usd: Optional[float] = None
+    current_month_costs_usd: float
+    total_costs_usd: float
+    budget_percent_used: float
+
+
+class EmployeeBudgetInfo(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
+
+    employee_id: str
+    per_task_cap_usd: Optional[float] = None
+    current_task_cost_usd: float
+    total_costs_usd: float
+
+
+@router.get("", response_model=BudgetInfo)
+async def get_company_budget(
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get company budget configuration and current usage. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        costs = await BudgetService.get_company_costs(session, company_id)
+        return BudgetInfo(**costs)
+
+
+@router.patch("", response_model=BudgetInfo)
+async def update_company_budget(
+    budget_in: BudgetUpdate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Update company monthly budget. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        updated = await BudgetService.update_company_budget(
+            session,
+            company_id,
+            budget_in.monthly_budget_usd,
+        )
+
+    async with db.async_session_factory() as session:
+        costs = await BudgetService.get_company_costs(session, company_id)
+        return BudgetInfo(**costs)
+
+
+@router.get("/employees/{employee_id}", response_model=EmployeeBudgetInfo)
+async def get_employee_budget(
+    employee_id: str,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get employee budget configuration and current usage. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        _emp = await session.get(Employee, employee_id)
+        if not _emp or _emp.company_id != company_id:
+            raise NotFoundError("Employee not found")
+        costs = await BudgetService.get_employee_costs(session, employee_id)
+        if not costs:
+            raise NotFoundError("Employee not found")
+        return EmployeeBudgetInfo(**costs)
+
+
+@router.patch("/employees/{employee_id}", response_model=EmployeeBudgetInfo)
+async def update_employee_budget(
+    employee_id: str,
+    budget_in: EmployeeBudgetUpdate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Update employee per-task cost cap. Requires admin+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        _emp = await session.get(Employee, employee_id)
+        if not _emp or _emp.company_id != company_id:
+            raise NotFoundError("Employee not found")
+        if budget_in.per_task_cap_usd is not None and budget_in.per_task_cap_usd < 0:
+            raise ValidationError("Budget cap cannot be negative")
+        updated = await BudgetService.update_employee_budget_cap(
+            session,
+            employee_id,
+            budget_in.per_task_cap_usd,
+        )
+
+    async with db.async_session_factory() as session:
+        costs = await BudgetService.get_employee_costs(session, employee_id)
+        return EmployeeBudgetInfo(**costs)
+
+
+@router.get("/usage", response_model=dict)
+async def get_usage_summary(
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Get usage summary with all-time and monthly totals. Requires viewer+."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        company_costs = await BudgetService.get_company_costs(session, company_id)
+        # Note: We'd need employee costs aggregated too
+        return {
+            "company_id": company_id,
+            "monthly_budget_usd": company_costs.get("monthly_budget_usd"),
+            "monthly_earned_usd": company_costs.get("current_month_costs_usd", 0),
+            "all_time_usd": company_costs.get("total_costs_usd", 0),
+        }

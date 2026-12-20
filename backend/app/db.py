@@ -1,0 +1,146 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.base import Base
+from app.config import settings
+
+
+def get_engine() -> AsyncEngine:
+    eng = create_async_engine(
+        settings.DATABASE_URL,
+        echo=settings.DEBUG,
+        connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {},
+    )
+    if "sqlite" in settings.DATABASE_URL:
+        from sqlalchemy import event as _event
+        @_event.listens_for(eng.sync_engine, "connect")
+        def _sqlite_pragmas(dbapi_conn, _rec):
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=5000")
+            cur.close()
+    return eng
+
+
+engine = get_engine()
+
+async_session_factory = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    autoflush=False,
+    expire_on_commit=False,
+)
+
+
+async def get_db() -> AsyncSession:
+    async with async_session_factory() as session:
+        yield session
+
+
+def sync_missing_columns(sync_conn) -> list:
+    """Add model columns missing from existing tables (SQLite upgrade path).
+
+    create_all() creates new tables but never adds columns to old ones, so an
+    upgraded app on an old database 500s (e.g. employees.department_id).
+    This runs at startup in dev and in the packaged desktop sidecar alike.
+    Returns list of "table.column" added.
+    """
+    from sqlalchemy import inspect, text
+
+    added = []
+    insp = inspect(sync_conn)
+    existing_tables = set(insp.get_table_names())
+    for table in Base.metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        existing_cols = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name in existing_cols:
+                continue
+            col_type = col.type.compile(dialect=sync_conn.dialect)
+            ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col_type}'
+            default = col.default.arg if col.default is not None else None
+            if isinstance(default, bool):
+                ddl += f" DEFAULT {1 if default else 0}"
+            elif isinstance(default, (int, float)):
+                ddl += f" DEFAULT {default}"
+            elif isinstance(default, str):
+                ddl += " DEFAULT '" + default.replace("'", "''") + "'"
+            sync_conn.execute(text(ddl))
+            added.append(f"{table.name}.{col.name}")
+    return added
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user = relationship("User", backref="refresh_tokens")
+
+
+# Import other models to register them with Base for migrations
+from app.models.company import Company, CompanyStatus
+from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
+from app.models.employee import Employee, EmployeeStatus
+from app.models.task import Task, TaskStatus
+from app.models.approval_request import ApprovalRequest, ApprovalStatus, ApprovalType
+from app.models.tool_grant import ToolGrant
+from app.models.mcp_server import McpServer
+from app.models.tool_execution import ToolExecution
+from app.models.memory import Memory, MemoryScope, MemorySource
+from app.models.office_layout import OfficeLayout
+from app.models.membership import CompanyMembership, CompanyInvite, MembershipEvent, CompanyRole
+
+__all__ = [
+    "Base",
+    "User",
+    "RefreshToken",
+    "Company",
+    "CompanyStatus",
+    "ProviderConnection",
+    "ProviderConnectionStatus",
+    "Employee",
+    "EmployeeStatus",
+    "Task",
+    "TaskStatus",
+    "ApprovalRequest",
+    "ApprovalStatus",
+    "ApprovalType",
+    "ToolGrant",
+    "McpServer",
+    "ToolExecution",
+    "Memory",
+    "MemoryScope",
+    "MemorySource",
+    "OfficeLayout",
+    "CompanyMembership",
+    "CompanyInvite",
+    "MembershipEvent",
+    "CompanyRole",
+    "async_session_factory",
+    "engine",
+    "get_db",
+]

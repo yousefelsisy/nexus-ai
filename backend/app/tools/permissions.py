@@ -1,0 +1,144 @@
+"""Tool permission checking logic."""
+
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.tool_grant import ToolGrant
+
+
+async def check_grant(
+    session: AsyncSession,
+    employee_id: str,
+    tool_name: str,
+    args: dict,
+) -> tuple[bool, str, ToolGrant | None]:
+    """
+    Check if an employee has a grant for a tool and if the arguments satisfy constraints.
+
+    Returns:
+        (allowed: bool, reason: str, grant: ToolGrant | None)
+    """
+    # Find the grant
+    stmt = select(ToolGrant).where(
+        ToolGrant.employee_id == employee_id,
+        ToolGrant.tool_name == tool_name,
+    )
+    result = await session.execute(stmt)
+    grant = result.scalar_one_or_none()
+
+    if not grant:
+        return False, f"No grant found for tool '{tool_name}'", None
+
+    # Parse constraints
+    constraints = {}
+    if grant.constraints:
+        try:
+            constraints = json.loads(grant.constraints)
+        except json.JSONDecodeError:
+            return False, "Invalid grant constraints (malformed JSON)", grant
+
+    # Check constraints based on tool prefix
+    if tool_name.startswith("filesystem."):
+        return _check_filesystem_constraints(grant, constraints, args)
+    elif tool_name.startswith("web."):
+        return _check_web_constraints(grant, constraints, args)
+    elif tool_name == "code.execute":
+        return _check_code_execute_constraints(grant, constraints, args)
+
+    # No specific constraints for this tool type
+    return True, "Grant allows execution", grant
+
+
+def _check_filesystem_constraints(
+    grant: ToolGrant, constraints: dict, args: dict
+) -> tuple[bool, str, ToolGrant]:
+    """Check filesystem path constraints."""
+    allowed_paths = constraints.get("paths", [])
+    if not allowed_paths:
+        return False, "Grant has no allowed paths configured", grant
+
+    path = args.get("path")
+    if not path:
+        return False, "Missing 'path' argument", grant
+
+    # Resolve absolute path, following symlinks
+    try:
+        requested_path = Path(path).resolve()
+    except (OSError, ValueError) as e:
+        return False, f"Invalid path: {e}", grant
+
+    # Check for path traversal attempts
+    try:
+        requested_path.relative_to(requested_path.anchor)
+    except ValueError:
+        return False, "Path traversal attempt detected", grant
+
+    _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg"]
+    for _sp in _sensitive:
+        try:
+            requested_path.relative_to(_sp.resolve())
+            return False, "Path is in a sensitive directory", grant
+        except ValueError:
+            continue
+    # Check if requested path is within any allowed path
+    for allowed in allowed_paths:
+        try:
+            allowed_path = Path(allowed).resolve()
+            # Check if requested path is inside allowed path
+            requested_path.relative_to(allowed_path)
+            return True, "Path allowed by grant", grant
+        except ValueError:
+            # requested_path is not relative to allowed_path
+            continue
+
+    return False, f"Path '{path}' not within any allowed grant paths", grant
+
+
+def _check_web_constraints(
+    grant: ToolGrant, constraints: dict, args: dict
+) -> tuple[bool, str, ToolGrant]:
+    """Check web domain constraints."""
+    allowed_domains = constraints.get("domains", [])
+    if not allowed_domains:
+        return False, "Grant has no allowed domains configured", grant
+
+    url = args.get("url") or args.get("query")
+    if not url:
+        return False, "Missing 'url' or 'query' argument", grant
+
+    # For web.search, we need to extract domain from search results
+    # For now, we allow search if any domain is allowed
+    if "://" not in url:
+        # It's a search query, allow if any domain is configured
+        return True, "Search query allowed (domain check on results)", grant
+
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+    except Exception:
+        return False, "Invalid URL", grant
+
+    # Check if host matches any allowed domain (exact or subdomain)
+    for allowed in allowed_domains:
+        if host == allowed or host.endswith("." + allowed):
+            return True, f"Domain '{host}' allowed by grant", grant
+
+    return False, f"Domain '{host}' not in allowed domains: {allowed_domains}", grant
+
+
+def _check_code_execute_constraints(
+    grant: ToolGrant, constraints: dict, args: dict
+) -> tuple[bool, str, ToolGrant]:
+    """Check code execution constraints."""
+    allowed_commands = constraints.get("commands", ["python"])
+    language = args.get("language", "python")
+
+    if language not in allowed_commands:
+        return False, f"Language '{language}' not in allowed commands: {allowed_commands}", grant
+
+    return True, "Code execution allowed", grant
