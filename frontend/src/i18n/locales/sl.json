@@ -636,5 +636,11 @@
   "فشل التنفيذ": "Dejanje ni uspelo",
   "الكل": "Vse",
   "المسؤول": "Izvajalec",
-  "ابحث في المهام...": "Išči naloge..."
+  "ابحث في المهام...": "Išči naloge...",
+  "ربط هاتف": "Pair a phone",
+  "امسح رمز QR من تطبيق NEXUS على هاتفك وهو على نفس شبكة Wi-Fi. الرمز صالح 5 دقائق ولمرة واحدة.": "Scan the QR code from the NEXUS app on your phone on the same Wi-Fi. The code is valid for 5 minutes, once.",
+  "إنشاء رمز الربط": "Create pairing code",
+  "تعذر إنشاء رمز الربط": "Could not create pairing code",
+  "وضع الشبكة المحلية غير مفعّل. أعد تشغيل التطبيق مع NEXUS_LAN=1 ثم أنشئ رمزًا جديدًا.": "LAN mode is off. Restart the app with NEXUS_LAN=1, then create a new code.",
+  "إنشاء رمز جديد": "Create a new code"
 }

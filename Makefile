@@ -50,7 +50,7 @@ dev-lan:
 	@echo "WARNING: LAN mode - backend+frontend bind 0.0.0.0 (local network only)."
 	@echo "Never port-forward these ports to the public internet."
 	@trap 'kill 0' INT TERM EXIT; \
-	(cd backend && LAN_MODE=true HOST=0.0.0.0 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000) & \
+	(cd backend && NEXUS_LAN=1 NEXUS_HOST=0.0.0.0 NEXUS_PORT=8000 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000) & \
 	(cd frontend && npx vite --host 0.0.0.0 --port 5173) & \
 	wait
 

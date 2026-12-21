@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from '../src/lib.js';
+import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from '../src/lib.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -87,5 +87,15 @@ describe('lib.js helpers', () => {
       assert.equal(env.NEXUS_HOST, '127.0.0.1');
       assert.equal(env.NEXUS_LAN, '0');
     });
+  });
+});
+describe('choosePort', () => {
+  it('defaults to 8000 when free or falls back', async () => {
+    const p = await choosePort(undefined);
+    assert.ok(Number.isInteger(p) && p > 0);
+  });
+  it('honours NEXUS_PORT when free', async () => {
+    const free = await findFreePort();
+    assert.equal(await choosePort(String(free)), free);
   });
 });

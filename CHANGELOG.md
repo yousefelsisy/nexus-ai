@@ -3,6 +3,16 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.2.0] - 2026-12-21
+
+### Added
+- Mobile pairing for the Android client: stable backend port (NEXUS_PORT,
+  default 8000), LAN health/frontend serving, "Pair a phone" QR page with
+  5-minute single-use tokens (`nexus://pair?host=…&port=…&token=…`),
+  USB/adb-reverse pairing for development, and docs/MOBILE_PAIRING.md.
+  New pairing strings added to all 57 locales (English fallback outside
+  Arabic, pending native review).
+
 ## [0.1.2] — 2026-12-21
 
 ### Security

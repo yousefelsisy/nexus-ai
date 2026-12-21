@@ -147,3 +147,5 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 ## License
 
 [MIT](LICENSE) © 2026 NEXUS AI contributors.
+
+Mobile pairing: see [docs/MOBILE_PAIRING.md](docs/MOBILE_PAIRING.md).

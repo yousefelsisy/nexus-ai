@@ -43,7 +43,7 @@ def main(argv=None):
         return 0
 
     host, port, data_dir = prepare_env()
-    print(f"NEXUS_BACKEND_READY port={port}", flush=True)
+    print(f"NEXUS_BACKEND_READY host={host} port={port}", flush=True)
     uvicorn.run("app.main:app", host=host, port=port, log_level="info", access_log=False)
     return 0
 
@@ -56,13 +56,8 @@ def prepare_env():
     else:
         data_dir = Path.home() / ".nexus-ai" / "data"
 
-    port_env = os.environ.get("NEXUS_PORT")
-    if port_env:
-        port = int(port_env)
-    else:
-        port = 0  # auto-pick
-
-    host = os.environ.get("NEXUS_HOST", "127.0.0.1")
+    port = int(os.environ.get("NEXUS_PORT") or 8000)
+    host = "0.0.0.0" if os.environ.get("NEXUS_LAN") == "1" else os.environ.get("NEXUS_HOST", "127.0.0.1")
 
     # Create data directory
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -87,9 +82,14 @@ def prepare_env():
             jwt_secret_file.chmod(0o600)
         os.environ["SECRET_KEY"] = secret_key
 
-    # Pick free port if port is 0
-    if port == 0:
+    # Stable port for phone pairing; fall back only if taken.
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((host, port))
+    except OSError:
         port = find_free_port()
+    os.environ["NEXUS_PORT"] = str(port)
+    print(f"NEXUS backend listening on {host}:{port}", flush=True)
 
     return host, port, data_dir
 

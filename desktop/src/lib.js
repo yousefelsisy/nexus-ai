@@ -62,3 +62,19 @@ export function buildBackendEnv({ dataDir, frontendDist, port, lan }) {
     NEXUS_LAN: lan ? '1' : '0'
   };
 }
+export function tryPort(port, host = '0.0.0.0') {
+  return new Promise(resolve => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', () => resolve(false));
+    server.listen(port, host, () => server.close(() => resolve(true)));
+  });
+}
+
+// Stable port so a paired phone's saved address survives restarts:
+// NEXUS_PORT if set, else 8000, free port only if that is taken.
+export async function choosePort(envPort) {
+  const preferred = Number(envPort) || 8000;
+  if (await tryPort(preferred)) return preferred;
+  return findFreePort();
+}

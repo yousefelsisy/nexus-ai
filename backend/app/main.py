@@ -47,6 +47,7 @@ from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
 from app.office.router import router as office_router
 from app.org.router import router as org_router
+from app.pairing.router import router as pairing_router
 from app.providers import router as providers_router
 from app.skills.router import router as skills_router
 from app.tasks import router as tasks_router
@@ -112,6 +113,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=["null"],  # APK-bundled WebView origin (docs/MOBILE_PAIRING.md)
     allow_origin_regex=(
         r"http://(localhost|127\.0\.0\.1|\[::1\]"
         r"|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
@@ -133,6 +135,7 @@ app.include_router(tools_router)
 app.include_router(memory_router)
 app.include_router(office_router)
 app.include_router(collab_router)
+app.include_router(pairing_router)
 app.include_router(org_router)
 app.include_router(boards_router)
 app.include_router(hiring_router)
@@ -424,6 +427,7 @@ if _frontend_dist:
                     "org",
                     "boards",
                     "hiring",
+                    "pairing",
                 )
             ):
                 raise HTTPException(status_code=404, detail="Not found")

@@ -12,6 +12,7 @@ import { MemorySection } from './components/MemorySection'
 import { TeamSection } from './components/TeamSection'
 import { AdminBoardSection } from './components/AdminBoardSection'
 import { DashboardSection } from './components/DashboardSection'
+import { PairPhoneSection } from './components/PairPhoneSection'
 const OfficeSection = lazy(() => import('./components/OfficeSection').then(m => ({ default: m.OfficeSection })))
 const SkillsSection = lazy(() => import('./components/SkillsSection').then(m => ({ default: m.SkillsSection })))
 const BoardsSection = lazy(() => import('./components/BoardsSection').then(m => ({ default: m.BoardsSection })))
@@ -29,7 +30,7 @@ import { getCurrentUser, logout, UserPublic } from './api/auth'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair'
 
 interface NavItem {
   id: View
@@ -79,6 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'office', label: "المكتب", icon: <IconOffice />, requiresCompany: true },
       { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
+      { id: 'pair', label: "ربط هاتف", icon: <IconChat /> },
     ],
   },
 ]
@@ -318,7 +320,7 @@ function App() {
 
       const userData = await getCurrentUser()
       setUser(userData)
-      setView('companies')
+      setView(new URLSearchParams(location.search).get('view') === 'pair' ? 'pair' : 'companies')
     } catch (err) {
       localStorage.removeItem('access_token')
       setView('login')
@@ -588,6 +590,7 @@ function App() {
         {view === 'skills' && currentCompanyId && (
           <div className="section"><SkillsSection companyId={currentCompanyId} /></div>
         )}
+        {view === 'pair' && (<div className="section"><PairPhoneSection /></div>)}
         {view === 'adminboard' && currentCompanyId && (
           <div className="section"><AdminBoardSection companyId={currentCompanyId} /></div>
         )}

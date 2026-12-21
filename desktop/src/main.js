@@ -5,7 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
-import { findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from './lib.js';
+import { choosePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from './lib.js';
 
 let mainWindow = null;
 let tray = null;
@@ -70,7 +70,8 @@ function spawnBackend(dataDir, frontendDist) {
 
     const lan = process.env.NEXUS_LAN === '1';
 
-    findFreePort().then(port => {
+    choosePort(process.env.NEXUS_PORT).then(port => {
+      console.log(`NEXUS backend port: ${port}`);
       backendPort = port;
 
       const env = buildBackendEnv({
@@ -172,6 +173,7 @@ function createTray() {
   const rebuildMenu = () => Menu.buildFromTemplate([
     { label: 'فتح NEXUS AI', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },
     { label: backendProcess ? `يعمل في الخلفية (منفذ ${backendPort})` : 'الخادم متوقف', enabled: false },
+    { label: 'Pair a phone / ربط هاتف', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); mainWindow.loadURL(`http://127.0.0.1:${backendPort}/?view=pair`); } } },
     { type: 'separator' },
     { label: 'الإغلاق يصغّر للتراي ويكمل الشغل', type: 'checkbox', checked: settings.closeToTray,
       click: (i) => { settings.closeToTray = i.checked; saveSettings(); } },
