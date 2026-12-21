@@ -1,31 +1,21 @@
 import structlog
-from typing import List, Optional
-
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
-    ValidationError,
-    PermissionDeniedError,
-    error_response,
 )
 from app.models.company import Company
 from app.models.department import Department
 from app.models.employee import Employee
-from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    can_manage_employees,
-    get_user_role_in_company,
-    CompanyRole,
-)
 
 logger = structlog.get_logger()
 
@@ -34,13 +24,14 @@ router = APIRouter(prefix="/org", tags=["org"])
 
 # --- Pydantic Models ---
 
+
 class DepartmentCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    head_employee_id: Optional[str] = None
+    description: str | None = None
+    color: str | None = None
+    head_employee_id: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -51,34 +42,32 @@ class DepartmentCreate(BaseModel):
 
     @field_validator("color")
     @classmethod
-    def validate_color(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
-            if not v.startswith("#") or len(v) != 7:
-                raise ValueError("Color must be a hex color like #FF5733")
+    def validate_color(cls, v: str | None) -> str | None:
+        if v is not None and (not v.startswith("#") or len(v) != 7):
+            raise ValueError("Color must be a hex color like #FF5733")
         return v
 
 
 class DepartmentUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: Optional[str] = None
-    description: Optional[str] = None
-    color: Optional[str] = None
-    head_employee_id: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
+    color: str | None = None
+    head_employee_id: str | None = None
 
     @field_validator("name")
     @classmethod
-    def validate_name(cls, v: Optional[str]) -> Optional[str]:
+    def validate_name(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
             raise ValueError("Name cannot be empty")
         return v.strip() if v else v
 
     @field_validator("color")
     @classmethod
-    def validate_color(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
-            if not v.startswith("#") or len(v) != 7:
-                raise ValueError("Color must be a hex color like #FF5733")
+    def validate_color(cls, v: str | None) -> str | None:
+        if v is not None and (not v.startswith("#") or len(v) != 7):
+            raise ValueError("Color must be a hex color like #FF5733")
         return v
 
 
@@ -91,9 +80,9 @@ class DepartmentPublic(BaseModel):
     id: str
     company_id: str
     name: str
-    description: Optional[str] = None
-    color: Optional[str] = None
-    head_employee_id: Optional[str] = None
+    description: str | None = None
+    color: str | None = None
+    head_employee_id: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -105,11 +94,11 @@ class OrgChartNode(BaseModel):
     name: str
     role: str
     rank: str
-    department_id: Optional[str] = None
-    department_name: Optional[str] = None
-    department_color: Optional[str] = None
+    department_id: str | None = None
+    department_name: str | None = None
+    department_color: str | None = None
     is_department_head: bool = False
-    children: List["OrgChartNode"] = []
+    children: list["OrgChartNode"] = []
 
 
 class OrgChartResponse(BaseModel):
@@ -117,25 +106,22 @@ class OrgChartResponse(BaseModel):
 
     company_id: str
     company_name: str
-    departments: List[DepartmentPublic]
-    tree: List[OrgChartNode]
+    departments: list[DepartmentPublic]
+    tree: list[OrgChartNode]
 
 
 # --- Helper Functions ---
 
-async def get_department_in_company(
-    department_id: str, company_id: str
-) -> Optional[Department]:
+
+async def get_department_in_company(department_id: str, company_id: str) -> Department | None:
     async with db.async_session_factory() as session:
-        stmt = select(Department).where(
-            Department.id == department_id,
-            Department.company_id == company_id
-        )
+        stmt = select(Department).where(Department.id == department_id, Department.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
 # --- Endpoints ---
+
 
 @router.post("/departments", response_model=DepartmentPublic, status_code=status.HTTP_201_CREATED)
 async def create_department(
@@ -149,10 +135,7 @@ async def create_department(
 
         # Validate head_employee_id if provided
         if dept_in.head_employee_id:
-            stmt = select(Employee).where(
-                Employee.id == dept_in.head_employee_id,
-                Employee.company_id == company_id
-            )
+            stmt = select(Employee).where(Employee.id == dept_in.head_employee_id, Employee.company_id == company_id)
             head = (await session.execute(stmt)).scalar_one_or_none()
             if not head:
                 raise NotFoundError("Head employee not found in this company")
@@ -172,7 +155,7 @@ async def create_department(
     return DepartmentPublic.model_validate(department)
 
 
-@router.get("/departments", response_model=List[DepartmentPublic])
+@router.get("/departments", response_model=list[DepartmentPublic])
 async def list_departments(
     company_id: str = Query(..., description="Company ID"),
     user: User = Depends(get_current_user),
@@ -221,15 +204,11 @@ async def update_department(
             raise NotFoundError("Department not found")
 
         # Validate head_employee_id if provided
-        if dept_in.head_employee_id is not None:
-            if dept_in.head_employee_id:
-                stmt = select(Employee).where(
-                    Employee.id == dept_in.head_employee_id,
-                    Employee.company_id == company_id
-                )
-                head = (await session.execute(stmt)).scalar_one_or_none()
-                if not head:
-                    raise NotFoundError("Head employee not found in this company")
+        if dept_in.head_employee_id is not None and dept_in.head_employee_id:
+            stmt = select(Employee).where(Employee.id == dept_in.head_employee_id, Employee.company_id == company_id)
+            head = (await session.execute(stmt)).scalar_one_or_none()
+            if not head:
+                raise NotFoundError("Head employee not found in this company")
 
         if dept_in.name is not None:
             department.name = dept_in.name
@@ -263,6 +242,7 @@ async def delete_department(
             raise NotFoundError("Department not found")
 
         from sqlalchemy import delete
+
         stmt = delete(Department).where(Department.id == department_id)
         await session.execute(stmt)
         await session.commit()

@@ -3,36 +3,29 @@
 Provides endpoints for listing, approving, and rejecting approval requests.
 """
 
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 
 import structlog
-from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 
 from app import db
-from app.db import User
-from sqlalchemy import select
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    accessible_company_ids,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
-    ValidationError,
-    ConflictError,
-    PermissionDeniedError,
-    error_response,
 )
 from app.models.approval_request import (
     ApprovalRequest,
     ApprovalStatus,
-    ApprovalType,
 )
 from app.models.task import Task, TaskStatus
-from app.collab.permissions import (
-    require_company_role,
-    CompanyRole,
-    accessible_company_ids,
-)
 
 logger = structlog.get_logger()
 
@@ -44,28 +37,27 @@ class ApprovalRequestPublic(BaseModel):
 
     id: str
     company_id: str
-    task_id: Optional[str] = None
+    task_id: str | None = None
     approval_type: str
     status: str
-    reason: Optional[str] = None
+    reason: str | None = None
     requested_at: datetime
-    reviewed_at: Optional[datetime] = None
-    reviewer_user_id: Optional[str] = None
-    requested_by: Optional[str] = None
+    reviewed_at: datetime | None = None
+    reviewer_user_id: str | None = None
+    requested_by: str | None = None
 
 
 class ApprovalAction(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    reason: Optional[str] = None
-    reviewer_note: Optional[str] = None
+    reason: str | None = None
+    reviewer_note: str | None = None
 
 
-async def get_approval_in_company(
-    approval_id: str, company_id: str
-) -> Optional[ApprovalRequest]:
+async def get_approval_in_company(approval_id: str, company_id: str) -> ApprovalRequest | None:
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(ApprovalRequest).where(
             ApprovalRequest.id == approval_id,
             ApprovalRequest.company_id == company_id,
@@ -74,10 +66,10 @@ async def get_approval_in_company(
         return result.scalar_one_or_none()
 
 
-@router.get("", response_model=List[ApprovalRequestPublic])
+@router.get("", response_model=list[ApprovalRequestPublic])
 async def list_pending_approvals(
-    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
-    status: Optional[str] = Query(None, description="Filter by status (pending, approved, rejected)"),
+    company_id: str | None = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    status: str | None = Query(None, description="Filter by status (pending, approved, rejected)"),
     user: User = Depends(get_current_user),
 ):
     """List approval requests for the company. Filters to pending by default."""
@@ -134,7 +126,7 @@ async def approve_request(
 
         # Update approval status
         approval.status = ApprovalStatus.APPROVED.value
-        approval.reviewed_at = datetime.now(timezone.utc)
+        approval.reviewed_at = datetime.now(UTC)
         approval.reviewer_user_id = user.id
         approval.reviewer_note = action.reviewer_note
         session.add(approval)
@@ -146,7 +138,7 @@ async def approve_request(
 
             if task and task.status == TaskStatus.WAITING_FOR_APPROVAL.value:
                 task.status = TaskStatus.QUEUED.value
-                task.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                task.approved_at = datetime.now(UTC).replace(tzinfo=None)
                 session.add(task)
                 resume_task_id = task.id
             else:
@@ -159,6 +151,7 @@ async def approve_request(
 
     if resume_task_id:
         from app.tasks.router import run_task
+
         await run_task(resume_task_id, company_id, user)
 
     logger.info("approval_approved", approval_id=approval_id, user_id=user.id)
@@ -190,7 +183,7 @@ async def reject_request(
 
         # Update approval status
         approval.status = ApprovalStatus.REJECTED.value
-        approval.reviewed_at = datetime.now(timezone.utc)
+        approval.reviewed_at = datetime.now(UTC)
         approval.reviewer_user_id = user.id
         approval.reviewer_note = action.reviewer_note
         approval.reason = action.reason

@@ -1,30 +1,22 @@
-import structlog
 from datetime import datetime
-from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import structlog
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, func
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    accessible_company_ids,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
-    ValidationError,
-    PermissionDeniedError,
-    error_response,
 )
 from app.models.company import Company, CompanyStatus
 from app.models.membership import CompanyMembership, CompanyRole
-from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    can_delete_company,
-    RoleRank,
-)
 
 logger = structlog.get_logger()
 
@@ -33,11 +25,12 @@ router = APIRouter(prefix="/companies", tags=["companies"])
 
 # --- Pydantic Models ---
 
+
 class CompanyCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str
-    description: Optional[str] = None
+    description: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -50,10 +43,10 @@ class CompanyCreate(BaseModel):
 class CompanyUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
-    monthly_budget_usd: Optional[float] = None
+    name: str | None = None
+    description: str | None = None
+    status: str | None = None
+    monthly_budget_usd: float | None = None
 
     @field_validator("name")
     @classmethod
@@ -64,7 +57,7 @@ class CompanyUpdate(BaseModel):
 
     @field_validator("monthly_budget_usd")
     @classmethod
-    def validate_budget(cls, v: Optional[float]) -> Optional[float]:
+    def validate_budget(cls, v: float | None) -> float | None:
         if v is not None and v < 0:
             raise ValueError("Budget cannot be negative")
         return v
@@ -75,9 +68,9 @@ class CompanyPublic(BaseModel):
 
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     status: str
-    monthly_budget_usd: Optional[float] = None
+    monthly_budget_usd: float | None = None
     current_month_costs_usd: float = 0.0
     total_costs_usd: float = 0.0
     created_at: datetime
@@ -88,7 +81,7 @@ class CompanyPublic(BaseModel):
 class CompanyListResponse(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    companies: List[CompanyPublic]
+    companies: list[CompanyPublic]
 
 
 # For backward compatibility with existing tests
@@ -97,9 +90,9 @@ class CompanyPublicLegacy(BaseModel):
 
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     status: str
-    monthly_budget_usd: Optional[float] = None
+    monthly_budget_usd: float | None = None
     current_month_costs_usd: float = 0.0
     total_costs_usd: float = 0.0
     created_at: datetime
@@ -108,7 +101,8 @@ class CompanyPublicLegacy(BaseModel):
 
 # --- Helper Functions ---
 
-async def get_user_companies_with_role(user: User) -> List[CompanyPublic]:
+
+async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
     """Get all companies user has access to (owned + member) with their role."""
     async with db.async_session_factory() as session:
         company_ids = await accessible_company_ids(session, user.id)
@@ -127,26 +121,34 @@ async def get_user_companies_with_role(user: User) -> List[CompanyPublic]:
             if company.owner_user_id == user.id:
                 my_role = CompanyRole.OWNER.value
             else:
-                membership = (await session.execute(select(CompanyMembership).where(CompanyMembership.company_id == company.id, CompanyMembership.user_id == user.id))).scalar_one_or_none()
+                membership = (
+                    await session.execute(
+                        select(CompanyMembership).where(
+                            CompanyMembership.company_id == company.id, CompanyMembership.user_id == user.id
+                        )
+                    )
+                ).scalar_one_or_none()
                 my_role = membership.role if membership else CompanyRole.MEMBER.value
 
-            company_list.append(CompanyPublic(
-                id=company.id,
-                name=company.name,
-                description=company.description,
-                status=company.status,
-                monthly_budget_usd=company.monthly_budget_usd,
-                current_month_costs_usd=company.current_month_costs_usd,
-                total_costs_usd=company.total_costs_usd,
-                created_at=company.created_at,
-                updated_at=company.updated_at,
-                my_role=my_role,
-            ))
+            company_list.append(
+                CompanyPublic(
+                    id=company.id,
+                    name=company.name,
+                    description=company.description,
+                    status=company.status,
+                    monthly_budget_usd=company.monthly_budget_usd,
+                    current_month_costs_usd=company.current_month_costs_usd,
+                    total_costs_usd=company.total_costs_usd,
+                    created_at=company.created_at,
+                    updated_at=company.updated_at,
+                    my_role=my_role,
+                )
+            )
 
         return company_list
 
 
-async def get_company_with_role(company_id: str, user: User) -> Optional[CompanyPublic]:
+async def get_company_with_role(company_id: str, user: User) -> CompanyPublic | None:
     """Get company by ID with user's role. Returns None if no access."""
     async with db.async_session_factory() as session:
         company = await session.get(Company, company_id)
@@ -157,7 +159,13 @@ async def get_company_with_role(company_id: str, user: User) -> Optional[Company
         if company.owner_user_id == user.id:
             my_role = CompanyRole.OWNER.value
         else:
-            membership = (await session.execute(select(CompanyMembership).where(CompanyMembership.company_id == company_id, CompanyMembership.user_id == user.id))).scalar_one_or_none()
+            membership = (
+                await session.execute(
+                    select(CompanyMembership).where(
+                        CompanyMembership.company_id == company_id, CompanyMembership.user_id == user.id
+                    )
+                )
+            ).scalar_one_or_none()
             if not membership:
                 return None
             my_role = membership.role
@@ -177,6 +185,7 @@ async def get_company_with_role(company_id: str, user: User) -> Optional[Company
 
 
 # --- Endpoints ---
+
 
 @router.post("", response_model=CompanyPublic, status_code=status.HTTP_201_CREATED)
 async def create_company(company_in: CompanyCreate, user: User = Depends(get_current_user)):
@@ -217,7 +226,7 @@ async def create_company(company_in: CompanyCreate, user: User = Depends(get_cur
     )
 
 
-@router.get("", response_model=List[CompanyPublic])
+@router.get("", response_model=list[CompanyPublic])
 async def list_companies(user: User = Depends(get_current_user)):
     """List all companies user has access to (owned + member) with my_role field."""
     return await get_user_companies_with_role(user)

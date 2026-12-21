@@ -1,5 +1,4 @@
 import logging
-import socket
 import uuid
 from contextvars import ContextVar
 

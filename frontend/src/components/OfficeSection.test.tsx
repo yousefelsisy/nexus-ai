@@ -10,7 +10,7 @@ globalThis.fetch = mockFetch
 
 // Mock EventSource - create a simple mock that doesn't actually connect
 let mockEventSourceInstance: any = null
-globalThis.EventSource = vi.fn().mockImplementation((url: string) => {
+globalThis.EventSource = vi.fn().mockImplementation(function (url: string) {
   mockEventSourceInstance = {
     onmessage: null as ((event: any) => void) | null,
     onerror: null as (() => void) | null,

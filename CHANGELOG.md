@@ -3,7 +3,29 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
-## [0.1.0] — Unreleased (first public release)
+## [0.1.1] — 2026-12-21
+
+### Fixed
+- CI Lint job: backend now has an explicit Ruff configuration and the
+  codebase passes it; frontend lint no longer silently skips on failure.
+- Frontend tests under Vitest 5 (constructor mocks) and jest-dom v8
+  type entry (`@testing-library/jest-dom/vitest`).
+
+### Security
+- Replaced unmaintained `python-jose` (known CVEs, pulls vulnerable
+  `ecdsa`) with PyJWT for token signing/verification.
+- Upgraded FastAPI/Starlette (multiple Starlette CVEs in 0.37.x),
+  python-multipart, and pytest (CVE fixed in 9.0.3).
+
+### Changed
+- Dependency updates from Dependabot PRs #1–#17 applied and verified
+  together: uvicorn, alembic, structlog, httpx, Electron 45,
+  electron-builder 26, ESLint 10, Vite 8 / Vitest 5, testing-library,
+  and GitHub Actions (checkout/setup-*/artifact actions).
+- TypeScript moved to 6.0.3 instead of 7.0.2 (PR #12): typescript-eslint
+  does not support TS 7 yet, so 7 would break lint; revisit when it does.
+
+## [0.1.0] — 2026-12-20 (first public release)
 
 ### Added
 - Virtual companies with departments, ranks, managers and an org chart;

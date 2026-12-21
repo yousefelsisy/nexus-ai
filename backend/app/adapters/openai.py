@@ -3,10 +3,8 @@
 Supports OpenAI-compatible APIs (OpenAI, Azure OpenAI, Ollama, vLLM, FreeLLMAPI, etc.)
 """
 
-import json
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Optional
 
 import httpx
 from pydantic import BaseModel
@@ -41,6 +39,7 @@ class ChatCompletion:
 @dataclass
 class CompletionUsage:
     """Usage information from a chat completion response."""
+
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
@@ -51,22 +50,26 @@ class CompletionUsage:
 
 class OpenAIConfig(BaseModel):
     base_url: str
-    secret_ref: Optional[str] = None
+    secret_ref: str | None = None
     timeout: float = 120.0
 
 
 class OpenAIAdapter:
     def __init__(self, config: OpenAIConfig):
         self.config = config
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
 
-    async def get_client(self, secret_value: Optional[str] = None) -> httpx.AsyncClient:
+    async def get_client(self, secret_value: str | None = None) -> httpx.AsyncClient:
         headers = {}
         if secret_value:
             headers["Authorization"] = f"Bearer {secret_value}"
 
         self._client = httpx.AsyncClient(
-            base_url=(self.config.base_url.rstrip("/") if self.config.base_url.rstrip("/").endswith("/v1") else self.config.base_url.rstrip("/") + "/v1"),
+            base_url=(
+                self.config.base_url.rstrip("/")
+                if self.config.base_url.rstrip("/").endswith("/v1")
+                else self.config.base_url.rstrip("/") + "/v1"
+            ),
             timeout=self.config.timeout,
             headers=headers,
             trust_env=False,
@@ -78,7 +81,7 @@ class OpenAIAdapter:
             await self._client.aclose()
             self._client = None
 
-    async def probe_models(self, secret_value: Optional[str] = None) -> list[ModelInfo]:
+    async def probe_models(self, secret_value: str | None = None) -> list[ModelInfo]:
         """Probe the provider for available models."""
         client = await self.get_client(secret_value)
 
@@ -90,12 +93,14 @@ class OpenAIAdapter:
             models = []
             for item in data.get("data", []):
                 model_id = item.get("id", "")
-                models.append(ModelInfo(
-                    id=model_id,
-                    display_name=model_id,
-                    provider_model_id=model_id,
-                    capabilities=self._infer_capabilities(model_id, item),
-                ))
+                models.append(
+                    ModelInfo(
+                        id=model_id,
+                        display_name=model_id,
+                        provider_model_id=model_id,
+                        capabilities=self._infer_capabilities(model_id, item),
+                    )
+                )
             return models
         except httpx.HTTPStatusError as e:
             raise ProviderError(f"Failed to probe models: {e}") from e
@@ -130,7 +135,7 @@ class OpenAIAdapter:
         self,
         system_prompt: str,
         user_prompt: str,
-        secret_value: Optional[str] = None,
+        secret_value: str | None = None,
         model: str = "gpt-3.5-turbo",
     ) -> ChatCompletion:
         """Make a chat completion request."""
@@ -171,8 +176,8 @@ class OpenAIAdapter:
     async def chat_completion_messages(
         self,
         messages: list[dict],
-        tools: Optional[list[dict]] = None,
-        secret_value: Optional[str] = None,
+        tools: list[dict] | None = None,
+        secret_value: str | None = None,
         model: str = "gpt-3.5-turbo",
     ) -> ChatCompletion:
         """Make a chat completion request with message dicts and optional tools."""
@@ -225,4 +230,5 @@ class OpenAIAdapter:
 
 class ProviderError(Exception):
     """Raised when a provider operation fails."""
+
     pass

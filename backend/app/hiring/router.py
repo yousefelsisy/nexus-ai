@@ -1,32 +1,24 @@
-import structlog
 from datetime import datetime
-from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import structlog
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
     ValidationError,
-    PermissionDeniedError,
-    error_response,
 )
-from app.models.company import Company
 from app.models.department import Department
-from app.models.employee import Employee, EmployeeRank, EmployeeStatus, EmployeeTaskScope
+from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
-from app.models.provider_connection import ProviderConnection
-from app.collab.permissions import (
-    require_company_role,
-    get_user_role_in_company,
-    CompanyRole,
-)
 
 logger = structlog.get_logger()
 
@@ -35,13 +27,14 @@ router = APIRouter(prefix="/hiring", tags=["hiring"])
 
 # --- Pydantic Models ---
 
+
 class HiringRequestCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     title: str
     role_needed: str
-    department_id: Optional[str] = None
-    justification: Optional[str] = None
+    department_id: str | None = None
+    justification: str | None = None
 
     @field_validator("title", "role_needed")
     @classmethod
@@ -54,10 +47,10 @@ class HiringRequestCreate(BaseModel):
 class HiringRequestUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: Optional[str] = None
-    role_needed: Optional[str] = None
-    department_id: Optional[str] = None
-    justification: Optional[str] = None
+    title: str | None = None
+    role_needed: str | None = None
+    department_id: str | None = None
+    justification: str | None = None
 
 
 class HiringRequestPropose(BaseModel):
@@ -74,16 +67,16 @@ class HiringRequestPublic(BaseModel):
 
     id: str
     company_id: str
-    requested_by_employee_id: Optional[str] = None
+    requested_by_employee_id: str | None = None
     title: str
     role_needed: str
-    department_id: Optional[str] = None
-    justification: Optional[str] = None
-    proposed_name: Optional[str] = None
-    proposed_system_prompt: Optional[str] = None
-    proposed_rank: Optional[str] = None
+    department_id: str | None = None
+    justification: str | None = None
+    proposed_name: str | None = None
+    proposed_system_prompt: str | None = None
+    proposed_rank: str | None = None
     status: str
-    approved_employee_id: Optional[str] = None
+    approved_employee_id: str | None = None
     created_by_user_id: str
     created_at: datetime
     updated_at: datetime
@@ -91,26 +84,22 @@ class HiringRequestPublic(BaseModel):
 
 # --- Helper Functions ---
 
-async def get_hiring_request_in_company(
-    hr_id: str, company_id: str
-) -> Optional[HiringRequest]:
+
+async def get_hiring_request_in_company(hr_id: str, company_id: str) -> HiringRequest | None:
     async with db.async_session_factory() as session:
-        stmt = select(HiringRequest).where(
-            HiringRequest.id == hr_id,
-            HiringRequest.company_id == company_id
-        )
+        stmt = select(HiringRequest).where(HiringRequest.id == hr_id, HiringRequest.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
-def generate_deterministic_proposal(role_needed: str, department_id: Optional[str] = None) -> dict:
+def generate_deterministic_proposal(role_needed: str, department_id: str | None = None) -> dict:
     """Generate deterministic employee proposal from role and department. No LLM needed."""
     # Simple deterministic generation
     name = f"{role_needed.title()} Bot"
 
     system_prompt = f"""You are a {role_needed} in a virtual company.
 Your role: {role_needed}
-Department: {department_id or 'General'}
+Department: {department_id or "General"}
 Follow company policies and procedures.
 Be helpful, professional, and efficient."""
 
@@ -131,6 +120,7 @@ Be helpful, professional, and efficient."""
 
 # --- Endpoints ---
 
+
 @router.post("/requests", response_model=HiringRequestPublic, status_code=status.HTTP_201_CREATED)
 async def create_hiring_request(
     hr_in: HiringRequestCreate,
@@ -148,10 +138,7 @@ async def create_hiring_request(
                 raise NotFoundError("Department not found in this company")
 
         # Find if there's a CEO employee to use as requested_by
-        ceo_stmt = select(Employee).where(
-            Employee.company_id == company_id,
-            Employee.rank == EmployeeRank.CEO.value
-        )
+        ceo_stmt = select(Employee).where(Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value)
         ceo = (await session.execute(ceo_stmt)).scalar_one_or_none()
 
         hiring_request = HiringRequest(
@@ -172,10 +159,10 @@ async def create_hiring_request(
     return HiringRequestPublic.model_validate(hiring_request)
 
 
-@router.get("/requests", response_model=List[HiringRequestPublic])
+@router.get("/requests", response_model=list[HiringRequestPublic])
 async def list_hiring_requests(
     company_id: str = Query(..., description="Company ID"),
-    status_filter: Optional[str] = Query(None, description="Filter by status"),
+    status_filter: str | None = Query(None, description="Filter by status"),
     user: User = Depends(get_current_user),
 ):
     """List hiring requests. Requires viewer+ role."""
@@ -255,7 +242,7 @@ async def update_hiring_request(
 @router.post("/requests/{hr_id}/propose", response_model=HiringRequestPublic)
 async def propose_hiring_request(
     hr_id: str,
-    proposal_in: Optional[HiringRequestPropose] = None,
+    proposal_in: HiringRequestPropose | None = None,
     company_id: str = Query(..., description="Company ID"),
     user: User = Depends(get_current_user),
 ):
@@ -277,10 +264,7 @@ async def propose_hiring_request(
             hiring_request.proposed_rank = proposal_in.proposed_rank
         else:
             # Generate deterministic proposal
-            proposal = generate_deterministic_proposal(
-                hiring_request.role_needed,
-                hiring_request.department_id
-            )
+            proposal = generate_deterministic_proposal(hiring_request.role_needed, hiring_request.department_id)
             hiring_request.proposed_name = proposal["proposed_name"]
             hiring_request.proposed_system_prompt = proposal["proposed_system_prompt"]
             hiring_request.proposed_rank = proposal["proposed_rank"]
@@ -390,6 +374,7 @@ async def delete_hiring_request(
             raise NotFoundError("Hiring request not found")
 
         from sqlalchemy import delete
+
         stmt = delete(HiringRequest).where(HiringRequest.id == hr_id)
         await session.execute(stmt)
         await session.commit()

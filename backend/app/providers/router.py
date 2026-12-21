@@ -1,28 +1,19 @@
-import structlog
 from datetime import datetime
-from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import structlog
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
-    ValidationError,
-    PermissionDeniedError,
     ProviderUnavailableError,
-    error_response,
+    ValidationError,
 )
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
-from app.secret_store import store_secret, retrieve_secret, delete_secret
-from app.models.company import Company
-from app.collab.permissions import (
-    accessible_company_ids,
-    CompanyRole,
-)
+from app.secret_store import delete_secret, retrieve_secret, store_secret
 
 logger = structlog.get_logger()
 
@@ -34,7 +25,7 @@ class ProviderCreate(BaseModel):
 
     name: str
     base_url: str
-    secret: Optional[str] = None
+    secret: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -54,10 +45,10 @@ class ProviderCreate(BaseModel):
 class ProviderUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: Optional[str] = None
-    base_url: Optional[str] = None
-    secret: Optional[str] = None
-    status: Optional[str] = None
+    name: str | None = None
+    base_url: str | None = None
+    secret: str | None = None
+    status: str | None = None
 
 
 class ProviderPublic(BaseModel):
@@ -80,21 +71,22 @@ class ModelInfo(BaseModel):
     capabilities: dict
 
 
-async def get_provider_by_id(provider_id: str, user: User) -> Optional[ProviderConnection]:
+async def get_provider_by_id(provider_id: str, user: User) -> ProviderConnection | None:
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(ProviderConnection).where(
-            ProviderConnection.id == provider_id,
-            ProviderConnection.owner_user_id == user.id
+            ProviderConnection.id == provider_id, ProviderConnection.owner_user_id == user.id
         )
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
-async def get_provider_in_accessible_companies(provider_id: str, user: User) -> Optional[ProviderConnection]:
+async def get_provider_in_accessible_companies(provider_id: str, user: User) -> ProviderConnection | None:
     """Get provider if user owns it OR if user is admin+ in the provider's company."""
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(ProviderConnection).where(ProviderConnection.id == provider_id)
         provider = (await session.execute(stmt)).scalar_one_or_none()
         if not provider:
@@ -106,8 +98,9 @@ async def get_provider_in_accessible_companies(provider_id: str, user: User) -> 
 
         # Otherwise check if user has admin+ access to the provider's company
         # This allows admin+ members to reference the provider for employee creation
-        from app.collab.permissions import get_user_role_in_company, CompanyRole
+        from app.collab.permissions import CompanyRole, get_user_role_in_company
         from app.models.company import Company
+
         stmt = select(Company.id).where(Company.owner_user_id == provider.owner_user_id)
         for (comp_id,) in (await session.execute(stmt)).all():
             role = await get_user_role_in_company(session, comp_id, user.id)
@@ -154,11 +147,12 @@ async def create_provider(
     )
 
 
-@router.get("", response_model=List[ProviderPublic])
+@router.get("", response_model=list[ProviderPublic])
 async def list_providers(user: User = Depends(get_current_user)):
     """List providers owned by the user. Secrets never shared."""
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(ProviderConnection).where(ProviderConnection.owner_user_id == user.id)
         result = await session.execute(stmt)
         providers = result.scalars().all()
@@ -188,9 +182,9 @@ async def update_provider(
     """Update a provider. Owner-managed only."""
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(ProviderConnection).where(
-            ProviderConnection.id == provider_id,
-            ProviderConnection.owner_user_id == user.id
+            ProviderConnection.id == provider_id, ProviderConnection.owner_user_id == user.id
         )
         provider = (await session.execute(stmt)).scalar_one_or_none()
         if not provider:
@@ -223,10 +217,10 @@ async def update_provider(
 async def delete_provider(provider_id: str, user: User = Depends(get_current_user)):
     """Delete a provider. Owner-managed only."""
     async with db.async_session_factory() as session:
-        from sqlalchemy import select, delete
+        from sqlalchemy import delete, select
+
         stmt = select(ProviderConnection).where(
-            ProviderConnection.id == provider_id,
-            ProviderConnection.owner_user_id == user.id
+            ProviderConnection.id == provider_id, ProviderConnection.owner_user_id == user.id
         )
         provider = (await session.execute(stmt)).scalar_one_or_none()
         if not provider:
@@ -243,7 +237,7 @@ async def delete_provider(provider_id: str, user: User = Depends(get_current_use
     return {"message": "Provider deleted"}
 
 
-@router.post("/{provider_id}/probe", response_model=List[ModelInfo])
+@router.post("/{provider_id}/probe", response_model=list[ModelInfo])
 async def probe_provider(provider_id: str, user: User = Depends(get_current_user)):
     """Probe a provider for models. Owner can probe; admin+ in provider's company can also probe."""
     provider = await get_provider_in_accessible_companies(provider_id, user)
@@ -267,11 +261,14 @@ async def probe_provider(provider_id: str, user: User = Depends(get_current_user
 
     try:
         models = await adapter.probe_models(secret_value)
-        return [ModelInfo(
-            id=m.id,
-            display_name=m.display_name,
-            provider_model_id=m.provider_model_id,
-            capabilities=m.capabilities,
-        ) for m in models]
+        return [
+            ModelInfo(
+                id=m.id,
+                display_name=m.display_name,
+                provider_model_id=m.provider_model_id,
+                capabilities=m.capabilities,
+            )
+            for m in models
+        ]
     except Exception as e:
-        raise ProviderUnavailableError(f"Failed to probe provider: {str(e)}") from e
+        raise ProviderUnavailableError(f"Failed to probe provider: {e!s}") from e

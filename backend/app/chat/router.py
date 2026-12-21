@@ -9,32 +9,27 @@ Implements:
 """
 
 import json
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import datetime
 
 import structlog
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, func
+from sqlalchemy import select
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
     NotFoundError,
     ValidationError,
-    PermissionDeniedError,
-    UnauthenticatedError,
 )
-from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
-from app.models.chat import ChatThread
-from app.models.chat import ChatMessage
+from app.models.chat import ChatMessage, ChatThread
 from app.models.company import Company
-from app.collab.permissions import (
-    require_company_role,
-    CompanyRole,
-)
-
+from app.models.employee import Employee
 
 logger = structlog.get_logger()
 
@@ -42,6 +37,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 # --- Pydantic Models ---
+
 
 class ChatMessageCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -82,24 +78,22 @@ class ChatThreadPublic(BaseModel):
     id: str
     company_id: str
     employee_id: str
-    user_id: Optional[str] = None
-    title: Optional[str] = None
+    user_id: str | None = None
+    title: str | None = None
     is_active: bool
-    last_message_at: Optional[datetime] = None
-    messages: List[ChatMessagePublic] = []
+    last_message_at: datetime | None = None
+    messages: list[ChatMessagePublic] = []
     created_at: datetime
     updated_at: datetime
 
 
 # --- Helper Functions ---
 
+
 def is_arabic_text(text: str) -> bool:
     """Check if text contains Arabic characters (RTL detection)."""
     arabic_range = range(0x0600, 0x06FF)
-    for char in text:
-        if ord(char) in arabic_range:
-            return True
-    return False
+    return any(ord(char) in arabic_range for char in text)
 
 
 def inject_context_metadata(employee: Employee, company: Company) -> str:
@@ -138,10 +132,11 @@ def detect_language(text: str) -> str:
 
 # --- Endpoints ---
 
-@router.get("/threads", response_model=List[ChatThreadPublic])
+
+@router.get("/threads", response_model=list[ChatThreadPublic])
 async def list_chat_threads(
     company_id: str = Query(..., description="Company ID"),
-    employee_id: Optional[str] = Query(None, description="Filter by employee ID"),
+    employee_id: str | None = Query(None, description="Filter by employee ID"),
     user: User = Depends(get_current_user),
 ):
     """List chat threads for employees in a company."""
@@ -161,10 +156,11 @@ async def list_chat_threads(
 
         # Load messages for each thread
         for thread in threads:
-            msg_stmt = select(ChatMessage).where(
-                ChatMessage.thread_id == thread.id,
-                ChatMessage.is_visible == True
-            ).order_by(ChatMessage.created_at.asc())
+            msg_stmt = (
+                select(ChatMessage)
+                .where(ChatMessage.thread_id == thread.id, ChatMessage.is_visible == True)
+                .order_by(ChatMessage.created_at.asc())
+            )
             messages = (await session.execute(msg_stmt)).scalars().all()
             data = {c.name: getattr(thread, c.name) for c in thread.__table__.columns}
             data["messages"] = [ChatMessagePublic.model_validate(m) for m in messages]
@@ -184,15 +180,16 @@ async def get_employee_chat_thread(
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
 
         # Find the employee
-        emp_stmt = select(Employee).where(
-            Employee.id == employee_id,
-            Employee.company_id == company_id
-        )
+        emp_stmt = select(Employee).where(Employee.id == employee_id, Employee.company_id == company_id)
         employee = (await session.execute(emp_stmt)).scalar_one_or_none()
 
         if not employee:
             # allow passing thread id directly
-            th = (await session.execute(select(ChatThread).where(ChatThread.id == employee_id, ChatThread.company_id == company_id))).scalar_one_or_none()
+            th = (
+                await session.execute(
+                    select(ChatThread).where(ChatThread.id == employee_id, ChatThread.company_id == company_id)
+                )
+            ).scalar_one_or_none()
             if not th:
                 raise NotFoundError("Employee not found")
             employee_id = th.employee_id
@@ -200,9 +197,7 @@ async def get_employee_chat_thread(
 
         # Find existing thread
         thread_stmt = select(ChatThread).where(
-            ChatThread.employee_id == employee_id,
-            ChatThread.company_id == company_id,
-            ChatThread.is_active == True
+            ChatThread.employee_id == employee_id, ChatThread.company_id == company_id, ChatThread.is_active == True
         )
         thread = (await session.execute(thread_stmt)).scalar_one_or_none()
 
@@ -218,17 +213,18 @@ async def get_employee_chat_thread(
             await session.refresh(thread)
 
         # Load messages within the same session
-        msg_stmt = select(ChatMessage).where(
-            ChatMessage.thread_id == thread.id,
-            ChatMessage.is_visible == True
-        ).order_by(ChatMessage.created_at.asc())
+        msg_stmt = (
+            select(ChatMessage)
+            .where(ChatMessage.thread_id == thread.id, ChatMessage.is_visible == True)
+            .order_by(ChatMessage.created_at.asc())
+        )
         messages = (await session.execute(msg_stmt)).scalars().all()
         data = {c.name: getattr(thread, c.name) for c in thread.__table__.columns}
         data["messages"] = [ChatMessagePublic.model_validate(m) for m in messages]
         return ChatThreadPublic(**data)
 
 
-@router.get("/threads/{thread_id}/messages", response_model=List[ChatMessagePublic])
+@router.get("/threads/{thread_id}/messages", response_model=list[ChatMessagePublic])
 async def get_thread_messages(
     thread_id: str,
     company_id: str = Query(..., description="Company ID"),
@@ -238,19 +234,17 @@ async def get_thread_messages(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
 
-        thread_stmt = select(ChatThread).where(
-            ChatThread.id == thread_id,
-            ChatThread.company_id == company_id
-        )
+        thread_stmt = select(ChatThread).where(ChatThread.id == thread_id, ChatThread.company_id == company_id)
         thread = (await session.execute(thread_stmt)).scalar_one_or_none()
 
         if not thread:
             raise NotFoundError("Thread not found")
 
-        msg_stmt = select(ChatMessage).where(
-            ChatMessage.thread_id == thread_id,
-            ChatMessage.is_visible == True
-        ).order_by(ChatMessage.created_at.asc())
+        msg_stmt = (
+            select(ChatMessage)
+            .where(ChatMessage.thread_id == thread_id, ChatMessage.is_visible == True)
+            .order_by(ChatMessage.created_at.asc())
+        )
         messages = (await session.execute(msg_stmt)).scalars().all()
 
     return [ChatMessagePublic.model_validate(m) for m in messages]
@@ -268,10 +262,7 @@ async def post_message(
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
         # Find thread and employee
-        thread_stmt = select(ChatThread).where(
-            ChatThread.id == thread_id,
-            ChatThread.company_id == company_id
-        )
+        thread_stmt = select(ChatThread).where(ChatThread.id == thread_id, ChatThread.company_id == company_id)
         thread = (await session.execute(thread_stmt)).scalar_one_or_none()
 
         if not thread:
@@ -308,8 +299,9 @@ async def post_message(
 
     if emp_provider_id and emp_model_id:
         from app.adapters.openai import OpenAIAdapter, OpenAIConfig
-        from app.secret_store import retrieve_secret
         from app.models.provider_connection import ProviderConnection
+        from app.secret_store import retrieve_secret
+
         async with db.async_session_factory() as session:
             prov_stmt = select(ProviderConnection).where(ProviderConnection.id == emp_provider_id)
             provider = (await session.execute(prov_stmt)).scalar_one_or_none()
@@ -337,8 +329,10 @@ async def post_message(
         system_prompt = employee.system_prompt or "You are a helpful AI assistant."
         try:
             from app.skills.service import build_skill_context as _bsc
+
             _ctx = await _bsc(session, employee.id, msg_in.content, context="chat")
-            if _ctx: system_prompt += "\n\n" + _ctx
+            if _ctx:
+                system_prompt += "\n\n" + _ctx
         except Exception:
             pass
 
@@ -348,17 +342,21 @@ async def post_message(
             system_prompt += f"\n\nContext:\n{context_meta}"
 
         # Check if provider is available
-        if employee.provider_connection_id and employee.provider_model_id and provider_secret_value and provider_base_url:
+        if (
+            employee.provider_connection_id
+            and employee.provider_model_id
+            and provider_secret_value
+            and provider_base_url
+        ):
             if True:
-                adapter = OpenAIAdapter(OpenAIConfig(
-                    base_url=provider_base_url,
-                    secret_ref=None,
-                ))
+                adapter = OpenAIAdapter(
+                    OpenAIConfig(
+                        base_url=provider_base_url,
+                        secret_ref=None,
+                    )
+                )
 
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": updated_prompt}
-                ]
+                messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": updated_prompt}]
 
                 try:
                     completion = await adapter.chat_completion_messages(
@@ -385,9 +383,7 @@ async def post_message(
                     await session.commit()
                     await session.refresh(emp_msg)
 
-
-                    logger.info("chat_message_posted", thread_id=thread_id,
-                               employee_id=emp_id, user_id=user.id)
+                    logger.info("chat_message_posted", thread_id=thread_id, employee_id=emp_id, user_id=user.id)
                     return ChatMessagePublic.model_validate(emp_msg)
 
                 except Exception as e:
@@ -441,40 +437,54 @@ async def post_message(
 
             return ChatMessagePublic.model_validate(emp_msg)
 
+
 class DirectiveCreate(BaseModel):
     kind: str  # hiring | department
     title: str
-    department_id: Optional[str] = None
+    department_id: str | None = None
 
 
 @router.post("/threads/{employee_id}/directive")
-async def post_directive(employee_id: str, body: DirectiveCreate,
-                         company_id: str = Query(...),
-                         user: User = Depends(get_current_user)):
+async def post_directive(
+    employee_id: str, body: DirectiveCreate, company_id: str = Query(...), user: User = Depends(get_current_user)
+):
     """CEO/manager directive from chat -> hiring request or department proposal."""
     from app.models.hiring_request import HiringRequest
+
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
-        emp = (await session.execute(select(Employee).where(
-            Employee.id == employee_id, Employee.company_id == company_id))).scalar_one_or_none()
+        emp = (
+            await session.execute(select(Employee).where(Employee.id == employee_id, Employee.company_id == company_id))
+        ).scalar_one_or_none()
         if not emp:
             raise NotFoundError("Employee not found")
         if body.kind == "hiring":
-            hr = HiringRequest(company_id=company_id, requested_by_employee_id=employee_id,
-                               title=body.title, role_needed=body.title,
-                               department_id=body.department_id,
-                               justification="طلب من محادثة المدير", status="open",
-                               created_by_user_id=user.id)
+            hr = HiringRequest(
+                company_id=company_id,
+                requested_by_employee_id=employee_id,
+                title=body.title,
+                role_needed=body.title,
+                department_id=body.department_id,
+                justification="طلب من محادثة المدير",
+                status="open",
+                created_by_user_id=user.id,
+            )
             session.add(hr)
             await session.commit()
             await session.refresh(hr)
             return {"kind": "hiring", "id": hr.id, "status": hr.status}
         elif body.kind == "department":
             from app.models.proposal import Proposal
-            prop = Proposal(company_id=company_id, from_employee_id=employee_id,
-                            current_reviewer_employee_id=None, action="create_department",
-                            payload=json.dumps({"dept_data": {"name": body.title}}),
-                            status="pending", history="[]")
+
+            prop = Proposal(
+                company_id=company_id,
+                from_employee_id=employee_id,
+                current_reviewer_employee_id=None,
+                action="create_department",
+                payload=json.dumps({"dept_data": {"name": body.title}}),
+                status="pending",
+                history="[]",
+            )
             session.add(prop)
             await session.commit()
             await session.refresh(prop)

@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -16,8 +15,12 @@ class ToolGrant(Base):
     company_id: Mapped[str] = mapped_column(String(36), ForeignKey("companies.id"), nullable=False, index=True)
     owner_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     tool_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    constraints: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON text: {"paths": [...], "domains": [...], "commands": [...]}
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False)
+    constraints: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )  # JSON text: {"paths": [...], "domains": [...], "commands": [...]}
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+    )
 
     employee = relationship("Employee", backref="tool_grants")
     company = relationship("Company", backref="tool_grants")

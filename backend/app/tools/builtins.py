@@ -1,16 +1,10 @@
 """Built-in tool implementations."""
 
-import asyncio
-import json
-import os
-import re
 from pathlib import Path
-from typing import Any
 
 import httpx
 
 from app.tools.sandbox import run_python_sandboxed
-
 
 # Size caps
 MAX_READ_SIZE = 1024 * 1024  # 1 MB
@@ -123,22 +117,24 @@ async def execute_filesystem_list(args: dict) -> dict:
             if len(entries) >= MAX_LIST_ENTRIES:
                 break
             stat = entry.stat()
-            entries.append({
-                "name": entry.name,
-                "is_dir": entry.is_dir(),
-                "is_file": entry.is_file(),
-                "size": stat.st_size if entry.is_file() else None,
-                "modified": stat.st_mtime,
-            })
+            entries.append(
+                {
+                    "name": entry.name,
+                    "is_dir": entry.is_dir(),
+                    "is_file": entry.is_file(),
+                    "size": stat.st_size if entry.is_file() else None,
+                    "modified": stat.st_mtime,
+                }
+            )
         return {"ok": True, "entries": entries, "truncated": len(entries) >= MAX_LIST_ENTRIES}
     except OSError as e:
         return {"ok": False, "error": f"Cannot list directory: {e}"}
 
 
-
 import ipaddress as _ipaddress
 import socket as _socket
 from urllib.parse import urlparse as _urlparse
+
 
 def _ssrf_blocked(url: str) -> str | None:
     """Block private/loopback/link-local/reserved targets (SSRF guard)."""
@@ -149,11 +145,19 @@ def _ssrf_blocked(url: str) -> str | None:
         infos = _socket.getaddrinfo(host, None)
         for info in infos:
             ip = _ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_reserved
+                or ip.is_multicast
+                or ip.is_unspecified
+            ):
                 return f"Blocked non-public address for host {host}"
     except Exception as e:
         return f"Cannot resolve host: {e}"
     return None
+
 
 async def execute_web_fetch(args: dict) -> dict:
     """Fetch content from a URL (GET only)."""
@@ -182,6 +186,7 @@ async def execute_web_fetch(args: dict) -> dict:
                 if not loc:
                     break
                 from urllib.parse import urljoin as _urljoin
+
                 url = _urljoin(url, loc)
                 blocked = _ssrf_blocked(url)
                 if blocked:
@@ -237,12 +242,10 @@ async def execute_web_search(args: dict) -> dict:
             # DuckDuckGo results are in <a class="result__snippet"> or similar
             results = []
             # Pattern for result links
-            link_pattern = r'<a[^>]*class="result__snippet"[^>]*href="([^"]*)"[^>]*>(.*?)</a>'
-            snippet_pattern = r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>'
-            title_pattern = r'<a[^>]*class="result__url"[^>]*>(.*?)</a>'
 
             # Simpler approach: find all result snippets
             import re
+
             # Find result containers
             result_divs = re.findall(r'<div[^>]*class="result"[^>]*>.*?</div>', html, re.DOTALL)
 
@@ -256,11 +259,13 @@ async def execute_web_search(args: dict) -> dict:
                     link = link_match.group(1)
                     title = re.sub(r"<[^>]+>", "", title_match.group(1)).strip()
                     snippet = re.sub(r"<[^>]+>", "", snippet_match.group(1)).strip() if snippet_match else ""
-                    results.append({
-                        "title": title,
-                        "url": link,
-                        "snippet": snippet[:200],
-                    })
+                    results.append(
+                        {
+                            "title": title,
+                            "url": link,
+                            "snippet": snippet[:200],
+                        }
+                    )
 
             return {"ok": True, "results": results, "query": query}
 
@@ -291,7 +296,12 @@ async def execute_code_execute(args: dict) -> dict:
         return {"ok": False, "error": "Execution timed out", "stdout": result["stdout"], "stderr": result["stderr"]}
 
     if result["exit_code"] != 0:
-        return {"ok": False, "error": f"Execution failed (exit code {result['exit_code']})", "stdout": result["stdout"], "stderr": result["stderr"]}
+        return {
+            "ok": False,
+            "error": f"Execution failed (exit code {result['exit_code']})",
+            "stdout": result["stdout"],
+            "stderr": result["stderr"],
+        }
 
     return {"ok": True, "stdout": result["stdout"], "stderr": result["stderr"]}
 

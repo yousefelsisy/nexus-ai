@@ -1,20 +1,17 @@
 """Memory Injection: Gather accessible memories for task execution and build context block."""
 
 import json
-import structlog
-from datetime import datetime, timezone
-from typing import List, Tuple, Optional
-from uuid import uuid4
 
-from sqlalchemy import select, or_
+import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.memory.service import MemoryService
+from app.models.company import Company
+from app.models.employee import Employee
 from app.models.memory import Memory, MemoryScope
 from app.models.task import Task
-from app.models.employee import Employee
-from app.models.company import Company
-from app.memory.service import MemoryService
 
 logger = structlog.get_logger()
 
@@ -25,7 +22,7 @@ async def gather_accessible_memories(
     employee: Employee,
     company: Company,
     user_id: str,
-) -> List[Memory]:
+) -> list[Memory]:
     """
     Gather all memories accessible to a task execution, respecting employee.memory_scopes:
     - Task scope memories for this task (if "task" in employee.memory_scopes)
@@ -92,7 +89,7 @@ def estimate_chars(text: str) -> int:
     return len(text)
 
 
-def format_memory_block(memories: List[Memory], char_budget: int, prompt: str = "") -> Tuple[str, List[str]]:
+def format_memory_block(memories: list[Memory], char_budget: int, prompt: str = "") -> tuple[str, list[str]]:
     """
     Format memories into a context block respecting character budget.
     Priority: pinned first, then by relevance (we'll use recency as proxy), then recency.
@@ -103,7 +100,8 @@ def format_memory_block(memories: List[Memory], char_budget: int, prompt: str = 
 
     # Sort: pinned first (pinned=True comes first), then by updated_at descending (most recent first)
     # Use negative timestamp for descending order, pinned sorts naturally (False < True)
-    prompt_words = {w.strip('؟?.,،:؛!') for w in prompt.split() if len(w) > 2}
+    prompt_words = {w.strip("؟?.,،:؛!") for w in prompt.split() if len(w) > 2}
+
     def sort_key(m: Memory):
         dt = m.updated_at or m.created_at
         ts = dt.timestamp() if dt else 0
@@ -139,7 +137,12 @@ def format_memory_block(memories: List[Memory], char_budget: int, prompt: str = 
 
         if current_chars + memory_chars > char_budget:
             # Budget exceeded, stop adding
-            logger.info("memory_injection_budget_exceeded", budget=char_budget, used=current_chars, remaining=char_budget - current_chars)
+            logger.info(
+                "memory_injection_budget_exceeded",
+                budget=char_budget,
+                used=current_chars,
+                remaining=char_budget - current_chars,
+            )
             break
 
         blocks.append(memory_text)
@@ -162,7 +165,7 @@ async def inject_memory_into_task(
     company: Company,
     user_id: str,
     prompt: str,
-) -> Tuple[str, List[str]]:
+) -> tuple[str, list[str]]:
     """
     Inject relevant memories into the task prompt, respecting employee.memory_scopes.
     Returns (updated_prompt, injected_memory_ids)
@@ -188,7 +191,9 @@ async def inject_memory_into_task(
     # Prepend memory context to prompt
     updated_prompt = memory_block + "\n\n" + prompt
 
-    logger.info("memory_injected", task_id=task.id if task else None, injected_count=len(injected_ids), char_budget=char_budget)
+    logger.info(
+        "memory_injected", task_id=task.id if task else None, injected_count=len(injected_ids), char_budget=char_budget
+    )
 
     return updated_prompt, injected_ids
 
@@ -196,7 +201,7 @@ async def inject_memory_into_task(
 async def store_injected_memory_ids(
     session: AsyncSession,
     task_id: str,
-    memory_ids: List[str],
+    memory_ids: list[str],
 ) -> None:
     """Store injected memory IDs on the task."""
     stmt = select(Task).where(Task.id == task_id)

@@ -1,10 +1,10 @@
 """Events: In-process pub/sub for SSE events."""
 
 import asyncio
-import json
-import structlog
 from datetime import datetime
-from typing import Dict, List, Any, Optional
+from typing import Any, Optional
+
+import structlog
 
 logger = structlog.get_logger()
 
@@ -17,14 +17,14 @@ class EventPublisher:
     deployment, but for local-first single-host use, in-process is sufficient.
     """
 
-    _instance: Optional['EventPublisher'] = None
+    _instance: Optional["EventPublisher"] = None
 
     def __init__(self):
-        self._subscribers: Dict[str, List[asyncio.Queue]] = {}
-        self._layout_version_cache: Dict[str, int] = {}
+        self._subscribers: dict[str, list[asyncio.Queue]] = {}
+        self._layout_version_cache: dict[str, int] = {}
 
     @classmethod
-    async def get_instance(cls) -> 'EventPublisher':
+    async def get_instance(cls) -> "EventPublisher":
         # Single-process local app: no lock needed (a class-level asyncio.Lock
         # binds to the first event loop and hangs under other loops/tests).
         if cls._instance is None:
@@ -44,7 +44,7 @@ class EventPublisher:
         if event_type in self._subscribers and queue in self._subscribers[event_type]:
             self._subscribers[event_type].remove(queue)
 
-    async def publish(self, event_type: str, data: Dict[str, Any]) -> None:
+    async def publish(self, event_type: str, data: dict[str, Any]) -> None:
         """Publish an event to all subscribers of the given event type."""
         event = {
             "type": event_type,
@@ -58,17 +58,23 @@ class EventPublisher:
 
     async def publish_layout_updated(self, company_id: str, layout_version: int) -> None:
         """Publish a layout_updated event."""
-        await self.publish("layout_updated", {
-            "company_id": company_id,
-            "layout_version": layout_version,
-        })
+        await self.publish(
+            "layout_updated",
+            {
+                "company_id": company_id,
+                "layout_version": layout_version,
+            },
+        )
 
     async def publish_presence_changed(self, company_id: str, employee_id: str) -> None:
         """Publish a presence_changed event."""
-        await self.publish("presence_changed", {
-            "company_id": company_id,
-            "employee_id": employee_id,
-        })
+        await self.publish(
+            "presence_changed",
+            {
+                "company_id": company_id,
+                "employee_id": employee_id,
+            },
+        )
 
     async def update_layout_version(self, company_id: str, version: int) -> None:
         """Update the cached layout version for a company."""

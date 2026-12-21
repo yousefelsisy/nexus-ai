@@ -1,27 +1,23 @@
 """Memory API endpoints with access control."""
 
-import structlog
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import datetime
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import User
-from app.auth import get_current_user
 from app import db
-from app.models.memory import Memory, MemoryScope, MemorySource
-from app.models.company import Company
-from app.models.employee import Employee
-from app.models.task import Task
-from app.memory.service import MemoryService
+from app.auth import get_current_user
 from app.collab.permissions import (
-    require_company_role,
-    can_write_memory,
     CompanyRole,
+    require_company_role,
 )
+from app.db import User
+from app.memory.service import MemoryService
+from app.models.employee import Employee
+from app.models.memory import MemoryScope, MemorySource
+from app.models.task import Task
 
 logger = structlog.get_logger()
 
@@ -34,11 +30,11 @@ class MemoryCreate(BaseModel):
     title: str
     content: str
     scope: str
-    company_id: Optional[str] = None
-    employee_id: Optional[str] = None
-    task_id: Optional[str] = None
+    company_id: str | None = None
+    employee_id: str | None = None
+    task_id: str | None = None
     pinned: bool = False
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
     source: str = MemorySource.MANUAL.value
 
     @field_validator("title")
@@ -61,18 +57,18 @@ class MemoryCreate(BaseModel):
         try:
             MemoryScope(v)
         except ValueError:
-            raise ValueError(f"Invalid scope: {v}. Must be one of: {[s.value for s in MemoryScope]}")
+            raise ValueError(f"Invalid scope: {v}. Must be one of: {[s.value for s in MemoryScope]}") from None
         return v
 
 
 class MemoryUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: Optional[str] = None
-    content: Optional[str] = None
-    pinned: Optional[bool] = None
-    archived: Optional[bool] = None
-    expires_at: Optional[datetime] = None
+    title: str | None = None
+    content: str | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+    expires_at: datetime | None = None
 
 
 class MemoryPublic(BaseModel):
@@ -80,15 +76,15 @@ class MemoryPublic(BaseModel):
 
     id: str
     owner_user_id: str
-    company_id: Optional[str] = None
-    employee_id: Optional[str] = None
-    task_id: Optional[str] = None
+    company_id: str | None = None
+    employee_id: str | None = None
+    task_id: str | None = None
     scope: str
     title: str
     content: str
     pinned: bool
     archived: bool
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
     source: str
     created_at: datetime
     updated_at: datetime
@@ -98,23 +94,23 @@ class MemorySearchRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     q: str
-    scope: Optional[str] = None
-    company_id: Optional[str] = None
-    employee_id: Optional[str] = None
+    scope: str | None = None
+    company_id: str | None = None
+    employee_id: str | None = None
     limit: int = 20
 
 
 class MemorySearchResponse(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    results: List[MemoryPublic]
+    results: list[MemoryPublic]
     total: int
 
 
 class RetentionRunRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    company_id: Optional[str] = None
+    company_id: str | None = None
     policy: str = "archive"  # "archive" or "delete"
 
 
@@ -224,12 +220,12 @@ async def create_memory(
     return MemoryPublic.model_validate(memory)
 
 
-@router.get("", response_model=List[MemoryPublic])
+@router.get("", response_model=list[MemoryPublic])
 async def list_memories(
-    scope: Optional[str] = Query(None, description="Filter by scope"),
-    company_id: Optional[str] = Query(None, description="Filter by company ID"),
-    employee_id: Optional[str] = Query(None, description="Filter by employee ID"),
-    task_id: Optional[str] = Query(None, description="Filter by task ID"),
+    scope: str | None = Query(None, description="Filter by scope"),
+    company_id: str | None = Query(None, description="Filter by company ID"),
+    employee_id: str | None = Query(None, description="Filter by employee ID"),
+    task_id: str | None = Query(None, description="Filter by task ID"),
     include_archived: bool = Query(False, description="Include archived memories"),
     pinned_only: bool = Query(False, description="Show only pinned memories"),
     user: User = Depends(get_current_user),
@@ -262,9 +258,9 @@ async def list_memories(
 @router.get("/search", response_model=MemorySearchResponse)
 async def search_memories(
     q: str = Query(..., description="Search query", min_length=1),
-    scope: Optional[str] = Query(None, description="Filter by scope"),
-    company_id: Optional[str] = Query(None, description="Filter by company ID"),
-    employee_id: Optional[str] = Query(None, description="Filter by employee ID"),
+    scope: str | None = Query(None, description="Filter by scope"),
+    company_id: str | None = Query(None, description="Filter by company ID"),
+    employee_id: str | None = Query(None, description="Filter by employee ID"),
     limit: int = Query(20, ge=1, le=100, description="Max results"),
     user: User = Depends(get_current_user),
 ):

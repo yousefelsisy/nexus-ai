@@ -4,11 +4,10 @@ Secrets are stored encrypted in a local file using Fernet.
 The DB only stores a reference (secret_ref) to the secret.
 """
 
-import os
 import json
-from datetime import datetime, timezone
+import os
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from cryptography.fernet import Fernet
 
@@ -46,7 +45,7 @@ def _get_or_create_key() -> bytes:
     return key
 
 
-_key_cache: Optional[bytes] = None
+_key_cache: bytes | None = None
 
 
 def _get_encryption_key() -> bytes:
@@ -71,7 +70,7 @@ def store_secret(secret_ref: str, secret_value: str) -> None:
     fernet = get_fernet()
 
     if _get_secret_store_path().exists():
-        with open(_get_secret_store_path(), "r") as f:
+        with open(_get_secret_store_path()) as f:
             try:
                 data = json.load(f)
             except json.JSONDecodeError:
@@ -81,7 +80,7 @@ def store_secret(secret_ref: str, secret_value: str) -> None:
 
     data[secret_ref] = {
         "encrypted_value": fernet.encrypt(secret_value.encode()).decode(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
     _get_secret_store_path().parent.mkdir(parents=True, exist_ok=True)
@@ -90,14 +89,14 @@ def store_secret(secret_ref: str, secret_value: str) -> None:
     os.chmod(_get_secret_store_path(), 0o600)
 
 
-def retrieve_secret(secret_ref: str) -> Optional[str]:
+def retrieve_secret(secret_ref: str) -> str | None:
     """Retrieve a secret by reference."""
     if not _get_secret_store_path().exists():
         return None
 
     fernet = get_fernet()
 
-    with open(_get_secret_store_path(), "r") as f:
+    with open(_get_secret_store_path()) as f:
         try:
             data = json.load(f)
         except json.JSONDecodeError:
@@ -123,7 +122,7 @@ def delete_secret(secret_ref: str) -> bool:
     if not _get_secret_store_path().exists():
         return False
 
-    with open(_get_secret_store_path(), "r") as f:
+    with open(_get_secret_store_path()) as f:
         try:
             data = json.load(f)
         except json.JSONDecodeError:
@@ -145,7 +144,7 @@ def secret_exists(secret_ref: str) -> bool:
     if not _get_secret_store_path().exists():
         return False
 
-    with open(_get_secret_store_path(), "r") as f:
+    with open(_get_secret_store_path()) as f:
         try:
             data = json.load(f)
         except json.JSONDecodeError:

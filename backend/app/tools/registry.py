@@ -19,9 +19,7 @@ class ToolManifest:
 # JSON Schema for filesystem.read
 _FILESYSTEM_READ_PARAMS = {
     "type": "object",
-    "properties": {
-        "path": {"type": "string", "description": "Absolute path to read"}
-    },
+    "properties": {"path": {"type": "string", "description": "Absolute path to read"}},
     "required": ["path"],
     "additionalProperties": False,
 }
@@ -31,7 +29,7 @@ _FILESYSTEM_WRITE_PARAMS = {
     "type": "object",
     "properties": {
         "path": {"type": "string", "description": "Absolute path to write"},
-        "content": {"type": "string", "description": "Content to write"}
+        "content": {"type": "string", "description": "Content to write"},
     },
     "required": ["path", "content"],
     "additionalProperties": False,
@@ -40,9 +38,7 @@ _FILESYSTEM_WRITE_PARAMS = {
 # JSON Schema for filesystem.list
 _FILESYSTEM_LIST_PARAMS = {
     "type": "object",
-    "properties": {
-        "path": {"type": "string", "description": "Absolute path to list"}
-    },
+    "properties": {"path": {"type": "string", "description": "Absolute path to list"}},
     "required": ["path"],
     "additionalProperties": False,
 }
@@ -50,9 +46,7 @@ _FILESYSTEM_LIST_PARAMS = {
 # JSON Schema for web.fetch
 _WEB_FETCH_PARAMS = {
     "type": "object",
-    "properties": {
-        "url": {"type": "string", "format": "uri", "description": "URL to fetch (GET only)"}
-    },
+    "properties": {"url": {"type": "string", "format": "uri", "description": "URL to fetch (GET only)"}},
     "required": ["url"],
     "additionalProperties": False,
 }
@@ -60,9 +54,7 @@ _WEB_FETCH_PARAMS = {
 # JSON Schema for web.search
 _WEB_SEARCH_PARAMS = {
     "type": "object",
-    "properties": {
-        "query": {"type": "string", "description": "Search query"}
-    },
+    "properties": {"query": {"type": "string", "description": "Search query"}},
     "required": ["query"],
     "additionalProperties": False,
 }
@@ -72,7 +64,7 @@ _CODE_EXECUTE_PARAMS = {
     "type": "object",
     "properties": {
         "language": {"type": "string", "enum": ["python"], "default": "python"},
-        "code": {"type": "string", "description": "Python code to execute"}
+        "code": {"type": "string", "description": "Python code to execute"},
     },
     "required": ["code"],
     "additionalProperties": False,

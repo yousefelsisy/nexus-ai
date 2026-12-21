@@ -1,7 +1,6 @@
 """Tool permission checking logic."""
 
 import json
-import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -54,9 +53,7 @@ async def check_grant(
     return True, "Grant allows execution", grant
 
 
-def _check_filesystem_constraints(
-    grant: ToolGrant, constraints: dict, args: dict
-) -> tuple[bool, str, ToolGrant]:
+def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check filesystem path constraints."""
     allowed_paths = constraints.get("paths", [])
     if not allowed_paths:
@@ -99,9 +96,7 @@ def _check_filesystem_constraints(
     return False, f"Path '{path}' not within any allowed grant paths", grant
 
 
-def _check_web_constraints(
-    grant: ToolGrant, constraints: dict, args: dict
-) -> tuple[bool, str, ToolGrant]:
+def _check_web_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check web domain constraints."""
     allowed_domains = constraints.get("domains", [])
     if not allowed_domains:
@@ -131,9 +126,7 @@ def _check_web_constraints(
     return False, f"Domain '{host}' not in allowed domains: {allowed_domains}", grant
 
 
-def _check_code_execute_constraints(
-    grant: ToolGrant, constraints: dict, args: dict
-) -> tuple[bool, str, ToolGrant]:
+def _check_code_execute_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check code execution constraints."""
     allowed_commands = constraints.get("commands", ["python"])
     language = args.get("language", "python")

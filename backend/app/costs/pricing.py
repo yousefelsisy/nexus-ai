@@ -5,12 +5,12 @@ Unknown/free models default to 0.0.
 """
 
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
 class ModelPricing:
     """Pricing information for a model."""
+
     model_id: str
     prompt_price_per_1k: float  # USD per 1000 prompt tokens
     completion_price_per_1k: float  # USD per 1000 completion tokens
@@ -29,12 +29,10 @@ PRICING_DATA: list[ModelPricing] = [
     ModelPricing("gpt-4o-mini", 0.000150, 0.0006, "openai"),
     ModelPricing("gpt-3.5-turbo", 0.0005, 0.0015, "openai"),
     ModelPricing("gpt-3.5-turbo-16k", 0.003, 0.004, "openai"),
-
     # Anthropic models
     ModelPricing("claude-3-opus-20240229", 0.015, 0.075, "anthropic"),
     ModelPricing("claude-3-sonnet-20240229", 0.003, 0.015, "anthropic"),
     ModelPricing("claude-3-haiku-20240307", 0.00025, 0.00125, "anthropic"),
-
     # Open-source (often free or low cost)
     ModelPricing("llama-3.1-70b", 0.0, 0.0, "ollama"),
     ModelPricing("llama-3.1-8b", 0.0, 0.0, "ollama"),

@@ -1,5 +1,5 @@
 // Test setup file for Vitest
-import '@testing-library/jest-dom'
+import '@testing-library/jest-dom/vitest'
 
 // Mock ResizeObserver for components that use it
 globalThis.ResizeObserver = class {

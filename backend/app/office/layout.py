@@ -1,9 +1,8 @@
 """Office Layout: Pydantic schemas and validation for 2D office layout data."""
 
 import json
-from typing import Optional, Dict, List, Any, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RoomItem(BaseModel):
@@ -15,10 +14,10 @@ class RoomItem(BaseModel):
     y: int
     w: int = Field(ge=1)
     h: int = Field(ge=1)
-    color: Optional[str] = None
+    color: str | None = None
 
-    @model_validator(mode='after')
-    def validate_coords(self) -> 'RoomItem':
+    @model_validator(mode="after")
+    def validate_coords(self) -> "RoomItem":
         if self.x < 0:
             raise ValueError(f"Room x must be >= 0, got {self.x}")
         if self.y < 0:
@@ -35,8 +34,8 @@ class DeskItem(BaseModel):
     y: int = Field(ge=0)
     w: int = Field(ge=1)
     h: int = Field(ge=1)
-    room_id: Optional[str] = None
-    employee_id: Optional[str] = None
+    room_id: str | None = None
+    employee_id: str | None = None
 
 
 class ZoneItem(BaseModel):
@@ -48,10 +47,10 @@ class ZoneItem(BaseModel):
     y: int = Field(ge=0)
     w: int = Field(ge=1)
     h: int = Field(ge=1)
-    color: Optional[str] = None
+    color: str | None = None
 
-    @model_validator(mode='after')
-    def validate_coords(self) -> 'ZoneItem':
+    @model_validator(mode="after")
+    def validate_coords(self) -> "ZoneItem":
         if self.x < 0:
             raise ValueError(f"Zone x must be >= 0, got {self.x}")
         if self.y < 0:
@@ -63,12 +62,12 @@ class OfficeLayoutData(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     schema_version: int = 1
-    rooms: List[RoomItem] = Field(default_factory=list)
-    desks: List[DeskItem] = Field(default_factory=list)
-    zones: List[ZoneItem] = Field(default_factory=list)
+    rooms: list[RoomItem] = Field(default_factory=list)
+    desks: list[DeskItem] = Field(default_factory=list)
+    zones: list[ZoneItem] = Field(default_factory=list)
 
-    @model_validator(mode='after')
-    def validate_ids_unique(self) -> 'OfficeLayoutData':
+    @model_validator(mode="after")
+    def validate_ids_unique(self) -> "OfficeLayoutData":
         room_ids = set()
         for r in self.rooms:
             if r.id in room_ids:
@@ -92,17 +91,7 @@ class OfficeLayoutData(BaseModel):
 
 DEFAULT_STARTER_LAYOUT = {
     "schema_version": 1,
-    "rooms": [
-        {
-            "id": "room_main",
-            "name": "المكتب الرئيسي",
-            "x": 0,
-            "y": 0,
-            "w": 28,
-            "h": 18,
-            "color": "#e0e0e0"
-        }
-    ],
+    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 28, "h": 18, "color": "#e0e0e0"}],
     "desks": [
         {"id": "desk_1", "label": "مكتب 1", "x": 2, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
         {"id": "desk_2", "label": "مكتب 2", "x": 8, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
@@ -110,12 +99,12 @@ DEFAULT_STARTER_LAYOUT = {
         {"id": "desk_4", "label": "مكتب 4", "x": 20, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
         {"id": "desk_5", "label": "مكتب 5", "x": 5, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
         {"id": "desk_6", "label": "مكتب 6", "x": 11, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 9, "w": 4, "h": 3, "room_id": "room_main"}
+        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
     ],
     "zones": [
         {"id": "zone_meeting", "name": "ركن الاجتماعات", "x": 2, "y": 14, "w": 11, "h": 3, "color": "#fde68a"},
-        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 15, "y": 14, "w": 11, "h": 3, "color": "#bbf7d0"}
-    ]
+        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 15, "y": 14, "w": 11, "h": 3, "color": "#bbf7d0"},
+    ],
 }
 
 
@@ -123,9 +112,7 @@ def get_default_starter_layout() -> str:
     return json.dumps(DEFAULT_STARTER_LAYOUT)
 
 
-def auto_assign_unassigned_employees(
-    layout_data: "OfficeLayoutData", employee_ids: List[str]
-) -> bool:
+def auto_assign_unassigned_employees(layout_data: "OfficeLayoutData", employee_ids: list[str]) -> bool:
     """Seat unassigned employees at free desks (in order). Returns True if changed.
 
     Fixes the regression where a starter layout (desks with no employee_id)
@@ -148,16 +135,12 @@ def validate_layout_json(content: str) -> OfficeLayoutData:
     try:
         data = json.loads(content)
     except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid JSON: {e}")
+        raise ValueError(f"Invalid JSON: {e}") from None
 
     return OfficeLayoutData(**data)
 
 
-def validate_employee_assignment(
-    layout_content: str,
-    employee_id: str,
-    company_id: str
-) -> Optional[str]:
+def validate_employee_assignment(layout_content: str, employee_id: str, company_id: str) -> str | None:
     """Validate that employee_id belongs to the company's employees.
     Returns None if valid, or an error message if invalid.
     This is called from the API layer after we have access to check employee ownership."""

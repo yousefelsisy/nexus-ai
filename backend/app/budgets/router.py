@@ -3,28 +3,23 @@
 Provides endpoints for managing company and employee budget settings.
 """
 
-from datetime import datetime
-from typing import Optional
-
 import structlog
-from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.budgets.service import BudgetService
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
     NotFoundError,
-    BudgetExhaustedError,
     ValidationError,
-    error_response,
 )
-from app.budgets.service import BudgetService
 from app.models.employee import Employee
-from app.collab.permissions import (
-    require_company_role,
-    CompanyRole,
-)
 
 logger = structlog.get_logger()
 
@@ -34,20 +29,20 @@ router = APIRouter(prefix="/budgets", tags=["budgets"])
 class BudgetUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    monthly_budget_usd: Optional[float] = None
+    monthly_budget_usd: float | None = None
 
 
 class EmployeeBudgetUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    per_task_cap_usd: Optional[float] = None
+    per_task_cap_usd: float | None = None
 
 
 class BudgetInfo(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
 
     company_id: str
-    monthly_budget_usd: Optional[float] = None
+    monthly_budget_usd: float | None = None
     current_month_costs_usd: float
     total_costs_usd: float
     budget_percent_used: float
@@ -57,7 +52,7 @@ class EmployeeBudgetInfo(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
 
     employee_id: str
-    per_task_cap_usd: Optional[float] = None
+    per_task_cap_usd: float | None = None
     current_task_cost_usd: float
     total_costs_usd: float
 
@@ -83,7 +78,7 @@ async def update_company_budget(
     """Update company monthly budget. Requires admin+."""
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
-        updated = await BudgetService.update_company_budget(
+        await BudgetService.update_company_budget(
             session,
             company_id,
             budget_in.monthly_budget_usd,
@@ -127,7 +122,7 @@ async def update_employee_budget(
             raise NotFoundError("Employee not found")
         if budget_in.per_task_cap_usd is not None and budget_in.per_task_cap_usd < 0:
             raise ValidationError("Budget cap cannot be negative")
-        updated = await BudgetService.update_employee_budget_cap(
+        await BudgetService.update_employee_budget_cap(
             session,
             employee_id,
             budget_in.per_task_cap_usd,

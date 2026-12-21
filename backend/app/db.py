@@ -17,6 +17,7 @@ def get_engine() -> AsyncEngine:
     )
     if "sqlite" in settings.DATABASE_URL:
         from sqlalchemy import event as _event
+
         @_event.listens_for(eng.sync_engine, "connect")
         def _sqlite_pragmas(dbapi_conn, _rec):
             cur = dbapi_conn.cursor()
@@ -24,6 +25,7 @@ def get_engine() -> AsyncEngine:
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA busy_timeout=5000")
             cur.close()
+
     return eng
 
 
@@ -102,44 +104,44 @@ class RefreshToken(Base):
 
 
 # Import other models to register them with Base for migrations
-from app.models.company import Company, CompanyStatus
-from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
-from app.models.employee import Employee, EmployeeStatus
-from app.models.task import Task, TaskStatus
 from app.models.approval_request import ApprovalRequest, ApprovalStatus, ApprovalType
-from app.models.tool_grant import ToolGrant
+from app.models.company import Company, CompanyStatus
+from app.models.employee import Employee, EmployeeStatus
 from app.models.mcp_server import McpServer
-from app.models.tool_execution import ToolExecution
+from app.models.membership import CompanyInvite, CompanyMembership, CompanyRole, MembershipEvent
 from app.models.memory import Memory, MemoryScope, MemorySource
 from app.models.office_layout import OfficeLayout
-from app.models.membership import CompanyMembership, CompanyInvite, MembershipEvent, CompanyRole
+from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
+from app.models.task import Task, TaskStatus
+from app.models.tool_execution import ToolExecution
+from app.models.tool_grant import ToolGrant
 
 __all__ = [
-    "Base",
-    "User",
-    "RefreshToken",
-    "Company",
-    "CompanyStatus",
-    "ProviderConnection",
-    "ProviderConnectionStatus",
-    "Employee",
-    "EmployeeStatus",
-    "Task",
-    "TaskStatus",
     "ApprovalRequest",
     "ApprovalStatus",
     "ApprovalType",
-    "ToolGrant",
+    "Base",
+    "Company",
+    "CompanyInvite",
+    "CompanyMembership",
+    "CompanyRole",
+    "CompanyStatus",
+    "Employee",
+    "EmployeeStatus",
     "McpServer",
-    "ToolExecution",
+    "MembershipEvent",
     "Memory",
     "MemoryScope",
     "MemorySource",
     "OfficeLayout",
-    "CompanyMembership",
-    "CompanyInvite",
-    "MembershipEvent",
-    "CompanyRole",
+    "ProviderConnection",
+    "ProviderConnectionStatus",
+    "RefreshToken",
+    "Task",
+    "TaskStatus",
+    "ToolExecution",
+    "ToolGrant",
+    "User",
     "async_session_factory",
     "engine",
     "get_db",

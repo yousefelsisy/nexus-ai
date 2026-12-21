@@ -1,6 +1,6 @@
-from typing import Any, Optional
+from typing import Any
 
-from fastapi import Request, HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.logging import get_correlation_id
@@ -25,12 +25,12 @@ class NexusException(Exception):
     code: str
     status_code: int = 400
     message: str = "An error occurred"
-    details: Optional[dict] = None
+    details: dict | None = None
 
     def __init__(
         self,
         message: str | None = None,
-        details: Optional[dict] = None,
+        details: dict | None = None,
     ):
         self.message = message or self.message
         self.details = details
@@ -106,7 +106,7 @@ def error_response(
     status_code: int,
     code: str,
     message: str,
-    details: Optional[dict[str, Any]] = None,
+    details: dict[str, Any] | None = None,
 ) -> dict:
     return {
         "error": {

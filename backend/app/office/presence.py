@@ -1,6 +1,5 @@
 """Presence: Derive employee presence from real task state."""
 
-from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 
 
@@ -20,8 +19,8 @@ class PresenceItem(BaseModel):
     title: str
     status: str
     status_text: str
-    current_task: Optional[CurrentTaskInfo] = None
-    model_name: Optional[str] = None
+    current_task: CurrentTaskInfo | None = None
+    model_name: str | None = None
 
 
 def derive_task_status_to_office_status(task_status: str, employee_status: str) -> tuple[str, str]:

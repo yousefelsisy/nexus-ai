@@ -1,50 +1,42 @@
 """Office API endpoints: layout management, presence, and SSE events."""
 
-import json
 import asyncio
-import structlog
+import json
 from datetime import datetime
-from typing import List, Optional, Dict
 
-from fastapi import APIRouter, Depends, Request, status
+import structlog
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 
 from app import db
-from app.db import User
-from sqlalchemy import select
 from app.auth import get_current_user, get_current_user_from_token
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
+    ConflictError,
     NotFoundError,
     ValidationError,
-    ConflictError,
 )
+from app.models.employee import Employee
 from app.models.office_layout import OfficeLayout
-from app.models.employee import Employee, EmployeeStatus
 from app.models.task import Task, TaskStatus
-from app.models.company import Company
-from app.models.provider_connection import ProviderConnection
+from app.office.events import EventPublisher, notify_layout_update, notify_presence_change
 from app.office.layout import (
-    OfficeLayoutData,
-    RoomItem,
     DeskItem,
-    ZoneItem,
-    validate_layout_json,
-    get_default_starter_layout,
+    OfficeLayoutData,
     auto_assign_unassigned_employees,
+    get_default_starter_layout,
+    validate_layout_json,
 )
 from app.office.presence import (
-    PresenceItem,
     CurrentTaskInfo,
+    PresenceItem,
     get_presence_status_from_task,
-    TASK_STATUS_ARABIC,
-    TASK_TO_PRESENCE,
-)
-from app.office.events import EventPublisher, notify_layout_update, notify_presence_change
-from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    CompanyRole,
 )
 
 logger = structlog.get_logger()
@@ -63,7 +55,7 @@ class AssignBody(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     employee_id: str
-    desk_id: Optional[str] = None
+    desk_id: str | None = None
 
 
 class LayoutPublic(BaseModel):
@@ -81,8 +73,8 @@ class LayoutPublic(BaseModel):
 class PresenceResponse(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    employees: List[PresenceItem]
-    unassigned_employees: List[dict]
+    employees: list[PresenceItem]
+    unassigned_employees: list[dict]
 
 
 class LayoutWithPresenceResponse(BaseModel):
@@ -91,15 +83,11 @@ class LayoutWithPresenceResponse(BaseModel):
     schema_version: int
     layout: str
     version: int
-    employees_placement: List[dict]
-    unassigned_employees: List[dict]
+    employees_placement: list[dict]
+    unassigned_employees: list[dict]
 
 
-async def get_or_create_layout(
-    session,
-    company_id: str,
-    owner_user_id: str
-) -> OfficeLayout:
+async def get_or_create_layout(session, company_id: str, owner_user_id: str) -> OfficeLayout:
     """Get existing layout or create starter layout."""
     stmt = select(OfficeLayout).where(OfficeLayout.company_id == company_id)
     result = await session.execute(stmt)
@@ -120,7 +108,7 @@ async def get_or_create_layout(
 def get_employee_with_desk_info(
     employee: Employee,
     layout_data: OfficeLayoutData,
-) -> Optional[str]:
+) -> str | None:
     """Find the desk ID assigned to an employee."""
     for desk in layout_data.desks:
         if desk.employee_id == employee.id:
@@ -160,23 +148,18 @@ async def get_office_layout_with_presence(
         try:
             layout_data = validate_layout_json(layout.layout)
         except ValueError as e:
-            raise ValidationError(str(e))
+            raise ValidationError(str(e)) from None
 
         # Get all employees in company (accessible companies)
         emp_stmt = select(Employee).where(Employee.company_id == company_id)
         employees = (await session.execute(emp_stmt)).scalars().all()
 
         # Get active employees for unassigned list
-        active_employees = [
-            e for e in employees
-            if e.status in ("active", "active")
-        ]
+        active_employees = [e for e in employees if e.status in ("active", "active")]
 
         # Seat unassigned employees at free desks so the office never
         # renders empty desks with everyone "unassigned" (round-5 defect 1).
-        if auto_assign_unassigned_employees(
-            layout_data, [e.id for e in active_employees]
-        ):
+        if auto_assign_unassigned_employees(layout_data, [e.id for e in active_employees]):
             layout.layout = layout_data.model_dump_json()
             layout.version = (layout.version or 1) + 1
             session.add(layout)
@@ -189,18 +172,20 @@ async def get_office_layout_with_presence(
             if desk.employee_id:
                 for emp in employees:
                     if emp.id == desk.employee_id:
-                        employees_placement.append({
-                            "employee_id": emp.id,
-                            "desk_id": desk.id,
-                            "name": emp.name,
-                            "role": emp.role,
-                            "desk_position": {
-                                "x": desk.x,
-                                "y": desk.y,
-                                "w": desk.w,
-                                "h": desk.h,
-                            },
-                        })
+                        employees_placement.append(
+                            {
+                                "employee_id": emp.id,
+                                "desk_id": desk.id,
+                                "name": emp.name,
+                                "role": emp.role,
+                                "desk_position": {
+                                    "x": desk.x,
+                                    "y": desk.y,
+                                    "w": desk.w,
+                                    "h": desk.h,
+                                },
+                            }
+                        )
                         break
 
         # Get unassigned employees
@@ -223,7 +208,7 @@ async def get_office_layout_with_presence(
     )
 
 
-def check_employee_assignments(employee_to_desk_count: Dict[str, int]) -> Optional[str]:
+def check_employee_assignments(employee_to_desk_count: dict[str, int]) -> str | None:
     """Check that no employee is assigned to multiple desks."""
     for emp_id, count in employee_to_desk_count.items():
         if count > 1:
@@ -245,10 +230,10 @@ async def update_layout(
         try:
             layout_data = validate_layout_json(body.layout)
         except ValueError as e:
-            raise ValidationError(str(e))
+            raise ValidationError(str(e)) from None
 
         # Check for duplicate desk assignments (one employee per desk)
-        employee_to_desk_count: Dict[str, int] = {}
+        employee_to_desk_count: dict[str, int] = {}
         for desk in layout_data.desks:
             if desk.employee_id:
                 employee_to_desk_count[desk.employee_id] = employee_to_desk_count.get(desk.employee_id, 0) + 1
@@ -261,23 +246,18 @@ async def update_layout(
 
         # Optimistic lock check
         if layout.version != body.version:
-            raise ConflictError(
-                f"Layout version conflict: expected {body.version}, got {layout.version}"
-            )
+            raise ConflictError(f"Layout version conflict: expected {body.version}, got {layout.version}")
 
         # Validate employee assignments belong to company
         if layout_data.desks:
             for desk in layout_data.desks:
                 if desk.employee_id:
                     emp_stmt = select(Employee).where(
-                        Employee.id == desk.employee_id,
-                        Employee.company_id == company_id
+                        Employee.id == desk.employee_id, Employee.company_id == company_id
                     )
                     emp = (await session.execute(emp_stmt)).scalar_one_or_none()
                     if not emp:
-                        raise ValidationError(
-                            f"Employee {desk.employee_id} not found in company"
-                        )
+                        raise ValidationError(f"Employee {desk.employee_id} not found in company")
 
         layout.layout = body.layout
         layout.schema_version = layout_data.schema_version
@@ -296,8 +276,8 @@ async def update_layout(
 def build_updated_desks_list(
     layout_data: OfficeLayoutData,
     employee_id: str,
-    desk_id: Optional[str],
-) -> List[DeskItem]:
+    desk_id: str | None,
+) -> list[DeskItem]:
     """Build updated desks list after assigning/unassigning employee."""
     updated_desks = []
 
@@ -315,9 +295,7 @@ def build_updated_desks_list(
             if desk.id == desk_id:
                 # Check if employee already assigned to another desk
                 if desk.employee_id and desk.employee_id != employee_id:
-                    raise ValidationError(
-                        f"Desk {desk_id} is already assigned to another employee"
-                    )
+                    raise ValidationError(f"Desk {desk_id} is already assigned to another employee")
                 desk_dict["employee_id"] = employee_id
             elif desk.employee_id == employee_id:
                 # Remove assignment from other desk
@@ -341,10 +319,7 @@ async def assign_employee_to_desk(
         layout = await get_or_create_layout(session, company_id, user.id)
 
         # Validate employee belongs to company
-        emp_stmt = select(Employee).where(
-            Employee.id == body.employee_id,
-            Employee.company_id == company_id
-        )
+        emp_stmt = select(Employee).where(Employee.id == body.employee_id, Employee.company_id == company_id)
         employee = (await session.execute(emp_stmt)).scalar_one_or_none()
         if not employee:
             raise NotFoundError("Employee not found")
@@ -353,7 +328,7 @@ async def assign_employee_to_desk(
         try:
             layout_data = validate_layout_json(layout.layout)
         except ValueError as e:
-            raise ValidationError(str(e))
+            raise ValidationError(str(e)) from None
 
         # Check if desk exists if desk_id provided
         if body.desk_id:
@@ -362,9 +337,7 @@ async def assign_employee_to_desk(
                 raise NotFoundError("Desk not found")
 
         # Build updated desks
-        updated_desks = build_updated_desks_list(
-            layout_data, body.employee_id, body.desk_id
-        )
+        updated_desks = build_updated_desks_list(layout_data, body.employee_id, body.desk_id)
 
         # Update layout JSON
         layout_data.desks = updated_desks
@@ -410,10 +383,11 @@ async def get_office_presence(
         employee_presences = []
         for emp in employees:
             # Find active task
-            task_stmt = select(Task).where(
-                Task.employee_id == emp.id,
-                Task.company_id == company_id
-            ).order_by(Task.updated_at.desc())
+            task_stmt = (
+                select(Task)
+                .where(Task.employee_id == emp.id, Task.company_id == company_id)
+                .order_by(Task.updated_at.desc())
+            )
 
             tasks = (await session.execute(task_stmt)).scalars().all()
             active_task = None
@@ -439,15 +413,17 @@ async def get_office_presence(
                     status=active_task.status,
                 )
 
-            employee_presences.append(PresenceItem(
-                employee_id=emp.id,
-                name=emp.name,
-                title=emp.role,
-                status=presence_status,
-                status_text=status_text,
-                current_task=current_task_info,
-                model_name=emp.provider_model_id if emp.provider_model_id else None,
-            ))
+            employee_presences.append(
+                PresenceItem(
+                    employee_id=emp.id,
+                    name=emp.name,
+                    title=emp.role,
+                    status=presence_status,
+                    status_text=status_text,
+                    current_task=current_task_info,
+                    model_name=emp.provider_model_id if emp.provider_model_id else None,
+                )
+            )
 
         # Get unassigned employees
         assigned_emp_ids = set()
@@ -478,7 +454,7 @@ async def get_office_presence(
 
 
 # Valid presence status values
-PresenceStatusValues: Dict[str, str] = {
+PresenceStatusValues: dict[str, str] = {
     "working": "working",
     "waiting_approval": "waiting_approval",
     "waiting_input": "waiting_input",
@@ -498,10 +474,11 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
 
         presence_data = []
         for emp in employees:
-            task_stmt = select(Task).where(
-                Task.employee_id == emp.id,
-                Task.company_id == company_id
-            ).order_by(Task.updated_at.desc())
+            task_stmt = (
+                select(Task)
+                .where(Task.employee_id == emp.id, Task.company_id == company_id)
+                .order_by(Task.updated_at.desc())
+            )
             tasks = (await session.execute(task_stmt)).scalars().all()
             active_task = None
             task_status = None
@@ -526,15 +503,17 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
                     "status": active_task.status,
                 }
 
-            presence_data.append({
-                "employee_id": emp.id,
-                "name": emp.name,
-                "title": emp.role,
-                "status": presence_status,
-                "status_text": status_text,
-                "current_task": current_task,
-                "model_name": emp.provider_model_id if emp.provider_model_id else None,
-            })
+            presence_data.append(
+                {
+                    "employee_id": emp.id,
+                    "name": emp.name,
+                    "title": emp.role,
+                    "status": presence_status,
+                    "status_text": status_text,
+                    "current_task": current_task,
+                    "model_name": emp.provider_model_id if emp.provider_model_id else None,
+                }
+            )
 
         return presence_data
 
@@ -566,9 +545,9 @@ async def office_events(
                 # Get layout
                 layout = await get_or_create_layout(session, company_id, user.id)
                 try:
-                    layout_data = validate_layout_json(layout.layout)
+                    validate_layout_json(layout.layout)
                 except ValueError:
-                    layout_data = OfficeLayoutData()
+                    OfficeLayoutData()
 
                 # Build presence snapshot
                 presence_data = await build_presence_snapshot(company_id, user)
@@ -616,6 +595,7 @@ async def office_events(
                 # Check for layout changes
                 async with db.async_session_factory() as session:
                     from sqlalchemy import select
+
                     stmt = select(OfficeLayout).where(OfficeLayout.company_id == company_id)
                     current_layout = (await session.execute(stmt)).scalar_one_or_none()
                     if current_layout and current_layout.version != last_version:
@@ -647,5 +627,5 @@ async def office_events(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-        }
+        },
     )

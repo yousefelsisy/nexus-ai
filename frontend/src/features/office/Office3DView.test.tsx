@@ -6,9 +6,11 @@ import type { OfficeLayoutData, PresenceItem } from '../../api/office'
 // Mock Three.js to always fail (simulate jsdom without WebGL)
 vi.mock('three', () => {
   return {
-    WebGLRenderer: vi.fn(() => {
-      throw new Error('WebGL not supported in test environment')
-    }),
+    WebGLRenderer: class {
+      constructor() {
+        throw new Error('WebGL not supported in test environment')
+      }
+    },
     OrthographicCamera: vi.fn(),
     Scene: vi.fn(),
     Group: vi.fn(),
@@ -26,10 +28,10 @@ vi.mock('three', () => {
     Raycaster: vi.fn(),
     Vector2: vi.fn(),
     Vector3: vi.fn(),
-    Color: vi.fn(() => ({ offsetHSL: vi.fn(() => ({ getHexString: () => '#e5e7eb' })), getHexString: () => '#ffffff' })),
+    Color: class { offsetHSL() { return { getHexString: () => '#e5e7eb' } } getHexString() { return '#ffffff' } },
     PCFSoftShadowMap: 'PCFSoftShadowMap',
     ACESFilmicToneMapping: 'ACESFilmicToneMapping',
-    Clock: vi.fn(() => ({ getDelta: vi.fn(() => 1/60) })),
+    Clock: class { getDelta() { return 1 / 60 } },
   }
 })
 

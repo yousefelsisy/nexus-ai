@@ -1,41 +1,38 @@
 """Memory Service: CRUD, access control, search, retention, and secret detection."""
 
 import re
-import structlog
-from datetime import datetime, timezone
-from typing import List, Optional, Sequence
+from datetime import UTC, datetime
 from uuid import uuid4
 
+import structlog
 from fastapi import HTTPException
-from sqlalchemy import select, delete, func, or_, text
-from sqlalchemy.orm import selectinload
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.db import User
-from app.models.memory import Memory, MemoryScope, MemorySource
-from app.models.company import Company
 from app.models.employee import Employee
+from app.models.memory import Memory, MemoryScope, MemorySource
 from app.models.task import Task
 
 logger = structlog.get_logger()
 
 # Secret patterns to reject on write
 SECRET_PATTERNS = [
-    re.compile(r'(api[_-]?key|apikey|secret|password|token|auth[_-]?token|access[_-]?token|bearer)[\s=:]+[\w\-]{16,}', re.IGNORECASE),
-    re.compile(r'[a-zA-Z0-9_\-]{32,}', re.IGNORECASE),  # Generic long strings
-    re.compile(r'-----BEGIN (RSA |EC |DSA )?PRIVATE KEY-----', re.IGNORECASE),
-    re.compile(r'sk-[a-zA-Z0-9]{32,}'),  # OpenAI-style keys
-    re.compile(r'xox[baprs]-[a-zA-Z0-9\-]{10,}'),  # Slack tokens
-    re.compile(r'ghp_[a-zA-Z0-9]{36,}'),  # GitHub PAT
+    re.compile(
+        r"(api[_-]?key|apikey|secret|password|token|auth[_-]?token|access[_-]?token|bearer)[\s=:]+[\w\-]{16,}",
+        re.IGNORECASE,
+    ),
+    re.compile(r"[a-zA-Z0-9_\-]{32,}", re.IGNORECASE),  # Generic long strings
+    re.compile(r"-----BEGIN (RSA |EC |DSA )?PRIVATE KEY-----", re.IGNORECASE),
+    re.compile(r"sk-[a-zA-Z0-9]{32,}"),  # OpenAI-style keys
+    re.compile(r"xox[baprs]-[a-zA-Z0-9\-]{10,}"),  # Slack tokens
+    re.compile(r"ghp_[a-zA-Z0-9]{36,}"),  # GitHub PAT
 ]
 
 
 def contains_secret(text: str) -> bool:
     """Check if text contains potential secrets."""
-    for pattern in SECRET_PATTERNS:
-        if pattern.search(text):
-            return True
-    return False
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
 
 
 class MemoryService:
@@ -48,11 +45,11 @@ class MemoryService:
         title: str,
         content: str,
         scope: str,
-        company_id: Optional[str] = None,
-        employee_id: Optional[str] = None,
-        task_id: Optional[str] = None,
+        company_id: str | None = None,
+        employee_id: str | None = None,
+        task_id: str | None = None,
         pinned: bool = False,
-        expires_at: Optional[datetime] = None,
+        expires_at: datetime | None = None,
         source: str = MemorySource.MANUAL.value,
     ) -> Memory:
         """Create a new memory with access validation."""
@@ -60,7 +57,7 @@ class MemoryService:
         try:
             memory_scope = MemoryScope(scope)
         except ValueError:
-            raise HTTPException(400, f"Invalid scope: {scope}")
+            raise HTTPException(400, f"Invalid scope: {scope}") from None
 
         # Secret detection
         if contains_secret(title) or contains_secret(content):
@@ -101,7 +98,7 @@ class MemoryService:
         session: AsyncSession,
         memory_id: str,
         user_id: str,
-    ) -> Optional[Memory]:
+    ) -> Memory | None:
         """Get a memory by ID with access check."""
         stmt = select(Memory).where(Memory.id == memory_id)
         result = await session.execute(stmt)
@@ -132,9 +129,15 @@ class MemoryService:
         if memory.scope == MemoryScope.COMPANY:
             # Company members (viewer+) can read
             if memory.company_id:
-                from app.collab.permissions import get_user_role_in_company, CompanyRole
+                from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                 role = await get_user_role_in_company(session, memory.company_id, user_id)
-                return role is not None and role in (CompanyRole.VIEWER, CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
+                return role is not None and role in (
+                    CompanyRole.VIEWER,
+                    CompanyRole.MEMBER,
+                    CompanyRole.ADMIN,
+                    CompanyRole.OWNER,
+                )
 
         elif memory.scope == MemoryScope.EMPLOYEE:
             # Employee's company members (viewer+) can read
@@ -143,9 +146,15 @@ class MemoryService:
                 result = await session.execute(stmt)
                 employee = result.scalar_one_or_none()
                 if employee and employee.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, employee.company.id, user_id)
-                    return role is not None and role in (CompanyRole.VIEWER, CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
+                    return role is not None and role in (
+                        CompanyRole.VIEWER,
+                        CompanyRole.MEMBER,
+                        CompanyRole.ADMIN,
+                        CompanyRole.OWNER,
+                    )
 
         elif memory.scope == MemoryScope.TASK:
             # Task's company members (viewer+) can read
@@ -154,9 +163,15 @@ class MemoryService:
                 result = await session.execute(stmt)
                 task = result.scalar_one_or_none()
                 if task and task.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, task.company.id, user_id)
-                    return role is not None and role in (CompanyRole.VIEWER, CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
+                    return role is not None and role in (
+                        CompanyRole.VIEWER,
+                        CompanyRole.MEMBER,
+                        CompanyRole.ADMIN,
+                        CompanyRole.OWNER,
+                    )
 
         elif memory.scope == MemoryScope.USER:
             # User scope: only the owning user
@@ -168,13 +183,13 @@ class MemoryService:
     async def list_memories(
         session: AsyncSession,
         user_id: str,
-        scope: Optional[str] = None,
-        company_id: Optional[str] = None,
-        employee_id: Optional[str] = None,
-        task_id: Optional[str] = None,
+        scope: str | None = None,
+        company_id: str | None = None,
+        employee_id: str | None = None,
+        task_id: str | None = None,
         include_archived: bool = False,
         pinned_only: bool = False,
-    ) -> List[Memory]:
+    ) -> list[Memory]:
         """List memories accessible to user with filters."""
         # Build query based on filters
         stmt = select(Memory)
@@ -194,10 +209,10 @@ class MemoryService:
             stmt = stmt.where(Memory.scope == scope)
 
         if not include_archived:
-            stmt = stmt.where(Memory.archived == False)  # noqa: E712
+            stmt = stmt.where(Memory.archived == False)
 
         if pinned_only:
-            stmt = stmt.where(Memory.pinned == True)  # noqa: E712
+            stmt = stmt.where(Memory.pinned == True)
 
         stmt = stmt.order_by(Memory.pinned.desc(), Memory.updated_at.desc())
         result = await session.execute(stmt)
@@ -216,11 +231,11 @@ class MemoryService:
         session: AsyncSession,
         memory_id: str,
         user_id: str,
-        title: Optional[str] = None,
-        content: Optional[str] = None,
-        pinned: Optional[bool] = None,
-        archived: Optional[bool] = None,
-        expires_at: Optional[datetime] = None,
+        title: str | None = None,
+        content: str | None = None,
+        pinned: bool | None = None,
+        archived: bool | None = None,
+        expires_at: datetime | None = None,
     ) -> Memory:
         """Update a memory with access check."""
         memory = await MemoryService.get_memory(session, memory_id, user_id)
@@ -236,7 +251,8 @@ class MemoryService:
         else:
             # For company-scoped memories, need member+ role in the company
             if memory.company_id:
-                from app.collab.permissions import get_user_role_in_company, CompanyRole
+                from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                 role = await get_user_role_in_company(session, memory.company_id, user_id)
                 can_update = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
             elif memory.employee_id:
@@ -244,7 +260,8 @@ class MemoryService:
                 result = await session.execute(stmt)
                 employee = result.scalar_one_or_none()
                 if employee and employee.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, employee.company.id, user_id)
                     can_update = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
             elif memory.task_id:
@@ -252,7 +269,8 @@ class MemoryService:
                 result = await session.execute(stmt)
                 task = result.scalar_one_or_none()
                 if task and task.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, task.company.id, user_id)
                     can_update = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
 
@@ -276,7 +294,7 @@ class MemoryService:
         if expires_at is not None:
             memory.expires_at = expires_at
 
-        memory.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        memory.updated_at = datetime.now(UTC).replace(tzinfo=None)
         session.add(memory)
         await session.flush()
         await session.refresh(memory)
@@ -299,7 +317,8 @@ class MemoryService:
             can_delete = memory.owner_user_id == user_id
         else:
             if memory.company_id:
-                from app.collab.permissions import get_user_role_in_company, CompanyRole
+                from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                 role = await get_user_role_in_company(session, memory.company_id, user_id)
                 can_delete = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
             elif memory.employee_id:
@@ -307,7 +326,8 @@ class MemoryService:
                 result = await session.execute(stmt)
                 employee = result.scalar_one_or_none()
                 if employee and employee.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, employee.company.id, user_id)
                     can_delete = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
             elif memory.task_id:
@@ -315,7 +335,8 @@ class MemoryService:
                 result = await session.execute(stmt)
                 task = result.scalar_one_or_none()
                 if task and task.company:
-                    from app.collab.permissions import get_user_role_in_company, CompanyRole
+                    from app.collab.permissions import CompanyRole, get_user_role_in_company
+
                     role = await get_user_role_in_company(session, task.company.id, user_id)
                     can_delete = role in (CompanyRole.MEMBER, CompanyRole.ADMIN, CompanyRole.OWNER)
 
@@ -341,11 +362,11 @@ class MemoryService:
         session: AsyncSession,
         user_id: str,
         query: str,
-        scope: Optional[str] = None,
-        company_id: Optional[str] = None,
-        employee_id: Optional[str] = None,
+        scope: str | None = None,
+        company_id: str | None = None,
+        employee_id: str | None = None,
         limit: int = 20,
-    ) -> List[Memory]:
+    ) -> list[Memory]:
         """Search memories using FTS5 (bm25 ranked), then verify access."""
         # Quote each term so user input cannot break FTS5 syntax.
         terms = [t.replace('"', '""') for t in query.split() if t.strip()]
@@ -368,7 +389,8 @@ class MemoryService:
                 ids = []
             if ids:
                 stmt = select(Memory).where(
-                    Memory.id.in_(ids), Memory.archived == False  # noqa: E712
+                    Memory.id.in_(ids),
+                    Memory.archived == False,
                 )
                 if scope:
                     stmt = stmt.where(Memory.scope == scope)
@@ -402,10 +424,9 @@ class MemoryService:
         if employee_id:
             stmt = stmt.where(Memory.employee_id == employee_id)
 
-        stmt = stmt.where(Memory.archived == False).order_by(  # noqa: E712
-            Memory.pinned.desc(),
-            Memory.updated_at.desc()
-        ).limit(limit)
+        stmt = (
+            stmt.where(Memory.archived == False).order_by(Memory.pinned.desc(), Memory.updated_at.desc()).limit(limit)
+        )
 
         result = await session.execute(stmt)
         memories = result.scalars().all()
@@ -422,19 +443,20 @@ class MemoryService:
     async def run_retention(
         session: AsyncSession,
         user_id: str,
-        company_id: Optional[str] = None,
+        company_id: str | None = None,
         policy: str = "archive",  # "archive" or "delete"
     ) -> int:
         """Run retention purge: archive or delete expired memories."""
         stmt = select(Memory).where(
             Memory.expires_at.is_not(None),
-            Memory.expires_at < datetime.now(timezone.utc).replace(tzinfo=None),
-            Memory.archived == False,  # noqa: E712
+            Memory.expires_at < datetime.now(UTC).replace(tzinfo=None),
+            Memory.archived == False,
         )
 
         if company_id:
             # Verify user has admin+ access to the company
-            from app.collab.permissions import get_user_role_in_company, CompanyRole
+            from app.collab.permissions import CompanyRole, get_user_role_in_company
+
             role = await get_user_role_in_company(session, company_id, user_id)
             if role not in (CompanyRole.ADMIN, CompanyRole.OWNER):
                 raise HTTPException(403, "Not authorized for this company")
@@ -451,7 +473,7 @@ class MemoryService:
                 await session.delete(mem)
             else:
                 mem.archived = True
-                mem.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                mem.updated_at = datetime.now(UTC).replace(tzinfo=None)
                 session.add(mem)
             count += 1
 
@@ -460,4 +482,3 @@ class MemoryService:
 
 
 # Import for fallback search
-from sqlalchemy import text, or_

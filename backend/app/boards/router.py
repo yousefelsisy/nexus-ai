@@ -1,33 +1,27 @@
-import structlog
 import json
 from datetime import datetime
-from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import structlog
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, and_
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import and_, select
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
-    ErrorCodes,
     NotFoundError,
     ValidationError,
-    PermissionDeniedError,
-    error_response,
 )
-from app.models.company import Company
-from app.models.employee import Employee, EmployeeTaskScope
-from app.models.task import Task, TaskStatus
-from app.models.memory import Memory, MemoryScope
 from app.models.board_card import BoardCard, BoardType
-from app.collab.permissions import (
-    require_company_role,
-    get_user_role_in_company,
-    CompanyRole,
-)
+from app.models.company import Company
+from app.models.employee import Employee
+from app.models.memory import Memory, MemoryScope
+from app.models.task import Task, TaskStatus
 
 logger = structlog.get_logger()
 
@@ -36,16 +30,17 @@ router = APIRouter(prefix="/boards", tags=["boards"])
 
 # --- Pydantic Models ---
 
+
 class BoardCardCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     board: str  # tasks/memory/hr
     column: str
     title: str
-    body: Optional[str] = None
-    task_id: Optional[str] = None
-    memory_id: Optional[str] = None
-    employee_id: Optional[str] = None
+    body: str | None = None
+    task_id: str | None = None
+    memory_id: str | None = None
+    employee_id: str | None = None
     position: int = 0
 
     @field_validator("board")
@@ -59,10 +54,10 @@ class BoardCardCreate(BaseModel):
 class BoardCardUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    column: Optional[str] = None
-    title: Optional[str] = None
-    body: Optional[str] = None
-    position: Optional[int] = None
+    column: str | None = None
+    title: str | None = None
+    body: str | None = None
+    position: int | None = None
 
 
 class BoardCardPublic(BaseModel):
@@ -73,10 +68,10 @@ class BoardCardPublic(BaseModel):
     board: str
     column: str
     title: str
-    body: Optional[str] = None
-    task_id: Optional[str] = None
-    memory_id: Optional[str] = None
-    employee_id: Optional[str] = None
+    body: str | None = None
+    task_id: str | None = None
+    memory_id: str | None = None
+    employee_id: str | None = None
     position: int
     created_by_user_id: str
     created_at: datetime
@@ -88,13 +83,13 @@ class TaskBoardColumn(BaseModel):
 
     column: str
     title: str
-    cards: List[BoardCardPublic]
+    cards: list[BoardCardPublic]
 
 
 class TaskBoardResponse(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    columns: List[TaskBoardColumn]
+    columns: list[TaskBoardColumn]
 
 
 # Task status to column mapping
@@ -120,19 +115,16 @@ COLUMN_TITLES = {
 
 # --- Helper Functions ---
 
-async def get_board_card_in_company(
-    card_id: str, company_id: str
-) -> Optional[BoardCard]:
+
+async def get_board_card_in_company(card_id: str, company_id: str) -> BoardCard | None:
     async with db.async_session_factory() as session:
-        stmt = select(BoardCard).where(
-            BoardCard.id == card_id,
-            BoardCard.company_id == company_id
-        )
+        stmt = select(BoardCard).where(BoardCard.id == card_id, BoardCard.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
 # --- Endpoints ---
+
 
 @router.get("/{company_id}/tasks", response_model=TaskBoardResponse)
 async def get_task_board(
@@ -153,10 +145,11 @@ async def get_task_board(
         tasks = task_result.scalars().all()
 
         # Get manual board cards for tasks board
-        card_stmt = select(BoardCard).where(
-            BoardCard.company_id == company_id,
-            BoardCard.board == BoardType.TASKS.value
-        ).order_by(BoardCard.position)
+        card_stmt = (
+            select(BoardCard)
+            .where(BoardCard.company_id == company_id, BoardCard.board == BoardType.TASKS.value)
+            .order_by(BoardCard.position)
+        )
         card_result = await session.execute(card_stmt)
         manual_cards = card_result.scalars().all()
 
@@ -196,11 +189,13 @@ async def get_task_board(
         # Build response
         board_columns = []
         for col in COLUMN_ORDER:
-            board_columns.append(TaskBoardColumn(
-                column=col,
-                title=COLUMN_TITLES[col],
-                cards=columns[col],
-            ))
+            board_columns.append(
+                TaskBoardColumn(
+                    column=col,
+                    title=COLUMN_TITLES[col],
+                    cards=columns[col],
+                )
+            )
 
         return TaskBoardResponse(columns=board_columns)
 
@@ -306,6 +301,7 @@ async def delete_board_card(
             raise ValidationError("Cannot delete task-generated cards. Archive the task instead.")
 
         from sqlalchemy import delete
+
         stmt = delete(BoardCard).where(BoardCard.id == card_id)
         await session.execute(stmt)
         await session.commit()
@@ -314,10 +310,10 @@ async def delete_board_card(
     return {"message": "Board card deleted"}
 
 
-@router.get("/{company_id}/memory", response_model=List[BoardCardPublic])
+@router.get("/{company_id}/memory", response_model=list[BoardCardPublic])
 async def get_memory_board(
     company_id: str,
-    employee_id: Optional[str] = Query(None, description="Filter memories by employee's memory_scopes"),
+    employee_id: str | None = Query(None, description="Filter memories by employee's memory_scopes"),
     user: User = Depends(get_current_user),
 ):
     """Get memory board. With employee_id, filter by that employee's memory_scopes + own employee scope. Requires viewer+ role."""
@@ -330,49 +326,46 @@ async def get_memory_board(
 
         employee = None
         if employee_id:
-            stmt = select(Employee).where(
-                Employee.id == employee_id,
-                Employee.company_id == company_id
-            )
+            stmt = select(Employee).where(Employee.id == employee_id, Employee.company_id == company_id)
             employee = (await session.execute(stmt)).scalar_one_or_none()
             if not employee:
                 raise NotFoundError("Employee not found in this company")
 
         # Get manual memory board cards
-        card_stmt = select(BoardCard).where(
-            BoardCard.company_id == company_id,
-            BoardCard.board == BoardType.MEMORY.value
-        ).order_by(BoardCard.position)
+        card_stmt = (
+            select(BoardCard)
+            .where(BoardCard.company_id == company_id, BoardCard.board == BoardType.MEMORY.value)
+            .order_by(BoardCard.position)
+        )
         card_result = await session.execute(card_stmt)
         manual_cards = card_result.scalars().all()
 
         # If no employee filter, return all company memories + manual cards
         if not employee:
             # Get all company-scope memories
-            mem_stmt = select(Memory).where(
-                Memory.company_id == company_id,
-                Memory.scope == MemoryScope.COMPANY.value
-            )
+            mem_stmt = select(Memory).where(Memory.company_id == company_id, Memory.scope == MemoryScope.COMPANY.value)
             mem_result = await session.execute(mem_stmt)
             company_memories = mem_result.scalars().all()
 
             cards = [BoardCardPublic.model_validate(c) for c in manual_cards]
             for mem in company_memories:
-                cards.append(BoardCardPublic(
-                    id=f"memory_{mem.id}",
-                    company_id=company_id,
-                    board=BoardType.MEMORY.value,
-                    column="company",
-                    title=mem.title,
-                    body=mem.content,
-                    task_id=None,
-                    memory_id=mem.id,
-                    employee_id=None,
-                    position=0,
-                    created_by_user_id=mem.owner_user_id or "",
-                    created_at=mem.created_at,
-                    updated_at=mem.updated_at,
-                ))
+                cards.append(
+                    BoardCardPublic(
+                        id=f"memory_{mem.id}",
+                        company_id=company_id,
+                        board=BoardType.MEMORY.value,
+                        column="company",
+                        title=mem.title,
+                        body=mem.content,
+                        task_id=None,
+                        memory_id=mem.id,
+                        employee_id=None,
+                        position=0,
+                        created_by_user_id=mem.owner_user_id or "",
+                        created_at=mem.created_at,
+                        updated_at=mem.updated_at,
+                    )
+                )
             return cards
 
         # Filter memories by employee's memory_scopes
@@ -388,27 +381,20 @@ async def get_memory_board(
         # Build query based on scopes
         scope_conditions = []
         if "company" in memory_scopes:
-            scope_conditions.append(
-                and_(Memory.scope == MemoryScope.COMPANY.value, Memory.company_id == company_id)
-            )
+            scope_conditions.append(and_(Memory.scope == MemoryScope.COMPANY.value, Memory.company_id == company_id))
         if "employee" in memory_scopes:
-            scope_conditions.append(
-                and_(Memory.scope == MemoryScope.EMPLOYEE.value, Memory.employee_id == employee.id)
-            )
+            scope_conditions.append(and_(Memory.scope == MemoryScope.EMPLOYEE.value, Memory.employee_id == employee.id))
         if "task" in memory_scopes:
-            scope_conditions.append(
-                and_(Memory.scope == MemoryScope.TASK.value, Memory.company_id == company_id)
-            )
+            scope_conditions.append(and_(Memory.scope == MemoryScope.TASK.value, Memory.company_id == company_id))
         if "user" in memory_scopes:
-            scope_conditions.append(
-                and_(Memory.scope == MemoryScope.USER.value, Memory.user_id == user.id)
-            )
+            scope_conditions.append(and_(Memory.scope == MemoryScope.USER.value, Memory.user_id == user.id))
 
         if not scope_conditions:
             # No valid scopes, return empty
             return [BoardCardPublic.model_validate(c) for c in manual_cards]
 
         from sqlalchemy import or_
+
         mem_stmt = select(Memory).where(or_(*scope_conditions))
         mem_result = await session.execute(mem_stmt)
         filtered_memories = mem_result.scalars().all()
@@ -420,23 +406,25 @@ async def get_memory_board(
             column = mem.scope
             if column not in ["company", "employee", "task", "user"]:
                 column = "company"
-            cards.append(BoardCardPublic(
-                id=f"memory_{mem.id}",
-                company_id=company_id,
-                board=BoardType.MEMORY.value,
-                column=column,
-                title=mem.title,
-                body=mem.content,
-                task_id=None,
-                memory_id=mem.id,
-                employee_id=mem.employee_id,
-                position=0,
-                created_by_user_id=mem.owner_user_id or "",
-                created_at=mem.created_at,
-                updated_at=mem.updated_at,
-            ))
+            cards.append(
+                BoardCardPublic(
+                    id=f"memory_{mem.id}",
+                    company_id=company_id,
+                    board=BoardType.MEMORY.value,
+                    column=column,
+                    title=mem.title,
+                    body=mem.content,
+                    task_id=None,
+                    memory_id=mem.id,
+                    employee_id=mem.employee_id,
+                    position=0,
+                    created_by_user_id=mem.owner_user_id or "",
+                    created_at=mem.created_at,
+                    updated_at=mem.updated_at,
+                )
+            )
 
         # Sort: pinned first, then by updated_at descending
-        cards.sort(key=lambda c: (not getattr(c, 'pinned', False), -(c.updated_at.timestamp() if c.updated_at else 0)))
+        cards.sort(key=lambda c: (not getattr(c, "pinned", False), -(c.updated_at.timestamp() if c.updated_at else 0)))
 
         return cards

@@ -1,19 +1,22 @@
 import os
-import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app import db
+from app.actions.router import router as actions_router
+from app.admin_board.router import router as admin_board_router
+from app.approvals.router import router as approvals_router
 from app.auth import (
+    Token,
     UserCreate,
     UserPublic,
-    Token,
     authenticate_user,
     create_access_token,
     create_refresh_token,
@@ -22,44 +25,40 @@ from app.auth import (
     get_user_by_email,
     get_user_by_id,
     hash_token,
-    revoke_refresh_token,
 )
-from app.config import settings
-from app import db
-from app.db import User, RefreshToken, Base, engine
-from app.errors import (
-    ErrorCodes,
-    NexusException,
-    UnauthenticatedError,
-    error_response,
-    add_exception_handlers,
-)
-from app.logging import CorrelationIdMiddleware, get_correlation_id, set_correlation_id, configure_logging
+from app.boards.router import router as boards_router
+from app.budgets.router import router as budgets_router
+from app.chat.router import router as chat_router
+from app.collab.router import router as collab_router
 
 # Import routers
 from app.companies import router as companies_router
-from app.providers import router as providers_router
+from app.config import settings
+from app.db import Base, RefreshToken, User, engine
 from app.employees import router as employees_router
-from app.tasks import router as tasks_router
-from app.approvals.router import router as approvals_router
-from app.budgets.router import router as budgets_router
-from app.tools.router import router as tools_router
+from app.errors import (
+    ErrorCodes,
+    UnauthenticatedError,
+    add_exception_handlers,
+    error_response,
+)
+from app.hiring.router import router as hiring_router
+from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
 from app.office.router import router as office_router
-from app.collab.router import router as collab_router
 from app.org.router import router as org_router
-from app.boards.router import router as boards_router
-from app.hiring.router import router as hiring_router
-from app.actions.router import router as actions_router
-from app.chat.router import router as chat_router
+from app.providers import router as providers_router
 from app.skills.router import router as skills_router
-from app.admin_board.router import router as admin_board_router
+from app.tasks import router as tasks_router
+from app.tools.router import router as tools_router
 
 logger = structlog.get_logger()
 
 # --- Simple in-memory auth rate limiting (per email+IP) ---
 import time as _time
+
 _auth_attempts: dict[str, list[float]] = {}
+
 
 def _auth_rate_check(key: str) -> None:
     now = _time.time()
@@ -69,9 +68,9 @@ def _auth_rate_check(key: str) -> None:
     if len(hits) >= settings.MAX_LOGIN_ATTEMPTS:
         raise HTTPException(status_code=429, detail="Too many attempts; try again later")
 
+
 def _auth_rate_record(key: str) -> None:
     _auth_attempts.setdefault(key, []).append(_time.time())
-
 
 
 class HealthResponse(BaseModel):
@@ -97,6 +96,7 @@ app = FastAPI(
 
 app.add_middleware(CorrelationIdMiddleware)
 
+
 @app.middleware("http")
 async def _security_headers(request, call_next):
     response = await call_next(request)
@@ -104,6 +104,7 @@ async def _security_headers(request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
+
 
 # CORS: frontend is served from a different local origin (vite :5173).
 # Local-first: only localhost / private-LAN origins, never public internet.
@@ -151,35 +152,54 @@ async def startup_event():
         if added:
             logger.info("schema_columns_added", columns=added)
         from app.memory.fts import ensure_memory_fts
+
         await conn.run_sync(ensure_memory_fts)
     if settings.HOST not in ("127.0.0.1", "localhost", "::1"):
-        logger.warning("lan_bind_active", host=settings.HOST, lan_mode=settings.LAN_MODE,
-                       message="WARNING: backend bound beyond localhost. LAN only - never port-forward to the public internet.")
+        logger.warning(
+            "lan_bind_active",
+            host=settings.HOST,
+            lan_mode=settings.LAN_MODE,
+            message="WARNING: backend bound beyond localhost. LAN only - never port-forward to the public internet.",
+        )
     logger.info("startup_complete", message="Database initialized")
     # Background resilience: interrupted running tasks -> queued, then resume queued.
-    if os.environ.get("NEXUS_RESUME_TASKS","1")=="1":
+    if os.environ.get("NEXUS_RESUME_TASKS", "1") == "1":
         import asyncio as _aio
+
         async def _resume():
             try:
                 from sqlalchemy import select as _sel
-                from app.models.task import Task as _Task, TaskStatus as _TS
+
                 from app.models.company import Company as _Company
-                jobs=[]
+                from app.models.task import Task as _Task
+                from app.models.task import TaskStatus as _TS
+
+                jobs = []
                 async with db.async_session_factory() as _s:
-                    rows=(await _s.execute(_sel(_Task).where(_Task.status.in_([_TS.RUNNING.value,_TS.QUEUED.value])))).scalars().all()
+                    rows = (
+                        (await _s.execute(_sel(_Task).where(_Task.status.in_([_TS.RUNNING.value, _TS.QUEUED.value]))))
+                        .scalars()
+                        .all()
+                    )
                     for _t in rows:
-                        if _t.status==_TS.RUNNING.value: _t.status=_TS.QUEUED.value
-                        _c=await _s.get(_Company,_t.company_id)
-                        _u=await get_user_by_id(_c.owner_user_id) if _c else None
-                        if _u: jobs.append((_t.id,_t.company_id,_u))
+                        if _t.status == _TS.RUNNING.value:
+                            _t.status = _TS.QUEUED.value
+                        _c = await _s.get(_Company, _t.company_id)
+                        _u = await get_user_by_id(_c.owner_user_id) if _c else None
+                        if _u:
+                            jobs.append((_t.id, _t.company_id, _u))
                     await _s.commit()
                 from app.tasks.router import run_task as _run
-                for _tid,_cid,_u in jobs:
-                    try: await _run(_tid,_cid,_u)
-                    except Exception: logger.warning("resume_task_failed",task_id=_tid)
+
+                for _tid, _cid, _u in jobs:
+                    try:
+                        await _run(_tid, _cid, _u)
+                    except Exception:
+                        logger.warning("resume_task_failed", task_id=_tid)
             except Exception:
                 logger.warning("resume_tasks_failed")
-        _aio.create_task(_resume())
+
+        app.state.resume_task = _aio.create_task(_resume())
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -208,7 +228,9 @@ async def register(user_in: UserCreate, request: Request):
 
     hashed_password = get_password_hash(user_in.password)
     async with db.async_session_factory() as _s:
-        from sqlalchemy import func, select as _select
+        from sqlalchemy import func
+        from sqlalchemy import select as _select
+
         _user_count = (await _s.execute(_select(func.count()).select_from(User))).scalar() or 0
     user = User(
         email=user_in.email,
@@ -228,7 +250,7 @@ async def register(user_in: UserCreate, request: Request):
     rt = RefreshToken(
         user_id=str(user.id),
         token_hash=token_hash,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
     )
     async with db.async_session_factory() as session:
         session.add(rt)
@@ -265,7 +287,7 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     rt = RefreshToken(
         user_id=str(user.id),
         token_hash=token_hash,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
     )
     async with db.async_session_factory() as session:
         session.add(rt)
@@ -285,7 +307,7 @@ async def refresh_token(request: RefreshRequest):
     except UnauthenticatedError:
         raise
     except Exception:
-        raise UnauthenticatedError("Invalid refresh token")
+        raise UnauthenticatedError("Invalid refresh token") from None
 
     user_id = payload.get("sub")
     user = await get_user_by_id(user_id)
@@ -296,7 +318,7 @@ async def refresh_token(request: RefreshRequest):
 
     # Single session for all DB operations to ensure proper transaction
     async with db.async_session_factory() as session:
-        from sqlalchemy import select, update
+        from sqlalchemy import select
 
         # Check if token is valid and not revoked
         stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
@@ -307,7 +329,7 @@ async def refresh_token(request: RefreshRequest):
             raise UnauthenticatedError("Refresh token revoked")
 
         # SQLite returns naive datetime, compare with naive UTC
-        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        now_utc = datetime.now(UTC).replace(tzinfo=None)
         if stored_token.expires_at < now_utc:
             raise UnauthenticatedError("Refresh token expired")
 
@@ -320,7 +342,7 @@ async def refresh_token(request: RefreshRequest):
         new_rt = RefreshToken(
             user_id=str(user.id),
             token_hash=new_token_hash,
-            expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         )
         session.add(new_rt)
 
@@ -382,7 +404,28 @@ if _frontend_dist:
         async def spa_fallback(full_path: str):
             # Don't interfere with API routes - let them 404 normally
             # full_path doesn't include leading slash in FastAPI path params
-            if full_path.startswith(("api/", "auth/", "health", "ws", "static/", "companies", "providers", "employees", "tasks", "approvals", "budgets", "tools", "memory", "office", "collab", "org", "boards", "hiring")):
+            if full_path.startswith(
+                (
+                    "api/",
+                    "auth/",
+                    "health",
+                    "ws",
+                    "static/",
+                    "companies",
+                    "providers",
+                    "employees",
+                    "tasks",
+                    "approvals",
+                    "budgets",
+                    "tools",
+                    "memory",
+                    "office",
+                    "collab",
+                    "org",
+                    "boards",
+                    "hiring",
+                )
+            ):
                 raise HTTPException(status_code=404, detail="Not found")
             # /assets should 404 if not mounted (no assets dir in dist)
             if full_path.startswith("assets/"):

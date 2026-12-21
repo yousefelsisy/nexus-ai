@@ -13,10 +13,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
 
 try:
     import resource
+
     HAS_RESOURCE = True
 except ImportError:
     HAS_RESOURCE = False
@@ -27,7 +27,7 @@ def run_python_sandboxed(
     timeout_s: float = 5.0,
     cpu_s: float = 5.0,
     mem_mb: int = 256,
-    workdir: Optional[str] = None,
+    workdir: str | None = None,
 ) -> dict:
     """
     Execute Python code in a sandboxed subprocess with resource limits.

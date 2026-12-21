@@ -3,19 +3,16 @@
 import asyncio
 import json
 import time
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tool_grant import ToolGrant
 from app.models.mcp_server import McpServer
 from app.models.tool_execution import ToolExecution
+from app.tools.builtins import execute_builtin
+from app.tools.mcp_client import McpConnectionError, call_mcp_tool
 from app.tools.permissions import check_grant
-from app.tools.builtins import execute_builtin, BUILTIN_EXECUTORS
 from app.tools.registry import get_manifest
-from app.tools.mcp_client import call_mcp_tool, McpConnectionError
-
 
 MAX_RESULT_CHARS = 20000
 
@@ -50,10 +47,11 @@ async def _resolve_mcp_server(
     session: AsyncSession,
     tool_namespace: str,
     company_id: str,
-    employee_id: Optional[str] = None,
-) -> Optional[McpServer]:
+    employee_id: str | None = None,
+) -> McpServer | None:
     """Resolve MCP server: company-wide or linked to THIS employee only."""
     from sqlalchemy import or_
+
     stmt = select(McpServer).where(
         McpServer.company_id == company_id,
         McpServer.name == tool_namespace,
@@ -69,7 +67,7 @@ async def execute_tool(
     *,
     company_id: str,
     employee_id: str,
-    task_id: Optional[str],
+    task_id: str | None,
     tool_name: str,
     args: dict,
 ) -> dict:
@@ -122,7 +120,7 @@ async def execute_tool(
         }
 
     # Check permissions for built-in tools
-    allowed, reason, grant = await check_grant(session, employee_id, tool_name, args)
+    allowed, reason, _grant = await check_grant(session, employee_id, tool_name, args)
     if not allowed:
         duration_ms = int((time.monotonic() - start_time) * 1000)
         execution = ToolExecution(
@@ -162,7 +160,7 @@ async def _execute_mcp_tool(
     *,
     company_id: str,
     employee_id: str,
-    task_id: Optional[str],
+    task_id: str | None,
     tool_name: str,
     args: dict,
     start_time: float,
@@ -220,7 +218,7 @@ async def _execute_mcp_tool(
         }
 
     # Check permission using full namespaced tool name
-    allowed, reason, grant = await check_grant(session, employee_id, tool_name, args)
+    allowed, reason, _grant = await check_grant(session, employee_id, tool_name, args)
     if not allowed:
         duration_ms = int((time.monotonic() - start_time) * 1000)
         execution = ToolExecution(
@@ -254,7 +252,11 @@ async def _execute_mcp_tool(
                 args=args,
                 transport=server.transport,
                 server_url=server.url,
-                server_secret=(__import__("app.secret_store",fromlist=["retrieve_secret"]).retrieve_secret(server.secret_ref) if server.secret_ref else None),
+                server_secret=(
+                    __import__("app.secret_store", fromlist=["retrieve_secret"]).retrieve_secret(server.secret_ref)
+                    if server.secret_ref
+                    else None
+                ),
                 timeout=30.0,
             ),
             timeout=30.0,
@@ -284,7 +286,7 @@ async def _execute_mcp_tool(
             "execution_id": execution.id,
             "duration_ms": duration_ms,
         }
-    except asyncio.TimeoutError:
+    except TimeoutError:
         duration_ms = int((time.monotonic() - start_time) * 1000)
         execution = ToolExecution(
             company_id=company_id,
@@ -353,9 +355,8 @@ async def _execute_mcp_tool(
     }
 
 
-def retrieve_server_secret(session: AsyncSession) -> Optional[str]:
+def retrieve_server_secret(session: AsyncSession) -> str | None:
     """Retrieve the secret for an MCP server if configured."""
-    from app.secret_store import retrieve_secret
     # This will be called from within a request context where secret_ref is available
     return None  # Will be populated by caller with the actual secret_ref
 
@@ -365,14 +366,14 @@ async def _execute_builtin_tool(
     *,
     company_id: str,
     employee_id: str,
-    task_id: Optional[str],
+    task_id: str | None,
     tool_name: str,
     args: dict,
     start_time: float,
 ) -> dict:
     """Execute a built-in tool with permission checking and audit logging."""
     # Check permissions for built-in tools
-    allowed, reason, grant = await check_grant(session, employee_id, tool_name, args)
+    allowed, reason, _grant = await check_grant(session, employee_id, tool_name, args)
     if not allowed:
         duration_ms = int((time.monotonic() - start_time) * 1000)
         execution = ToolExecution(
@@ -406,7 +407,7 @@ async def _execute_builtin_tool(
         status = "success" if result.get("ok") else "error"
         error = None if result.get("ok") else result.get("error")
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         duration_ms = int((time.monotonic() - start_time) * 1000)
         execution = ToolExecution(
             company_id=company_id,

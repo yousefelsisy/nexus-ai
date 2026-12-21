@@ -1,15 +1,14 @@
 """Role-based permission matrix for company collaboration."""
 
 from enum import IntEnum
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import User
+from app.errors import NotFoundError, PermissionDeniedError
 from app.models.company import Company
 from app.models.membership import CompanyMembership, CompanyRole
-from app.errors import NotFoundError, PermissionDeniedError
 
 
 class RoleRank(IntEnum):
@@ -109,17 +108,16 @@ def has_permission(role: CompanyRole, permission_map: dict[CompanyRole, bool]) -
     return permission_map.get(role, False)
 
 
-async def get_membership(session: AsyncSession, company_id: str, user_id: str) -> Optional[CompanyMembership]:
+async def get_membership(session: AsyncSession, company_id: str, user_id: str) -> CompanyMembership | None:
     """Get membership record for a user in a company."""
     stmt = select(CompanyMembership).where(
-        CompanyMembership.company_id == company_id,
-        CompanyMembership.user_id == user_id
+        CompanyMembership.company_id == company_id, CompanyMembership.user_id == user_id
     )
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
 
 
-async def get_user_role_in_company(session: AsyncSession, company_id: str, user_id: str) -> Optional[CompanyRole]:
+async def get_user_role_in_company(session: AsyncSession, company_id: str, user_id: str) -> CompanyRole | None:
     """Get the effective role of a user in a company.
 
     Owner of the company row counts as OWNER even without membership row (back-compat).
@@ -138,10 +136,7 @@ async def get_user_role_in_company(session: AsyncSession, company_id: str, user_
 
 
 async def require_company_role(
-    session: AsyncSession,
-    company_id: str,
-    user: User,
-    min_role: CompanyRole
+    session: AsyncSession, company_id: str, user: User, min_role: CompanyRole
 ) -> CompanyMembership:
     """Require that the user has at least the minimum role in the company.
 

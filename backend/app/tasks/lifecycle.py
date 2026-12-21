@@ -5,7 +5,6 @@ All invalid transitions return HTTP 409 Conflict.
 """
 
 from enum import Enum
-from typing import Optional
 
 
 class TaskStatus(str, Enum):
@@ -92,7 +91,7 @@ class StateMachine:
         return TaskStatus.WAITING_FOR_INPUT in get_valid_transitions(self.current_status)
 
 
-def validate_transition(from_status: str, to_status: str) -> tuple[bool, Optional[str]]:
+def validate_transition(from_status: str, to_status: str) -> tuple[bool, str | None]:
     """
     Validate a status transition.
     Returns (is_valid, error_message).
@@ -101,7 +100,7 @@ def validate_transition(from_status: str, to_status: str) -> tuple[bool, Optiona
         from_enum = TaskStatus(from_status)
         to_enum = TaskStatus(to_status)
     except ValueError:
-        return False, f"Invalid status value"
+        return False, "Invalid status value"
 
     if from_status == to_status:
         return True, None
@@ -109,9 +108,6 @@ def validate_transition(from_status: str, to_status: str) -> tuple[bool, Optiona
     if not is_valid_transition(from_enum, to_enum):
         valid = get_valid_transitions(from_enum)
         valid_names = [s.value for s in valid]
-        return False, (
-            f"Invalid transition from '{from_status}' to '{to_status}'. "
-            f"Valid transitions: {valid_names}"
-        )
+        return False, (f"Invalid transition from '{from_status}' to '{to_status}'. Valid transitions: {valid_names}")
 
     return True, None

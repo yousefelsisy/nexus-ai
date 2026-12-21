@@ -11,53 +11,43 @@ Implements:
 import asyncio
 import json
 import re
+from datetime import UTC, datetime
 
 import structlog
-from datetime import datetime, timezone
-from typing import List, Optional
-
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, delete, func
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
-from app.db import User
-from app.auth import get_current_user
-from app.errors import (
-    ErrorCodes,
-    NotFoundError,
-    ValidationError,
-    ConflictError,
-    InvalidTransitionError,
-    BudgetExhaustedError,
-    ApprovalRequiredError,
-)
-from app.models.task import Task, TaskStatus
-from app.models.employee import Employee
-from app.models.company import Company
-from app.models.provider_connection import ProviderConnection
-from app.models.tool_grant import ToolGrant
-from app.models.approval_request import (
-    ApprovalRequest,
-    ApprovalStatus,
-    ApprovalType,
-)
-from app.secret_store import retrieve_secret
 from app.adapters.openai import OpenAIAdapter, OpenAIConfig
-from app.costs.pricing import CostCalculator, get_pricing_for_model
+from app.auth import get_current_user
 from app.budgets.service import BudgetService
-from app.tools.execution import execute_tool
-from app.tools.mcp_client import discover_tools as mcp_discover_tools
-from app.tools.registry import list_manifests
+from app.collab.permissions import (
+    CompanyRole,
+    accessible_company_ids,
+    require_company_role,
+)
+from app.costs.pricing import CostCalculator, get_pricing_for_model
+from app.db import User
+from app.errors import (
+    ConflictError,
+    NotFoundError,
+)
 from app.memory.injection import inject_memory_into_task, store_injected_memory_ids
 from app.memory.service import MemoryService, MemorySource
-from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    can_write_tasks,
-    CompanyRole,
+from app.models.approval_request import (
+    ApprovalRequest,
+    ApprovalType,
 )
+from app.models.company import Company
+from app.models.employee import Employee
+from app.models.provider_connection import ProviderConnection
+from app.models.task import Task, TaskStatus
+from app.models.tool_grant import ToolGrant
+from app.secret_store import retrieve_secret
+from app.tools.execution import execute_tool
+from app.tools.mcp_client import discover_tools as mcp_discover_tools
 
 logger = structlog.get_logger()
 
@@ -78,7 +68,7 @@ class TaskCreate(BaseModel):
     employee_id: str
     priority: int = 0
     requires_approval: bool = False
-    estimated_cost_usd: Optional[float] = None
+    estimated_cost_usd: float | None = None
     max_retries: int = 2
 
     @field_validator("title")
@@ -99,9 +89,9 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: Optional[str] = None
-    prompt: Optional[str] = None
-    status: Optional[str] = None
+    title: str | None = None
+    prompt: str | None = None
+    status: str | None = None
 
 
 class TaskPublic(BaseModel):
@@ -113,46 +103,36 @@ class TaskPublic(BaseModel):
     title: str
     prompt: str
     status: str
-    result_text: Optional[str] = None
-    error: Optional[str] = None
-    prompt_tokens: Optional[int] = None
-    completion_tokens: Optional[int] = None
-    cost_usd: Optional[float] = None
-    estimated_cost_usd: Optional[float] = None
+    result_text: str | None = None
+    error: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
+    estimated_cost_usd: float | None = None
     cost_estimated: bool = False
     requires_approval: bool = False
     priority: int = 0
     retry_count: int = 0
     max_retries: int = 2
     dead_letter: bool = False
-    approval_request_id: Optional[str] = None
-    injected_memory_ids: Optional[str] = None
+    approval_request_id: str | None = None
+    injected_memory_ids: str | None = None
     created_at: datetime
     updated_at: datetime
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
-async def get_task_in_company(
-    task_id: str, company_id: str
-) -> Optional[Task]:
+async def get_task_in_company(task_id: str, company_id: str) -> Task | None:
     async with db.async_session_factory() as session:
-        stmt = select(Task).where(
-            Task.id == task_id,
-            Task.company_id == company_id
-        )
+        stmt = select(Task).where(Task.id == task_id, Task.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
-async def get_employee_in_company(
-    employee_id: str, company_id: str
-) -> Optional[Employee]:
+async def get_employee_in_company(employee_id: str, company_id: str) -> Employee | None:
     async with db.async_session_factory() as session:
-        stmt = select(Employee).where(
-            Employee.id == employee_id,
-            Employee.company_id == company_id
-        )
+        stmt = select(Employee).where(Employee.id == employee_id, Employee.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -204,11 +184,11 @@ async def create_task(
     return TaskPublic.model_validate(task)
 
 
-@router.get("", response_model=List[TaskPublic])
+@router.get("", response_model=list[TaskPublic])
 async def list_tasks(
-    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
-    status_filter: Optional[str] = Query(None, alias="status"),
-    dead_letter: Optional[bool] = Query(None),
+    company_id: str | None = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    status_filter: str | None = Query(None, alias="status"),
+    dead_letter: bool | None = Query(None),
     user: User = Depends(get_current_user),
 ):
     async with db.async_session_factory() as session:
@@ -306,9 +286,10 @@ async def delete_task(
     return {"message": "Task deleted"}
 
 
-def validate_status_transition(from_status: str, to_status: str) -> tuple[bool, Optional[str]]:
+def validate_status_transition(from_status: str, to_status: str) -> tuple[bool, str | None]:
     """Validate status transition and return error message if invalid."""
     from app.tasks.lifecycle import validate_transition
+
     return validate_transition(from_status, to_status)
 
 
@@ -320,14 +301,14 @@ def build_tool_schema(name: str, description: str, parameters: dict, source: str
             "name": name,
             "description": description,
             "parameters": parameters,
-        }
+        },
     }
 
 
-def parse_fenced_json_block(text: str) -> Optional[dict]:
+def parse_fenced_json_block(text: str) -> dict | None:
     """Parse a fenced JSON block from model output for fallback tool calling."""
     # Look for fenced JSON block: ```json ... ```
-    pattern = r'```json\s*(\{.*?\})\s*```'
+    pattern = r"```json\s*(\{.*?\})\s*```"
     match = re.search(pattern, text, re.DOTALL)
     if match:
         try:
@@ -340,10 +321,7 @@ def parse_fenced_json_block(text: str) -> Optional[dict]:
     match = re.search(pattern, text, re.DOTALL)
     if match:
         try:
-            return {
-                "tool": match.group(1),
-                "args": json.loads(match.group(2))
-            }
+            return {"tool": match.group(1), "args": json.loads(match.group(2))}
         except json.JSONDecodeError:
             pass
 
@@ -355,11 +333,19 @@ async def load_employee_grants(session: AsyncSession, employee_id: str) -> list[
     return list((await session.execute(stmt)).scalars().all())
 
 
-async def discover_enabled_mcp_tools(session: AsyncSession, company_id: str, employee_id: str = None) -> dict[str, dict]:
+async def discover_enabled_mcp_tools(
+    session: AsyncSession, company_id: str, employee_id: str | None = None
+) -> dict[str, dict]:
     """Best-effort discovery from enabled MCP servers; unreachable servers skipped."""
-    from app.models.mcp_server import McpServer
     from sqlalchemy import or_ as _or
-    stmt = select(McpServer).where(McpServer.company_id == company_id, McpServer.enabled == True, _or(McpServer.employee_id.is_(None), McpServer.employee_id == employee_id))  # noqa: E712
+
+    from app.models.mcp_server import McpServer
+
+    stmt = select(McpServer).where(
+        McpServer.company_id == company_id,
+        McpServer.enabled == True,
+        _or(McpServer.employee_id.is_(None), McpServer.employee_id == employee_id),
+    )
     servers = list((await session.execute(stmt)).scalars().all())
     discovered: dict[str, dict] = {}
     for server in servers:
@@ -377,7 +363,9 @@ async def discover_enabled_mcp_tools(session: AsyncSession, company_id: str, emp
                 discovered[tool_name] = {
                     "name": tool_name,
                     "description": tool.get("description", ""),
-                    "parameters": tool.get("inputSchema") or tool.get("parameters") or {"type": "object", "properties": {}},
+                    "parameters": tool.get("inputSchema")
+                    or tool.get("parameters")
+                    or {"type": "object", "properties": {}},
                     "source": "mcp",
                 }
         except Exception:
@@ -397,28 +385,36 @@ def build_tool_schemas(grants: list[ToolGrant], mcp_tools: dict[str, dict]) -> l
 
         # Check if it's an MCP tool
         if grant.tool_name.startswith("mcp."):
-            tool_info = mcp_tools.get(grant.tool_name, {
-                "name": grant.tool_name,
-                "description": "MCP tool",
-                "parameters": {"type": "object", "properties": {}, "additionalProperties": True},
-            })
-            schemas.append(build_tool_schema(
-                tool_info["name"],
-                tool_info["description"],
-                tool_info["parameters"],
-                "mcp",
-            ))
+            tool_info = mcp_tools.get(
+                grant.tool_name,
+                {
+                    "name": grant.tool_name,
+                    "description": "MCP tool",
+                    "parameters": {"type": "object", "properties": {}, "additionalProperties": True},
+                },
+            )
+            schemas.append(
+                build_tool_schema(
+                    tool_info["name"],
+                    tool_info["description"],
+                    tool_info["parameters"],
+                    "mcp",
+                )
+            )
         else:
             # Built-in tool - get manifest
             from app.tools.registry import get_manifest
+
             manifest = get_manifest(grant.tool_name)
             if manifest:
-                schemas.append(build_tool_schema(
-                    manifest.name,
-                    manifest.description,
-                    manifest.parameters,
-                    "builtin",
-                ))
+                schemas.append(
+                    build_tool_schema(
+                        manifest.name,
+                        manifest.description,
+                        manifest.parameters,
+                        "builtin",
+                    )
+                )
 
     return schemas
 
@@ -448,7 +444,7 @@ async def run_task(
         if not employee:
             task.status = TaskStatus.FAILED.value
             task.error = "Employee not found"
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
             return TaskPublic.model_validate(task)
@@ -456,20 +452,18 @@ async def run_task(
         if not employee.provider_connection_id or not employee.provider_model_id:
             task.status = TaskStatus.FAILED.value
             task.error = "Employee has no provider connection or model assigned"
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
             return TaskPublic.model_validate(task)
 
         # Get the provider connection (execution uses employee's provider regardless of runner)
-        prov_stmt = select(ProviderConnection).where(
-            ProviderConnection.id == employee.provider_connection_id
-        )
+        prov_stmt = select(ProviderConnection).where(ProviderConnection.id == employee.provider_connection_id)
         provider = (await session.execute(prov_stmt)).scalar_one_or_none()
         if not provider:
             task.status = TaskStatus.FAILED.value
             task.error = "Provider connection not found"
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
             return TaskPublic.model_validate(task)
@@ -477,7 +471,8 @@ async def run_task(
         # Manual approval gate
         if task.requires_approval and task.approved_at is None:
             approval = ApprovalRequest(
-                company_id=company_id, task_id=task.id,
+                company_id=company_id,
+                task_id=task.id,
                 approval_type=ApprovalType.MANUAL.value,
                 reason="Manual approval required",
             )
@@ -492,7 +487,7 @@ async def run_task(
 
         # Check budget before running
         model_id = employee.provider_model_id
-        pricing = get_pricing_for_model(model_id)
+        get_pricing_for_model(model_id)
 
         # Estimate cost (very rough estimate for token count)
         estimated_prompt_tokens = len(task.prompt) // 4  # Rough word count to token estimate
@@ -516,7 +511,7 @@ async def run_task(
         if not budget_result.allowed:
             task.status = TaskStatus.FAILED.value
             task.error = f"BudgetExceeded: {budget_result.reason}"
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
             return TaskPublic.model_validate(task)
@@ -546,7 +541,7 @@ async def run_task(
         if employee.per_task_cap_usd is not None and estimated_cost > employee.per_task_cap_usd:
             task.status = TaskStatus.FAILED.value
             task.error = f"BudgetExceeded: Estimated cost ${estimated_cost:.4f} exceeds employee cap ${employee.per_task_cap_usd:.4f}"
-            task.finished_at = datetime.now(timezone.utc)
+            task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
             return TaskPublic.model_validate(task)
@@ -567,7 +562,7 @@ async def run_task(
 
         # Update task status to running
         task.status = TaskStatus.RUNNING.value
-        task.started_at = datetime.now(timezone.utc)
+        task.started_at = datetime.now(UTC)
         session.add(task)
         await session.commit()
 
@@ -608,9 +603,11 @@ async def run_task(
         system_prompt = employee_system_prompt or "You are a helpful AI assistant."
         try:
             from app.skills.service import build_skill_context as _bsc
+
             async with db.async_session_factory() as _ss:
                 _ctx = await _bsc(_ss, employee.id, updated_prompt, context="task", task_id=task_id)
-            if _ctx: system_prompt += "\n\n" + _ctx
+            if _ctx:
+                system_prompt += "\n\n" + _ctx
         except Exception:
             pass
         if tool_schemas:
@@ -644,14 +641,15 @@ async def run_task(
                                 tools_unsupported = True
                                 if iteration == 0:  # Only once
                                     tool_list = "\n".join(
-                                        f"- {t['function']['name']}: {t['function'].get('description','')} args schema: {json.dumps(t['function'].get('parameters', {}))}"
+                                        f"- {t['function']['name']}: {t['function'].get('description', '')} args schema: {json.dumps(t['function'].get('parameters', {}))}"
                                         for t in tool_schemas
                                     )
                                     messages[-1]["content"] = (
-                                        updated_prompt +
-                                        "\n\nAvailable tools:\n" + tool_list +
-                                        "\n\nTo use a tool, respond with ONLY a JSON block like:\n"
-                                        "```json {\"tool\": \"tool_name\", \"args\": {...}}\n```"
+                                        updated_prompt
+                                        + "\n\nAvailable tools:\n"
+                                        + tool_list
+                                        + "\n\nTo use a tool, respond with ONLY a JSON block like:\n"
+                                        '```json {"tool": "tool_name", "args": {...}}\n```'
                                     )
                                     completion = await adapter.chat_completion_messages(
                                         messages=messages,
@@ -719,12 +717,12 @@ async def run_task(
                             async with db.async_session_factory() as tool_session:
                                 tool_result = await execute_tool(
                                     tool_session,
-                                company_id=company_id,
-                                employee_id=employee.id,
-                                task_id=task.id,
-                                tool_name=tool_name,
-                                args=args,
-                            )
+                                    company_id=company_id,
+                                    employee_id=employee.id,
+                                    task_id=task.id,
+                                    tool_name=tool_name,
+                                    args=args,
+                                )
 
                             # Append tool result to messages
                             tool_result_msg = {
@@ -747,10 +745,12 @@ async def run_task(
                                     tool_name=fenced_tool["tool"],
                                     args=fenced_tool.get("args", {}),
                                 )
-                            messages.append({
-                                "role": "user",
-                                "content": f"Tool result: {json.dumps(tool_result)}. Now give the final answer.",
-                            })
+                            messages.append(
+                                {
+                                    "role": "user",
+                                    "content": f"Tool result: {json.dumps(tool_result)}. Now give the final answer.",
+                                }
+                            )
                             continue
                         break
 
@@ -764,12 +764,12 @@ async def run_task(
                             async with db.async_session_factory() as tool_session:
                                 tool_result = await execute_tool(
                                     tool_session,
-                                company_id=company_id,
-                                employee_id=employee.id,
-                                task_id=task.id,
-                                tool_name=fenced_tool["tool"],
-                                args=fenced_tool.get("args", {}),
-                            )
+                                    company_id=company_id,
+                                    employee_id=employee.id,
+                                    task_id=task.id,
+                                    tool_name=fenced_tool["tool"],
+                                    args=fenced_tool.get("args", {}),
+                                )
 
                             # Append tool result and continue
                             tool_result_msg = {
@@ -788,8 +788,7 @@ async def run_task(
             tool_results = [m for m in messages if m.get("role") == "tool"]
             if tool_results:
                 result_text = "\n".join(
-                    f"Tool {m.get('tool_call_id', 'unknown')}: {m.get('content', '')}"
-                    for m in tool_results
+                    f"Tool {m.get('tool_call_id', 'unknown')}: {m.get('content', '')}" for m in tool_results
                 )
 
         # Calculate actual cost
@@ -805,7 +804,7 @@ async def run_task(
             db_task.prompt_tokens = total_prompt_tokens
             db_task.completion_tokens = total_completion_tokens
             db_task.cost_usd = cost_usd
-            db_task.finished_at = datetime.now(timezone.utc)
+            db_task.finished_at = datetime.now(UTC)
             session.add(db_task)
 
             # Record costs in budget tracking
@@ -820,6 +819,7 @@ async def run_task(
             if _settings.MEMORY_AUTO_CAPTURE and result_text:
                 # Check if result looks secret-bearing
                 from app.memory.service import contains_secret
+
                 if not contains_secret(result_text):
                     # Truncate content to 500 chars
                     captured_content = result_text[:500]
@@ -874,7 +874,7 @@ async def run_task(
                 db_task.status = TaskStatus.FAILED.value
                 db_task.dead_letter = True
                 db_task.error = str(e)
-                db_task.finished_at = datetime.now(timezone.utc)
+                db_task.finished_at = datetime.now(UTC)
                 session.add(db_task)
                 await session.commit()
                 await session.refresh(db_task)

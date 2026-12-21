@@ -36,18 +36,11 @@ def ensure_memory_fts(sync_conn) -> None:
     """Create FTS table/triggers if missing and backfill unindexed rows."""
     from sqlalchemy import text
 
-    tables = {
-        row[0]
-        for row in sync_conn.execute(
-            text("SELECT name FROM sqlite_master WHERE type='table'")
-        )
-    }
+    tables = {row[0] for row in sync_conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
     if "memories" not in tables:
         return
     # Drop a legacy external-content FTS table if present (broken with UUID ids).
-    row = sync_conn.execute(
-        text("SELECT sql FROM sqlite_master WHERE name='memories_fts'")
-    ).fetchone()
+    row = sync_conn.execute(text("SELECT sql FROM sqlite_master WHERE name='memories_fts'")).fetchone()
     if row and row[0] and "content=" in row[0]:
         for trig in ("memories_ai", "memories_au", "memories_ad"):
             sync_conn.execute(text(f"DROP TRIGGER IF EXISTS {trig}"))

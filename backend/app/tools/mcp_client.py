@@ -7,11 +7,11 @@ import asyncio
 import json
 import os
 
+
 def _scrubbed_env() -> dict:
     keep = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "SystemRoot", "TEMP", "TMP")
     return {k: os.environ[k] for k in keep if k in os.environ}
 
-from typing import Optional
 
 import httpx
 from pydantic import BaseModel
@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 class McpInitializeRequest(BaseModel):
     """MCP initialize request."""
+
     jsonrpc: str = "2.0"
     method: str = "initialize"
     params: dict = {}
@@ -27,6 +28,7 @@ class McpInitializeRequest(BaseModel):
 
 class McpToolListRequest(BaseModel):
     """MCP tools/list request."""
+
     jsonrpc: str = "2.0"
     method: str = "tools/list"
     id: int = 2
@@ -34,6 +36,7 @@ class McpToolListRequest(BaseModel):
 
 class McpToolCallRequest(BaseModel):
     """MCP tools/call request."""
+
     jsonrpc: str = "2.0"
     method: str = "tools/call"
     params: dict = {}
@@ -47,7 +50,7 @@ class StdioMcpSession:
         self.command = command
         self.args = args
         self.timeout = timeout
-        self.process: Optional[asyncio.subprocess.Process] = None
+        self.process: asyncio.subprocess.Process | None = None
         self._response_counter = 0
 
     async def connect(self) -> dict:
@@ -62,7 +65,7 @@ class StdioMcpSession:
                 env=_scrubbed_env(),
             )
         except Exception as e:
-            raise McpConnectionError(f"Failed to start MCP process: {e}")
+            raise McpConnectionError(f"Failed to start MCP process: {e}") from None
 
         # Send initialize request (with id)
         self._response_counter += 1
@@ -81,7 +84,7 @@ class StdioMcpSession:
             self.process.stdin.write(json.dumps(msg).encode() + b"\n")
             await asyncio.sleep(0.05)
         except Exception as e:
-            raise McpConnectionError(f"Failed to send initialize: {e}")
+            raise McpConnectionError(f"Failed to send initialize: {e}") from None
 
         # Read responses - first may be notification, second is actual response
         # We need to read until we get the response with our id
@@ -99,7 +102,7 @@ class StdioMcpSession:
 
         return {}
 
-    async def _send_notification(self, method: str, params: dict = None) -> None:
+    async def _send_notification(self, method: str, params: dict | None = None) -> None:
         """Send a JSON-RPC notification (no id)."""
         if self.process is None or self.process.stdin is None:
             raise McpConnectionError("Process not connected")
@@ -113,9 +116,9 @@ class StdioMcpSession:
             # StreamWriter in Python 3.12 doesn't have flush, but write is synchronous
             await asyncio.sleep(0.01)  # Small yield to ensure write completes
         except Exception as e:
-            raise McpConnectionError(f"Failed to send notification: {e}")
+            raise McpConnectionError(f"Failed to send notification: {e}") from None
 
-    async def _send_request(self, method: str, params: dict = None) -> dict:
+    async def _send_request(self, method: str, params: dict | None = None) -> dict:
         """Send a JSON-RPC request and wait for response."""
         if self.process is None or self.process.stdin is None:
             raise McpConnectionError("Process not connected")
@@ -133,11 +136,11 @@ class StdioMcpSession:
             self.process.stdin.write(json.dumps(msg).encode() + b"\n")
             await asyncio.sleep(0.01)  # Small yield to ensure write completes
         except Exception as e:
-            raise McpConnectionError(f"Failed to send request: {e}")
+            raise McpConnectionError(f"Failed to send request: {e}") from None
 
         return await self._read_response()
 
-    async def _read_response(self, timeout: float = None) -> dict:
+    async def _read_response(self, timeout: float | None = None) -> dict:
         """Read a JSON-RPC response (newline-delimited)."""
         timeout = timeout or self.timeout
         if self.process is None or self.process.stdout is None:
@@ -148,8 +151,8 @@ class StdioMcpSession:
                 self.process.stdout.readline(),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError:
-            raise McpConnectionError("Timeout reading response")
+        except TimeoutError:
+            raise McpConnectionError("Timeout reading response") from None
 
         if not line:
             raise McpConnectionError("Process terminated unexpectedly")
@@ -157,7 +160,7 @@ class StdioMcpSession:
         try:
             return json.loads(line.decode().strip())
         except json.JSONDecodeError as e:
-            raise McpConnectionError(f"Invalid JSON response: {e}")
+            raise McpConnectionError(f"Invalid JSON response: {e}") from None
 
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""
@@ -168,10 +171,13 @@ class StdioMcpSession:
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""
-        response = await self._send_request("tools/call", {
-            "name": name,
-            "arguments": arguments,
-        })
+        response = await self._send_request(
+            "tools/call",
+            {
+                "name": name,
+                "arguments": arguments,
+            },
+        )
         if "result" in response:
             return response["result"]
         if "error" in response:
@@ -185,7 +191,7 @@ class StdioMcpSession:
                 if self.process.stdin:
                     self.process.stdin.close()
                 await asyncio.wait_for(self.process.wait(), timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.process.kill()
                 await self.process.wait()
             finally:
@@ -195,11 +201,11 @@ class StdioMcpSession:
 class HttpMcpSession:
     """MCP session over HTTP transport."""
 
-    def __init__(self, url: str, timeout: float = 30.0, secret: Optional[str] = None):
+    def __init__(self, url: str, timeout: float = 30.0, secret: str | None = None):
         self.url = url.rstrip("/")
         self.timeout = timeout
         self.secret = secret
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
         self._initialized = False
 
     async def connect(self) -> dict:
@@ -242,7 +248,7 @@ class HttpMcpSession:
         finally:
             await self.close()
 
-    async def _send_request(self, method: str, params: dict = None) -> dict:
+    async def _send_request(self, method: str, params: dict | None = None) -> dict:
         """Send a JSON-RPC request via HTTP."""
         if self._client is None:
             raise McpConnectionError("Client not connected")
@@ -297,10 +303,13 @@ class HttpMcpSession:
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""
-        result = await self._send_request("tools/call", {
-            "name": name,
-            "arguments": arguments,
-        })
+        result = await self._send_request(
+            "tools/call",
+            {
+                "name": name,
+                "arguments": arguments,
+            },
+        )
         if "content" in result:
             return result
         if "error" in result:
@@ -316,6 +325,7 @@ class HttpMcpSession:
 
 class McpConnectionError(Exception):
     """Raised when MCP connection fails."""
+
     pass
 
 
@@ -323,8 +333,8 @@ async def discover_tools(
     server_command: str,
     server_args: list[str],
     transport: str,
-    server_url: Optional[str] = None,
-    server_secret: Optional[str] = None,
+    server_url: str | None = None,
+    server_secret: str | None = None,
     timeout: float = 10.0,
 ) -> list[dict]:
     """Discover tools from an MCP server.
@@ -357,8 +367,8 @@ async def call_mcp_tool(
     tool_name: str,
     args: dict,
     transport: str,
-    server_url: Optional[str] = None,
-    server_secret: Optional[str] = None,
+    server_url: str | None = None,
+    server_secret: str | None = None,
     timeout: float = 30.0,
 ) -> dict:
     """Call a tool on an MCP server.

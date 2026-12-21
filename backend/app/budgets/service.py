@@ -6,23 +6,23 @@ Enforces:
 """
 
 from dataclasses import dataclass
-from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import BudgetExhaustedError
 from app.models.company import Company
 from app.models.employee import Employee
-from app.errors import BudgetExhaustedError, InvalidTransitionError
 
 
 @dataclass
 class BudgetCheckResult:
     """Result of a budget check."""
+
     allowed: bool
-    reason: Optional[str] = None
+    reason: str | None = None
     should_pause: bool = False
-    pause_reason: Optional[str] = None
+    pause_reason: str | None = None
 
 
 class BudgetService:
@@ -33,7 +33,7 @@ class BudgetService:
         session: AsyncSession,
         company_id: str,
         employee_id: str,
-        estimated_cost_usd: Optional[float] = None,
+        estimated_cost_usd: float | None = None,
     ) -> BudgetCheckResult:
         """
         Check if a task can run based on company and employee budgets.
@@ -137,7 +137,8 @@ class BudgetService:
             "total_costs_usd": company.total_costs_usd or 0.0,
             "budget_percent_used": (
                 (company.current_month_costs_usd or 0.0) / company.monthly_budget_usd * 100
-                if company.monthly_budget_usd else 0
+                if company.monthly_budget_usd
+                else 0
             ),
         }
 
@@ -168,7 +169,7 @@ class BudgetService:
     async def update_company_budget(
         session: AsyncSession,
         company_id: str,
-        monthly_budget_usd: Optional[float] = None,
+        monthly_budget_usd: float | None = None,
     ) -> Company:
         """Update company monthly budget."""
         stmt = select(Company).where(Company.id == company_id)
@@ -190,7 +191,7 @@ class BudgetService:
     async def update_employee_budget_cap(
         session: AsyncSession,
         employee_id: str,
-        per_task_cap_usd: Optional[float] = None,
+        per_task_cap_usd: float | None = None,
     ) -> Employee:
         """Update employee per-task cost cap."""
         stmt = select(Employee).where(Employee.id == employee_id)

@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -12,21 +11,25 @@ class Skill(Base):
     __tablename__ = "skills"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    company_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("companies.id"), nullable=True, index=True)
-    owner_user_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
+    company_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("companies.id"), nullable=True, index=True)
+    owner_user_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    instructions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String(50), nullable=False)  # "builtin", "manual", "folder", "zip", "github"
-    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     version: Mapped[str] = mapped_column(String(50), nullable=False, default="1.0.0")
     vetting_status: Mapped[str] = mapped_column(String(20), nullable=False, default="ok")  # "ok", "warning", "blocked"
-    vetting_report: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON
+    vetting_report: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+    )
 
     company = relationship("Company", backref="skills")
     owner = relationship("User", backref="owned_skills")
@@ -55,8 +58,10 @@ class EmployeeSkill(Base):
     skill_id: Mapped[str] = mapped_column(String(36), ForeignKey("skills.id"), nullable=False)
     company_id: Mapped[str] = mapped_column(String(36), ForeignKey("companies.id"), nullable=False, index=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    assigned_by: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("employees.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("employees.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+    )
 
     __table_args__ = (UniqueConstraint("employee_id", "skill_id", name="uq_employee_skill"),)
 
@@ -75,9 +80,11 @@ class SkillUsage(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     employee_id: Mapped[str] = mapped_column(String(36), ForeignKey("employees.id"), nullable=False, index=True)
     skill_id: Mapped[str] = mapped_column(String(36), ForeignKey("skills.id"), nullable=False)
-    task_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("tasks.id"), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("tasks.id"), nullable=True, index=True)
     context: Mapped[str] = mapped_column(String(20), nullable=False)  # "task", "chat"
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+    )
 
     employee = relationship("Employee", backref="skill_usages")
     skill = relationship("Skill")

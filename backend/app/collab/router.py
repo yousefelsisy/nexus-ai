@@ -2,37 +2,33 @@
 
 import hashlib
 import secrets
-import structlog
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from datetime import UTC, datetime, timedelta
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, delete, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
 from app.auth import get_current_user
+from app.collab.permissions import (
+    RoleRank,
+    can_manage_admins,
+    require_company_role,
+)
 from app.db import User
 from app.errors import (
     NotFoundError,
-    ValidationError,
     PermissionDeniedError,
-    ConflictError,
+    ValidationError,
 )
-from app.models.company import Company, CompanyStatus
+from app.models.company import Company
 from app.models.membership import (
-    CompanyMembership,
     CompanyInvite,
-    MembershipEvent,
+    CompanyMembership,
     CompanyRole,
-)
-from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    can_manage_admins,
-    can_delete_company,
-    RoleRank,
+    MembershipEvent,
 )
 
 logger = structlog.get_logger()
@@ -42,15 +38,16 @@ router = APIRouter(prefix="/companies", tags=["collaboration"])
 
 # --- Pydantic Models ---
 
+
 class MemberPublic(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
 
     id: str  # membership id
     user_id: str
     email: str
-    name: Optional[str] = None
+    name: str | None = None
     role: str
-    invited_by: Optional[str] = None
+    invited_by: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -58,7 +55,7 @@ class MemberPublic(BaseModel):
 class MemberListResponse(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    members: List[MemberPublic]
+    members: list[MemberPublic]
     my_role: str
 
 
@@ -146,13 +143,14 @@ class MembershipEventPublic(BaseModel):
     id: str
     company_id: str
     actor_user_id: str
-    target_user_id: Optional[str] = None
+    target_user_id: str | None = None
     event_type: str
-    detail: Optional[str] = None
+    detail: str | None = None
     created_at: datetime
 
 
 # --- Helper Functions ---
+
 
 def hash_code(code: str) -> str:
     """Hash invite code with SHA256."""
@@ -169,8 +167,8 @@ async def log_membership_event(
     company_id: str,
     actor_user_id: str,
     event_type: str,
-    target_user_id: Optional[str] = None,
-    detail: Optional[str] = None,
+    target_user_id: str | None = None,
+    detail: str | None = None,
 ) -> MembershipEvent:
     """Create a membership audit event."""
     event = MembershipEvent(
@@ -186,29 +184,27 @@ async def log_membership_event(
 
 
 async def get_company_with_role_check(
-    session: AsyncSession,
-    company_id: str,
-    user: User,
-    min_role: CompanyRole
+    session: AsyncSession, company_id: str, user: User, min_role: CompanyRole
 ) -> Company:
     """Get company and verify user has minimum role.
 
     Uses require_company_role for IDOR-safe check.
     """
-    membership = await require_company_role(session, company_id, user, min_role)
+    await require_company_role(session, company_id, user, min_role)
     company = await session.get(Company, company_id)
     if not company:
         raise NotFoundError("Company not found")
     return company
 
 
-async def get_user_email(session: AsyncSession, user_id: str) -> Optional[str]:
+async def get_user_email(session: AsyncSession, user_id: str) -> str | None:
     """Get user email by ID."""
     user = await session.get(User, user_id)
     return user.email if user else None
 
 
 # --- Members Endpoints ---
+
 
 @router.get("/{company_id}/members", response_model=MemberListResponse)
 async def list_members(
@@ -221,9 +217,11 @@ async def list_members(
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
         # Get memberships with user info
-        stmt = select(CompanyMembership, User.email).join(
-            User, CompanyMembership.user_id == User.id
-        ).where(CompanyMembership.company_id == company_id)
+        stmt = (
+            select(CompanyMembership, User.email)
+            .join(User, CompanyMembership.user_id == User.id)
+            .where(CompanyMembership.company_id == company_id)
+        )
         result = await session.execute(stmt)
         rows = result.all()
 
@@ -232,23 +230,28 @@ async def list_members(
         for membership, email in rows:
             if membership.user_id == user.id:
                 my_role = membership.role
-            members.append(MemberPublic(
-                id=membership.id,
-                user_id=membership.user_id,
-                email=email,
-                role=membership.role,
-                invited_by=membership.invited_by,
-                created_at=membership.created_at,
-                updated_at=membership.updated_at,
-            ))
+            members.append(
+                MemberPublic(
+                    id=membership.id,
+                    user_id=membership.user_id,
+                    email=email,
+                    role=membership.role,
+                    invited_by=membership.invited_by,
+                    created_at=membership.created_at,
+                    updated_at=membership.updated_at,
+                )
+            )
 
         # Also include owner if not in memberships (back-compat)
         company = await session.get(Company, company_id)
-        if company and company.owner_user_id == user.id:
-            # Check if owner already in members
-            if not any(m.user_id == company.owner_user_id for m in members):
-                owner_email = await get_user_email(session, company.owner_user_id)
-                members.append(MemberPublic(
+        if (
+            company
+            and company.owner_user_id == user.id
+            and not any(m.user_id == company.owner_user_id for m in members)
+        ):
+            owner_email = await get_user_email(session, company.owner_user_id)
+            members.append(
+                MemberPublic(
                     id="owner",
                     user_id=company.owner_user_id,
                     email=owner_email or "",
@@ -256,13 +259,15 @@ async def list_members(
                     invited_by=None,
                     created_at=company.created_at,
                     updated_at=company.updated_at,
-                ))
-                my_role = CompanyRole.OWNER.value
+                )
+            )
+            my_role = CompanyRole.OWNER.value
 
         return MemberListResponse(members=members, my_role=my_role)
 
 
 # --- Invites Endpoints ---
+
 
 @router.post("/{company_id}/invites", response_model=InviteCreateResponse, status_code=status.HTTP_201_CREATED)
 async def create_invite(
@@ -276,7 +281,7 @@ async def create_invite(
     """
     async with db.async_session_factory() as session:
         # Verify admin+ role
-        membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
         # Only owner can create admin invites
         if invite_in.role == CompanyRole.ADMIN.value:
@@ -289,7 +294,7 @@ async def create_invite(
         code_hash = hash_code(plaintext_code)
 
         # Create invite
-        expires_at = datetime.now(timezone.utc) + timedelta(hours=invite_in.expiry_hours)
+        expires_at = datetime.now(UTC) + timedelta(hours=invite_in.expiry_hours)
         invite = CompanyInvite(
             company_id=company_id,
             code_hash=code_hash,
@@ -304,10 +309,12 @@ async def create_invite(
 
         # Audit log
         await log_membership_event(
-            session, company_id, user.id,
+            session,
+            company_id,
+            user.id,
             "invite_created",
             target_user_id=None,
-            detail=f"Created {invite_in.role} invite (expires {expires_at.isoformat()}, max_uses={invite_in.max_uses})"
+            detail=f"Created {invite_in.role} invite (expires {expires_at.isoformat()}, max_uses={invite_in.max_uses})",
         )
         await session.commit()
 
@@ -319,7 +326,7 @@ async def create_invite(
         )
 
 
-@router.get("/{company_id}/invites", response_model=List[InvitePublic])
+@router.get("/{company_id}/invites", response_model=list[InvitePublic])
 async def list_invites(
     company_id: str,
     user: User = Depends(get_current_user),
@@ -329,7 +336,11 @@ async def list_invites(
         # Verify admin+ role
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
-        stmt = select(CompanyInvite).where(CompanyInvite.company_id == company_id).order_by(CompanyInvite.created_at.desc())
+        stmt = (
+            select(CompanyInvite)
+            .where(CompanyInvite.company_id == company_id)
+            .order_by(CompanyInvite.created_at.desc())
+        )
         result = await session.execute(stmt)
         invites = result.scalars().all()
 
@@ -356,9 +367,7 @@ async def revoke_invite(
 
         # Audit log
         await log_membership_event(
-            session, company_id, user.id,
-            "invite_revoked",
-            detail=f"Revoked invite {invite_id} (role: {invite.role})"
+            session, company_id, user.id, "invite_revoked", detail=f"Revoked invite {invite_id} (role: {invite.role})"
         )
         await session.commit()
         await session.refresh(invite)
@@ -391,11 +400,11 @@ async def join_by_invite(
         if invite.revoked:
             raise HTTPException(status_code=410, detail="Invite has been revoked")
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Handle naive vs aware datetime comparison
         expires_at = invite.expires_at
         if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+            expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at < now:
             raise HTTPException(status_code=410, detail="Invite has expired")
 
@@ -404,8 +413,7 @@ async def join_by_invite(
 
         # Check if already a member
         stmt = select(CompanyMembership).where(
-            CompanyMembership.company_id == invite.company_id,
-            CompanyMembership.user_id == user.id
+            CompanyMembership.company_id == invite.company_id, CompanyMembership.user_id == user.id
         )
         existing = (await session.execute(stmt)).scalar_one_or_none()
         if existing:
@@ -436,10 +444,12 @@ async def join_by_invite(
 
         # Audit log
         await log_membership_event(
-            session, invite.company_id, user.id,
+            session,
+            invite.company_id,
+            user.id,
             "member_joined",
             target_user_id=user.id,
-            detail=f"Joined via invite as {invite.role}"
+            detail=f"Joined via invite as {invite.role}",
         )
         await session.commit()
         await session.refresh(membership)
@@ -459,6 +469,7 @@ async def join_by_invite(
 
 
 # --- Member Management Endpoints ---
+
 
 @router.patch("/{company_id}/members/{user_id}", response_model=MemberPublic)
 async def update_member_role(
@@ -487,8 +498,7 @@ async def update_member_role(
 
         # Get target membership
         stmt = select(CompanyMembership).where(
-            CompanyMembership.company_id == company_id,
-            CompanyMembership.user_id == user_id
+            CompanyMembership.company_id == company_id, CompanyMembership.user_id == user_id
         )
         target_membership = (await session.execute(stmt)).scalar_one_or_none()
         if not target_membership:
@@ -515,8 +525,7 @@ async def update_member_role(
         if user_id == user.id and old_role == CompanyRole.ADMIN and new_role != CompanyRole.ADMIN:
             # Check if there are other admins
             admin_stmt = select(func.count(CompanyMembership.id)).where(
-                CompanyMembership.company_id == company_id,
-                CompanyMembership.role == CompanyRole.ADMIN.value
+                CompanyMembership.company_id == company_id, CompanyMembership.role == CompanyRole.ADMIN.value
             )
             admin_count = await session.execute(admin_stmt)
             if admin_count.scalar() <= 1:
@@ -528,18 +537,26 @@ async def update_member_role(
 
         # Audit log
         await log_membership_event(
-            session, company_id, user.id,
+            session,
+            company_id,
+            user.id,
             "member_role_changed",
             target_user_id=user_id,
-            detail=f"Role changed from {old_role_str} to {new_role.value}"
+            detail=f"Role changed from {old_role_str} to {new_role.value}",
         )
         await session.commit()
         await session.refresh(target_membership)
 
         user_email = await get_user_email(session, user_id)
 
-        logger.info("member_role_changed", company_id=company_id, target_user_id=user_id,
-                   old_role=old_role_str, new_role=new_role.value, actor_id=user.id)
+        logger.info(
+            "member_role_changed",
+            company_id=company_id,
+            target_user_id=user_id,
+            old_role=old_role_str,
+            new_role=new_role.value,
+            actor_id=user.id,
+        )
 
         return MemberPublic(
             id=target_membership.id,
@@ -576,8 +593,7 @@ async def remove_member(
 
         # Get target membership
         stmt = select(CompanyMembership).where(
-            CompanyMembership.company_id == company_id,
-            CompanyMembership.user_id == user_id
+            CompanyMembership.company_id == company_id, CompanyMembership.user_id == user_id
         )
         target_membership = (await session.execute(stmt)).scalar_one_or_none()
         if not target_membership:
@@ -605,15 +621,22 @@ async def remove_member(
 
         # Audit log
         await log_membership_event(
-            session, company_id, user.id,
+            session,
+            company_id,
+            user.id,
             "member_removed",
             target_user_id=user_id,
-            detail=f"Removed {target_role.value} from company"
+            detail=f"Removed {target_role.value} from company",
         )
         await session.commit()
 
-        logger.info("member_removed", company_id=company_id, target_user_id=user_id,
-                   target_role=target_role.value, actor_id=user.id)
+        logger.info(
+            "member_removed",
+            company_id=company_id,
+            target_user_id=user_id,
+            target_role=target_role.value,
+            actor_id=user.id,
+        )
 
 
 @router.post("/{company_id}/leave", response_model=dict)
@@ -633,8 +656,7 @@ async def leave_company(
 
         # Check membership exists
         stmt = select(CompanyMembership).where(
-            CompanyMembership.company_id == company_id,
-            CompanyMembership.user_id == user.id
+            CompanyMembership.company_id == company_id, CompanyMembership.user_id == user.id
         )
         membership = (await session.execute(stmt)).scalar_one_or_none()
         if not membership:
@@ -645,10 +667,7 @@ async def leave_company(
 
         # Audit log
         await log_membership_event(
-            session, company_id, user.id,
-            "member_left",
-            target_user_id=user.id,
-            detail=f"Left company voluntarily"
+            session, company_id, user.id, "member_left", target_user_id=user.id, detail="Left company voluntarily"
         )
         await session.commit()
 
@@ -658,7 +677,8 @@ async def leave_company(
 
 # --- Membership Events (Audit Log) ---
 
-@router.get("/{company_id}/membership-events", response_model=List[MembershipEventPublic])
+
+@router.get("/{company_id}/membership-events", response_model=list[MembershipEventPublic])
 async def list_membership_events(
     company_id: str,
     limit: int = 100,
@@ -670,9 +690,13 @@ async def list_membership_events(
         # Verify admin+ role
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
-        stmt = select(MembershipEvent).where(
-            MembershipEvent.company_id == company_id
-        ).order_by(MembershipEvent.created_at.desc()).limit(limit).offset(offset)
+        stmt = (
+            select(MembershipEvent)
+            .where(MembershipEvent.company_id == company_id)
+            .order_by(MembershipEvent.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
         result = await session.execute(stmt)
         events = result.scalars().all()
 

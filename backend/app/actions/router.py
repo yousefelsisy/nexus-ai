@@ -9,36 +9,33 @@ Implements:
 """
 
 import json
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 
 import structlog
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
+from app.collab.permissions import (
+    CompanyRole,
+    require_company_role,
+)
+from app.db import User
 from app.errors import (
     NotFoundError,
-    ValidationError,
     PermissionDeniedError,
-    ApprovalRequiredError,
+    ValidationError,
 )
-from app.models.company import Company
-from app.models.employee import Employee, EmployeeRank, EmployeeStatus
-from app.models.proposal import Proposal, ProposalStatus
 from app.models.agent_action_log import AgentActionLog
+from app.models.company import Company
 from app.models.department import Department
+from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
+from app.models.proposal import Proposal, ProposalStatus
 from app.models.task import Task, TaskStatus
-from app.collab.permissions import (
-    require_company_role,
-    CompanyRole,
-)
-
 
 logger = structlog.get_logger()
 
@@ -46,6 +43,7 @@ router = APIRouter(prefix="/actions", tags=["actions"])
 
 
 # --- Pydantic Models ---
+
 
 class AgentActionPayload(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -57,8 +55,15 @@ class AgentActionPayload(BaseModel):
     @field_validator("action")
     @classmethod
     def validate_action(cls, v: str) -> str:
-        valid_actions = ["create_department", "hire_employee", "fire_employee",
-                         "edit_office", "create_task", "manage_skills", "manage_mcp"]
+        valid_actions = [
+            "create_department",
+            "hire_employee",
+            "fire_employee",
+            "edit_office",
+            "create_task",
+            "manage_skills",
+            "manage_mcp",
+        ]
         if v not in valid_actions:
             raise ValueError(f"Invalid action. Must be one of: {', '.join(valid_actions)}")
         return v
@@ -68,7 +73,7 @@ class AgentActionResult(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     success: bool
-    proposal_id: Optional[str] = None
+    proposal_id: str | None = None
     action: str
     message: str
 
@@ -77,8 +82,8 @@ class ProposalDecision(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     decision: str  # "approve", "reject", "forward"
-    note: Optional[str] = None
-    action_payload: Optional[dict] = None
+    note: str | None = None
+    action_payload: dict | None = None
 
 
 class ProposalPublic(BaseModel):
@@ -86,19 +91,20 @@ class ProposalPublic(BaseModel):
 
     id: str
     company_id: str
-    from_employee_id: Optional[str]
-    current_reviewer_employee_id: Optional[str]
+    from_employee_id: str | None
+    current_reviewer_employee_id: str | None
     action: str
     payload: str
     status: str
     history: str
-    result: Optional[str] = None
-    executed_at: Optional[datetime] = None
+    result: str | None = None
+    executed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
 
 # --- Helper Functions ---
+
 
 def get_action_permission_key() -> dict:
     """Return mapping of action names to employee permission keys."""
@@ -145,7 +151,7 @@ async def check_action_permission(
     return bool(perm_value)
 
 
-def get_manager_chain(employee: Employee) -> List[str]:
+def get_manager_chain(employee: Employee) -> list[str]:
     """Get the management chain from employee up to CEO."""
     chain = []
     current = employee
@@ -166,7 +172,7 @@ def get_manager_chain(employee: Employee) -> List[str]:
 async def get_proposal_approver(
     session: AsyncSession,
     employee: Employee,
-) -> Optional[Employee]:
+) -> Employee | None:
     """Get the next approver in the chain for a proposal."""
     if not employee.manager_id:
         return None
@@ -282,7 +288,7 @@ async def log_action(
     action: str,
     payload: dict,
     outcome: str,
-    proposal_id: Optional[str] = None,
+    proposal_id: str | None = None,
 ):
     """Log an agent action for audit purposes."""
     log_entry = AgentActionLog(
@@ -298,6 +304,7 @@ async def log_action(
 
 
 # --- Endpoints ---
+
 
 @router.post("", response_model=AgentActionResult)
 async def execute_agent_action(
@@ -327,30 +334,21 @@ async def execute_agent_action(
         if is_permitted:
             # Execute immediately
             try:
-                result = await execute_action(
-                    session, company_id, actor,
-                    action_req.action, action_req.payload
-                )
-                await log_action(
-                    session, company_id, actor.id,
-                    action_req.action, action_req.payload, "executed"
-                )
+                result = await execute_action(session, company_id, actor, action_req.action, action_req.payload)
+                await log_action(session, company_id, actor.id, action_req.action, action_req.payload, "executed")
                 await session.commit()
 
-                logger.info("agent_action_executed", action=action_req.action,
-                           actor_id=actor.id, employee_id=action_req.employee_id)
-                return AgentActionResult(
-                    success=True,
+                logger.info(
+                    "agent_action_executed",
                     action=action_req.action,
-                    message=result["message"]
+                    actor_id=actor.id,
+                    employee_id=action_req.employee_id,
                 )
+                return AgentActionResult(success=True, action=action_req.action, message=result["message"])
             except Exception as e:
-                await log_action(
-                    session, company_id, actor.id,
-                    action_req.action, action_req.payload, f"failed: {str(e)}"
-                )
+                await log_action(session, company_id, actor.id, action_req.action, action_req.payload, f"failed: {e!s}")
                 await session.commit()
-                raise ValidationError(f"Action execution failed: {str(e)}")
+                raise ValidationError(f"Action execution failed: {e!s}") from None
 
         else:
             # Create proposal for approval chain
@@ -360,8 +358,7 @@ async def execute_agent_action(
             # If no manager, route to CEO
             if not next_reviewer:
                 ceo_stmt = select(Employee).where(
-                    Employee.company_id == company_id,
-                    Employee.rank == EmployeeRank.CEO.value
+                    Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value
                 )
                 next_reviewer = (await session.execute(ceo_stmt)).scalar_one_or_none()
 
@@ -391,8 +388,7 @@ async def execute_agent_action(
             await session.flush()
 
             await log_action(
-                session, company_id, actor.id,
-                action_req.action, action_req.payload, "proposed", proposal.id
+                session, company_id, actor.id, action_req.action, action_req.payload, "proposed", proposal.id
             )
             await session.commit()
 
@@ -402,21 +398,15 @@ async def execute_agent_action(
             else:
                 message += " - no approver found, owner must decide"
 
-            logger.info("action_proposed", action=action_req.action,
-                       proposal_id=proposal.id, actor_id=actor.id)
+            logger.info("action_proposed", action=action_req.action, proposal_id=proposal.id, actor_id=actor.id)
 
-            return AgentActionResult(
-                success=False,
-                proposal_id=proposal.id,
-                action=action_req.action,
-                message=message
-            )
+            return AgentActionResult(success=False, proposal_id=proposal.id, action=action_req.action, message=message)
 
 
-@router.get("/proposals", response_model=List[ProposalPublic])
+@router.get("/proposals", response_model=list[ProposalPublic])
 async def list_proposals(
     company_id: str = Query(..., description="Company ID"),
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: str | None = Query(None, description="Filter by status"),
     user: User = Depends(get_current_user),
 ):
     """List proposals for the company."""
@@ -457,7 +447,9 @@ async def decide_proposal(
         # Verify actor is the current reviewer
         actor = None
         if proposal.current_reviewer_employee_id:
-            actor = (await session.execute(select(Employee).where(Employee.id == proposal.current_reviewer_employee_id))).scalar_one_or_none()
+            actor = (
+                await session.execute(select(Employee).where(Employee.id == proposal.current_reviewer_employee_id))
+            ).scalar_one_or_none()
         if True:
             # Allow if user is owner (can always decide)
             company_stmt = select(Company).where(Company.id == company_id, Company.owner_user_id == user.id)
@@ -470,17 +462,14 @@ async def decide_proposal(
             # Execute the action
             try:
                 payload = json.loads(proposal.payload) if isinstance(proposal.payload, str) else proposal.payload
-                result = await execute_action(
-                    session, company_id, actor,
-                    proposal.action, payload
-                )
+                result = await execute_action(session, company_id, actor, proposal.action, payload)
                 proposal.status = ProposalStatus.EXECUTED
                 proposal.result = json.dumps(result)
-                proposal.executed_at = datetime.now(timezone.utc)
+                proposal.executed_at = datetime.now(UTC)
             except Exception as e:
                 proposal.status = ProposalStatus.REJECTED
                 proposal.result = str(e)
-                proposal.executed_at = datetime.now(timezone.utc)
+                proposal.executed_at = datetime.now(UTC)
 
         elif decision.decision == "reject":
             proposal.status = ProposalStatus.REJECTED
@@ -490,15 +479,34 @@ async def decide_proposal(
             reviewer = actor
             next_manager = None
             if reviewer and reviewer.manager_id:
-                next_manager = (await session.execute(select(Employee).where(Employee.id == reviewer.manager_id))).scalar_one_or_none()
+                next_manager = (
+                    await session.execute(select(Employee).where(Employee.id == reviewer.manager_id))
+                ).scalar_one_or_none()
             if not next_manager:
-                ceo = (await session.execute(select(Employee).where(Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value))).scalars().first()
+                ceo = (
+                    (
+                        await session.execute(
+                            select(Employee).where(
+                                Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value
+                            )
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
                 if ceo and (not reviewer or ceo.id != reviewer.id):
                     next_manager = ceo
             proposal.status = ProposalStatus.PENDING
             proposal.current_reviewer_employee_id = next_manager.id if next_manager else None
             history = json.loads(proposal.history) if proposal.history else []
-            history.append({"action":"forward","by":actor.id if actor else "owner","to":next_manager.id if next_manager else "owner","at":datetime.now(timezone.utc).isoformat()})
+            history.append(
+                {
+                    "action": "forward",
+                    "by": actor.id if actor else "owner",
+                    "to": next_manager.id if next_manager else "owner",
+                    "at": datetime.now(UTC).isoformat(),
+                }
+            )
             proposal.history = json.dumps(history)
         else:
             raise ValidationError(f"Invalid decision: {decision.decision}")
@@ -508,6 +516,5 @@ async def decide_proposal(
         await session.refresh(proposal)
         result = ProposalPublic.model_validate(proposal)
 
-    logger.info("proposal_decided", proposal_id=proposal_id, decision=decision.decision,
-               actor_id=user.id)
+    logger.info("proposal_decided", proposal_id=proposal_id, decision=decision.decision, actor_id=user.id)
     return result

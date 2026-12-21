@@ -1,5 +1,4 @@
 import os
-from typing import Optional
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -57,6 +56,7 @@ class Settings(BaseSettings):
             return self
         import secrets as _secrets
         from pathlib import Path
+
         base = Path(os.environ.get("NEXUS_SECRET_DIR", Path.home() / ".nexus-ai")).expanduser()
         key_file = base / "jwt.secret"
         try:

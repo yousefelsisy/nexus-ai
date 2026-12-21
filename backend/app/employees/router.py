@@ -1,31 +1,26 @@
-import structlog
 from datetime import datetime
-from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import structlog
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
-from app.db import User
 from app.auth import get_current_user
-from app.errors import (
-    ErrorCodes,
-    NotFoundError,
-    ValidationError,
-    PermissionDeniedError,
-    error_response,
-)
-from app.models.employee import Employee, EmployeeStatus, EmployeeRank, EmployeeTaskScope
-from app.models.company import Company
 from app.collab.permissions import (
-    require_company_role,
-    accessible_company_ids,
-    can_manage_employees,
-    get_user_role_in_company,
     CompanyRole,
+    accessible_company_ids,
+    get_user_role_in_company,
+    require_company_role,
 )
+from app.db import User
+from app.errors import (
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
+from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
 
 logger = structlog.get_logger()
 
@@ -34,23 +29,24 @@ router = APIRouter(prefix="/employees", tags=["employees"])
 
 # --- Pydantic Models ---
 
+
 class EmployeeCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str
     role: str
-    system_prompt: Optional[str] = None
-    provider_connection_id: Optional[str] = None
-    provider_model_id: Optional[str] = None
-    per_task_cap_usd: Optional[float] = None
+    system_prompt: str | None = None
+    provider_connection_id: str | None = None
+    provider_model_id: str | None = None
+    per_task_cap_usd: float | None = None
     # New fields
-    department_id: Optional[str] = None
+    department_id: str | None = None
     rank: str = EmployeeRank.MEMBER.value
-    manager_id: Optional[str] = None
-    memory_scopes: Optional[List[str]] = None
+    manager_id: str | None = None
+    memory_scopes: list[str] | None = None
     task_scope: str = EmployeeTaskScope.OWN.value
-    assigner_id: Optional[str] = None
-    action_permissions: Optional[dict] = None
+    assigner_id: str | None = None
+    action_permissions: dict | None = None
 
     @field_validator("name")
     @classmethod
@@ -84,7 +80,7 @@ class EmployeeCreate(BaseModel):
 
     @field_validator("memory_scopes")
     @classmethod
-    def validate_memory_scopes(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def validate_memory_scopes(cls, v: list[str] | None) -> list[str] | None:
         if v is not None:
             valid_scopes = {"company", "employee", "task", "user"}
             for scope in v:
@@ -96,39 +92,39 @@ class EmployeeCreate(BaseModel):
 class EmployeeUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: Optional[str] = None
-    role: Optional[str] = None
-    system_prompt: Optional[str] = None
-    provider_connection_id: Optional[str] = None
-    provider_model_id: Optional[str] = None
-    per_task_cap_usd: Optional[float] = None
-    status: Optional[str] = None
+    name: str | None = None
+    role: str | None = None
+    system_prompt: str | None = None
+    provider_connection_id: str | None = None
+    provider_model_id: str | None = None
+    per_task_cap_usd: float | None = None
+    status: str | None = None
     # New fields
-    department_id: Optional[str] = None
-    rank: Optional[str] = None
-    manager_id: Optional[str] = None
-    memory_scopes: Optional[List[str]] = None
-    task_scope: Optional[str] = None
-    assigner_id: Optional[str] = None
-    action_permissions: Optional[dict] = None
+    department_id: str | None = None
+    rank: str | None = None
+    manager_id: str | None = None
+    memory_scopes: list[str] | None = None
+    task_scope: str | None = None
+    assigner_id: str | None = None
+    action_permissions: dict | None = None
 
     @field_validator("name")
     @classmethod
-    def validate_name(cls, v: Optional[str]) -> Optional[str]:
+    def validate_name(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
             raise ValueError("Name cannot be empty")
         return v.strip() if v else v
 
     @field_validator("role")
     @classmethod
-    def validate_role(cls, v: Optional[str]) -> Optional[str]:
+    def validate_role(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
             raise ValueError("Role cannot be empty")
         return v.strip() if v else v
 
     @field_validator("rank")
     @classmethod
-    def validate_rank(cls, v: Optional[str]) -> Optional[str]:
+    def validate_rank(cls, v: str | None) -> str | None:
         if v is not None:
             valid_ranks = [r.value for r in EmployeeRank]
             if v not in valid_ranks:
@@ -137,7 +133,7 @@ class EmployeeUpdate(BaseModel):
 
     @field_validator("task_scope")
     @classmethod
-    def validate_task_scope(cls, v: Optional[str]) -> Optional[str]:
+    def validate_task_scope(cls, v: str | None) -> str | None:
         if v is not None:
             valid_scopes = [s.value for s in EmployeeTaskScope]
             if v not in valid_scopes:
@@ -146,7 +142,7 @@ class EmployeeUpdate(BaseModel):
 
     @field_validator("memory_scopes")
     @classmethod
-    def validate_memory_scopes(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def validate_memory_scopes(cls, v: list[str] | None) -> list[str] | None:
         if v is not None:
             valid_scopes = {"company", "employee", "task", "user"}
             for scope in v:
@@ -155,8 +151,7 @@ class EmployeeUpdate(BaseModel):
         return v
 
 
-from datetime import datetime
-from typing import List, Optional, Any
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -165,10 +160,11 @@ def _parse_json_field(v: Any) -> Any:
     """Parse JSON string field from database."""
     if isinstance(v, str):
         import json
+
         try:
             return json.loads(v)
         except json.JSONDecodeError:
-            return [] if v == '[]' else {}
+            return [] if v == "[]" else {}
     return v
 
 
@@ -179,26 +175,26 @@ class EmployeePublic(BaseModel):
     company_id: str
     name: str
     role: str
-    system_prompt: Optional[str] = None
-    provider_connection_id: Optional[str] = None
-    provider_model_id: Optional[str] = None
-    per_task_cap_usd: Optional[float] = None
-    total_costs_usd: Optional[float] = None
+    system_prompt: str | None = None
+    provider_connection_id: str | None = None
+    provider_model_id: str | None = None
+    per_task_cap_usd: float | None = None
+    total_costs_usd: float | None = None
     status: str
     # New fields
-    department_id: Optional[str] = None
+    department_id: str | None = None
     rank: str
-    manager_id: Optional[str] = None
-    memory_scopes: List[str]
+    manager_id: str | None = None
+    memory_scopes: list[str]
     task_scope: str
-    assigner_id: Optional[str] = None
+    assigner_id: str | None = None
     action_permissions: dict
     created_at: datetime
     updated_at: datetime
 
     @field_validator("memory_scopes", mode="before")
     @classmethod
-    def parse_memory_scopes(cls, v: Any) -> List[str]:
+    def parse_memory_scopes(cls, v: Any) -> list[str]:
         return _parse_json_field(v) or ["company", "employee", "task"]
 
     @field_validator("action_permissions", mode="before")
@@ -207,14 +203,9 @@ class EmployeePublic(BaseModel):
         return _parse_json_field(v) or {}
 
 
-async def get_employee_in_company(
-    employee_id: str, company_id: str
-) -> Optional[Employee]:
+async def get_employee_in_company(employee_id: str, company_id: str) -> Employee | None:
     async with db.async_session_factory() as session:
-        stmt = select(Employee).where(
-            Employee.id == employee_id,
-            Employee.company_id == company_id
-        )
+        stmt = select(Employee).where(Employee.id == employee_id, Employee.company_id == company_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -222,14 +213,15 @@ async def get_employee_in_company(
 async def validate_same_company_refs(
     session: AsyncSession,
     company_id: str,
-    department_id: Optional[str] = None,
-    manager_id: Optional[str] = None,
-    assigner_id: Optional[str] = None,
-    provider_connection_id: Optional[str] = None,
+    department_id: str | None = None,
+    manager_id: str | None = None,
+    assigner_id: str | None = None,
+    provider_connection_id: str | None = None,
 ) -> None:
     """Validate that all references belong to the same company."""
     if department_id:
         from app.models.department import Department
+
         dept = await session.get(Department, department_id)
         if not dept or dept.company_id != company_id:
             raise NotFoundError("Department not found in this company")
@@ -245,11 +237,10 @@ async def validate_same_company_refs(
             raise NotFoundError("Assigner not found in this company")
 
     if provider_connection_id:
-        from app.models.provider_connection import ProviderConnection
         from app.models.company import Company
-        prov_stmt = select(ProviderConnection).where(
-            ProviderConnection.id == provider_connection_id
-        )
+        from app.models.provider_connection import ProviderConnection
+
+        prov_stmt = select(ProviderConnection).where(ProviderConnection.id == provider_connection_id)
         provider = (await session.execute(prov_stmt)).scalar_one_or_none()
         if not provider:
             raise NotFoundError("Provider connection not found")
@@ -260,16 +251,13 @@ async def validate_same_company_refs(
         else:
             # Check if user has admin+ role in provider owner's companies
             provider_owner_companies_stmt = select(Company.id).where(Company.owner_user_id == provider.owner_user_id)
-            provider_owner_companies = [row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()]
+            [row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()]
             # We'll need the user_id to check this - we'll do it in the caller
             # For now just validate the provider exists
 
 
 async def check_manager_cycle(
-    session: AsyncSession,
-    employee_id: str,
-    new_manager_id: Optional[str],
-    company_id: str
+    session: AsyncSession, employee_id: str, new_manager_id: str | None, company_id: str
 ) -> None:
     """Check if setting new_manager_id would create a cycle.
 
@@ -298,6 +286,7 @@ async def check_manager_cycle(
 
 # --- Endpoints ---
 
+
 @router.post("", response_model=EmployeePublic, status_code=status.HTTP_201_CREATED)
 async def create_employee(
     employee_in: EmployeeCreate,
@@ -310,7 +299,8 @@ async def create_employee(
 
         # Validate same-company references
         await validate_same_company_refs(
-            session, company_id,
+            session,
+            company_id,
             department_id=employee_in.department_id,
             manager_id=employee_in.manager_id,
             assigner_id=employee_in.assigner_id,
@@ -319,11 +309,10 @@ async def create_employee(
 
         # Validate provider connection access (admin+ in provider owner's company)
         if employee_in.provider_connection_id:
-            from app.models.provider_connection import ProviderConnection
             from app.models.company import Company
-            prov_stmt = select(ProviderConnection).where(
-                ProviderConnection.id == employee_in.provider_connection_id
-            )
+            from app.models.provider_connection import ProviderConnection
+
+            prov_stmt = select(ProviderConnection).where(ProviderConnection.id == employee_in.provider_connection_id)
             provider = (await session.execute(prov_stmt)).scalar_one_or_none()
             if not provider:
                 raise NotFoundError("Provider connection not found")
@@ -333,8 +322,12 @@ async def create_employee(
                 pass  # Provider owned by company owner - allowed
             else:
                 # Check if user has admin+ role in provider owner's companies
-                provider_owner_companies_stmt = select(Company.id).where(Company.owner_user_id == provider.owner_user_id)
-                provider_owner_companies = [row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()]
+                provider_owner_companies_stmt = select(Company.id).where(
+                    Company.owner_user_id == provider.owner_user_id
+                )
+                provider_owner_companies = [
+                    row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()
+                ]
                 user_role_in_provider_company = None
                 for comp_id in provider_owner_companies:
                     role = await get_user_role_in_company(session, comp_id, user.id)
@@ -342,7 +335,9 @@ async def create_employee(
                         user_role_in_provider_company = role
                         break
                 if not user_role_in_provider_company:
-                    raise PermissionDeniedError("Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company")
+                    raise PermissionDeniedError(
+                        "Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company"
+                    )
 
         # Check manager cycle
         # We'll check this after creating the employee since we need the new employee's ID
@@ -350,6 +345,7 @@ async def create_employee(
 
         # Prepare memory_scopes
         import json
+
         memory_scopes_json = json.dumps(employee_in.memory_scopes or ["company", "employee", "task"])
 
         # Prepare action_permissions
@@ -380,9 +376,9 @@ async def create_employee(
     return EmployeePublic.model_validate(employee)
 
 
-@router.get("", response_model=List[EmployeePublic])
+@router.get("", response_model=list[EmployeePublic])
 async def list_employees(
-    company_id: Optional[str] = Query(None, description="Company ID (optional - lists across all accessible companies)"),
+    company_id: str | None = Query(None, description="Company ID (optional - lists across all accessible companies)"),
     user: User = Depends(get_current_user),
 ):
     async with db.async_session_factory() as session:
@@ -435,7 +431,8 @@ async def update_employee(
 
         # Validate same-company references for any provided fields
         await validate_same_company_refs(
-            session, company_id,
+            session,
+            company_id,
             department_id=employee_in.department_id,
             manager_id=employee_in.manager_id,
             assigner_id=employee_in.assigner_id,
@@ -444,11 +441,10 @@ async def update_employee(
 
         # Validate provider connection if provided
         if employee_in.provider_connection_id is not None:
-            from app.models.provider_connection import ProviderConnection
             from app.models.company import Company
-            prov_stmt = select(ProviderConnection).where(
-                ProviderConnection.id == employee_in.provider_connection_id
-            )
+            from app.models.provider_connection import ProviderConnection
+
+            prov_stmt = select(ProviderConnection).where(ProviderConnection.id == employee_in.provider_connection_id)
             provider = (await session.execute(prov_stmt)).scalar_one_or_none()
             if not provider:
                 raise NotFoundError("Provider connection not found")
@@ -458,8 +454,12 @@ async def update_employee(
                 pass  # Provider owned by company owner - allowed
             else:
                 # Check if user has admin+ role in provider owner's companies
-                provider_owner_companies_stmt = select(Company.id).where(Company.owner_user_id == provider.owner_user_id)
-                provider_owner_companies = [row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()]
+                provider_owner_companies_stmt = select(Company.id).where(
+                    Company.owner_user_id == provider.owner_user_id
+                )
+                provider_owner_companies = [
+                    row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()
+                ]
                 user_role_in_provider_company = None
                 for comp_id in provider_owner_companies:
                     role = await get_user_role_in_company(session, comp_id, user.id)
@@ -467,7 +467,9 @@ async def update_employee(
                         user_role_in_provider_company = role
                         break
                 if not user_role_in_provider_company:
-                    raise PermissionDeniedError("Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company")
+                    raise PermissionDeniedError(
+                        "Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company"
+                    )
 
         # Check manager cycle if manager_id is being changed
         if employee_in.manager_id is not None and employee_in.manager_id != employee.manager_id:
@@ -475,6 +477,7 @@ async def update_employee(
 
         # Update fields
         import json
+
         if employee_in.name is not None:
             employee.name = employee_in.name
         if employee_in.role is not None:
@@ -529,6 +532,7 @@ async def delete_employee(
             raise NotFoundError("Employee not found")
 
         from sqlalchemy import delete
+
         stmt = delete(Employee).where(Employee.id == employee_id)
         await session.execute(stmt)
         await session.commit()

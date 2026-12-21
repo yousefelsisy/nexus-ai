@@ -1,17 +1,16 @@
-import bcrypt
 import hashlib
-import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
-from fastapi import Depends, HTTPException, Query, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from jose import JWTError, jws
+import bcrypt
+import jwt
+from fastapi import Depends, Query
+from fastapi.security import OAuth2PasswordBearer
+from jwt.exceptions import InvalidTokenError as JWTError
 from pydantic import BaseModel, EmailStr, field_validator
 
-from app.config import settings
 from app import db
-from app.db import User, RefreshToken
+from app.config import settings
+from app.db import RefreshToken, User
 from app.errors import UnauthenticatedError
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -24,8 +23,8 @@ class Token(BaseModel):
 
 
 class TokenData(BaseModel):
-    user_id: Optional[str] = None
-    correlation_id: Optional[str] = None
+    user_id: str | None = None
+    correlation_id: str | None = None
 
 
 class UserInDB(User):
@@ -77,55 +76,56 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
+    expire = datetime.now(UTC) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire.timestamp(), "type": "access"})
-    encoded_jwt = jws.sign(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
 
-def create_refresh_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_refresh_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS))
+    expire = datetime.now(UTC) + (expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS))
     to_encode.update({"exp": expire.timestamp(), "type": "refresh"})
-    encoded_jwt = jws.sign(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
 
 def decode_token(token: str) -> dict:
     try:
-        import json
-        payload_bytes = jws.verify(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        if isinstance(payload_bytes, bytes):
-            payload = json.loads(payload_bytes.decode('utf-8'))
-        else:
-            payload = payload_bytes
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"verify_exp": False},  # exp checked manually below (float timestamps)
+        )
         exp = payload.get("exp")
-        if exp is None or float(exp) < datetime.now(timezone.utc).timestamp():
+        if exp is None or float(exp) < datetime.now(UTC).timestamp():
             raise UnauthenticatedError("Invalid or expired token")
         return payload
     except UnauthenticatedError:
         raise
     except (JWTError, ValueError, Exception):
-        raise UnauthenticatedError("Invalid or expired token")
+        raise UnauthenticatedError("Invalid or expired token") from None
 
 
-async def get_user_by_id(user_id: str) -> Optional[User]:
+async def get_user_by_id(user_id: str) -> User | None:
     async with db.async_session_factory() as session:
         result = await session.get(User, user_id)
         return result
 
 
-async def get_user_by_email(email: str) -> Optional[User]:
+async def get_user_by_email(email: str) -> User | None:
     async with db.async_session_factory() as session:
         from sqlalchemy import select
+
         stmt = select(User).where(User.email == email)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
 
-async def authenticate_user(email: str, password: str) -> Optional[User]:
+async def authenticate_user(email: str, password: str) -> User | None:
     user = await get_user_by_email(email)
     if not user:
         return None
@@ -145,7 +145,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
             raise credentials_exception
         token_data = TokenData(user_id=user_id)
     except JWTError:
-        raise credentials_exception
+        raise credentials_exception from None
 
     user = await get_user_by_id(token_data.user_id)
     if user is None or not user.is_active:
@@ -157,8 +157,8 @@ oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error
 
 
 async def get_current_user_from_token(
-    token: Optional[str] = Query(None, alias="token"),
-    header_token: Optional[str] = Depends(oauth2_scheme_optional),
+    token: str | None = Query(None, alias="token"),
+    header_token: str | None = Depends(oauth2_scheme_optional),
 ) -> User:
     """Get current user - supports both Authorization header and ?token= query param.
 
@@ -172,7 +172,8 @@ async def get_current_user_from_token(
 
 async def revoke_refresh_token(token_hash: str) -> None:
     async with db.async_session_factory() as session:
-        from sqlalchemy import select, update
+        from sqlalchemy import select
+
         stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
         result = await session.execute(stmt)
         refresh_token = result.scalar_one_or_none()
@@ -185,6 +186,7 @@ async def revoke_refresh_token(token_hash: str) -> None:
 async def delete_all_refresh_tokens(user_id: str) -> None:
     async with db.async_session_factory() as session:
         from sqlalchemy import delete
+
         stmt = delete(RefreshToken).where(RefreshToken.user_id == user_id)
         await session.execute(stmt)
         await session.commit()
