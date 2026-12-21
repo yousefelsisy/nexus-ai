@@ -3,6 +3,24 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.1.2] — 2026-12-21
+
+### Security
+- Desktop dependency overrides clear the remaining Dependabot alerts
+  from the electron-builder tree: `tar` 7.5.24 → 8.1.12 (17 high
+  advisories, build-time only), `minimatch` 9.0.9/10.2.6 → 11.0.20
+  (build-time only), and `semver` 7.7.4 → 7.8.6 (also the copy shipped
+  inside `electron-updater`). Electron 45.8.1 → 45.8.2.
+- One alert remains open by necessity: `glob` 7.2.3 (moderate,
+  build-time only, pulled by `@electron/asar` 3.4.1 and `rimraf` 2.6.3).
+  The only fixed release is glob 14, whose API breaks both callers
+  (callback removal), so packaging would hang/throw. It runs only while
+  packaging, over the app's own folders; revisit when electron-builder
+  ships an asar that accepts a fixed glob.
+- Backend: declared the `cryptography` dependency the secret store
+  already used (pinned 51.0.1 in requirements) and removed the stale
+  `jose` hidden import from the PyInstaller spec. `pip-audit` clean.
+
 ## [0.1.1] — 2026-12-21
 
 ### Fixed

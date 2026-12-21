@@ -21,7 +21,7 @@ a = Analysis(
         "aiosqlite",
         "sqlalchemy.dialects.sqlite.aiosqlite",
         "passlib.handlers.bcrypt",
-        "jose.backends.cryptography_backend",
+        "cryptography.fernet",
         "email_validator",
         "multipart",
     ],
