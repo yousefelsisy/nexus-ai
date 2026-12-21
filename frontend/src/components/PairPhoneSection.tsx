@@ -4,10 +4,10 @@ import { t } from '../i18n'
 
 export function PairPhoneSection() {
   const [data, setData] = useState<PairToken | null>(null)
-  const [error, setError] = useState('")
+  const [error, setError] = useState('')
   const [selected, setSelected] = useState(0)
   const generate = async () => {
-    setError('")
+    setError('')
     try { setData(await createPairingToken()); setSelected(0) }
     catch { setError(t("تعذر إنشاء رمز الربط")) }
   }
