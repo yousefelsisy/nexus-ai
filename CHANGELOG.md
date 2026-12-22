@@ -3,6 +3,17 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.2.1] - 2026-12-22
+
+### Security
+- Removed the blanket `null`-origin CORS allowance added in 0.2.0: the
+  same-origin build needs no CORS for the phone, and a future
+  APK-bundled UI must add an explicit narrow allowance after review.
+- LAN security tests: an unpaired device can reach `/health` only;
+  private chats/employees/companies reject unauthenticated reads and
+  writes, and a pairing token grants nothing until redeemed into a
+  session. Loopback stays the default; LAN remains opt-in.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

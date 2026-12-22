@@ -48,6 +48,7 @@ NEXUS AI is local-first: the highest-value assets (company data, memory, provide
 - **Password storage:** Argon2id (preferred) or bcrypt with per-user salt. Never plaintext, never reversible.
 - **Sessions:** opaque server-side session tokens (random ≥ 256 bits), stored server-side; cookie-based for web clients (`HttpOnly`, `SameSite=Lax`, `Secure` when TLS), header-based for the desktop client. Default idle expiry 30 minutes, absolute expiry 12 hours — both **Proposed** defaults, user-configurable (SEC-060).
 - **Every request authenticated:** there are no anonymous API routes except `POST /auth/login`, `POST /auth/refresh`, and health/status endpoints that expose no company data.
+- **Mobile pairing / LAN:** loopback bind is the default and LAN mode is opt-in (`NEXUS_LAN=1`). Even on the same Wi-Fi an unpaired device reaches `/health` only; private chats, employees and company records require an authenticated session, and a pairing token only starts that session. The same-origin build grants no blanket `null`-origin CORS allowance (see [MOBILE_PAIRING.md](MOBILE_PAIRING.md)).
 - **Session revocation:** logout, membership revocation (COL-050), password change, and emergency lock all invalidate sessions server-side at next check.
 - **Brute-force limits:** exponential backoff + temporary lockout on repeated failures per account and per source (SEC-061).
 

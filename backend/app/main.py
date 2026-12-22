@@ -107,13 +107,16 @@ async def _security_headers(request, call_next):
     return response
 
 
-# CORS: frontend is served from a different local origin (vite :5173).
-# Local-first: only localhost / private-LAN origins, never public internet.
+# CORS: in the same-origin build the backend serves the frontend itself,
+# so no CORS allowance is needed for the phone. Only the vite dev origin
+# (localhost / private-LAN) is allowed; never public internet and never a
+# blanket "null" origin (that would let any sandboxed/file page call the
+# API). A future APK-bundled UI must add an explicit, narrow allowance
+# after its own security review (docs/MOBILE_PAIRING.md).
 from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["null"],  # APK-bundled WebView origin (docs/MOBILE_PAIRING.md)
     allow_origin_regex=(
         r"http://(localhost|127\.0\.0\.1|\[::1\]"
         r"|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"

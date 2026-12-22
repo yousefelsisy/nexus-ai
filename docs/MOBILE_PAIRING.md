@@ -29,9 +29,11 @@ address (unless 8000 was taken at that launch).
 
 The frontend is built with `VITE_API_BASE` empty and served by the backend
 from `NEXUS_FRONTEND_DIST`, exactly as in the packaged desktop app, so the
-phone needs no CORS allowance. If the UI is ever bundled inside the APK,
-the WebView origin is `null`; the backend explicitly allows that origin
-(`allow_origins=["null"]`) for that case only.
+phone needs no CORS allowance, and none is granted for the `null`
+origin: a blanket `null` allowance would let any sandboxed or `file://`
+page call the API. If the UI is ever bundled inside the APK (WebView
+origin `null`), that build must add an explicit, narrow allowance after
+its own security review — it is not present in this same-origin build.
 
 ## USB pairing (development only)
 
@@ -49,7 +51,13 @@ daily use — use Wi-Fi pairing day to day.
   hashed in server memory (no schema change), and are bound to the user
   who created them from a signed-in session. Company invite codes were not
   reused: they grant company membership, not device sign-in.
-- Redeeming a token issues ordinary access/refresh tokens for that user.
+- Redeeming a token only starts an ordinary authenticated session
+  (access/refresh tokens for that user); the pairing token itself grants
+  no access to any private record.
+- Loopback is the default bind; LAN (`NEXUS_LAN=1`) is opt-in. Even on
+  the same Wi-Fi, an unpaired device can reach `GET /health` only —
+  every private chat, employee and company record requires an
+  authenticated session (covered by `backend/tests/test_lan_security.py`).
 - Anyone who scans the QR within 5 minutes signs in as you: only show it
   on your own screen, on a network you trust. LAN mode is plain HTTP on
   your local network; do not expose the port to the public internet.
