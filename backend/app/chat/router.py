@@ -342,10 +342,11 @@ async def post_message(
             system_prompt += f"\n\nContext:\n{context_meta}"
 
         # Check if provider is available
+        # Secret is optional: keyless local providers (e.g. Ollama) are
+        # valid, matching the task runner and the adapter (secret=None).
         if (
             employee.provider_connection_id
             and employee.provider_model_id
-            and provider_secret_value
             and provider_base_url
         ):
             if True:

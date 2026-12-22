@@ -15,10 +15,9 @@ import {
   type LayoutWithPresenceResponse,
 } from '../api/office'
 import { listEmployees, type EmployeePublic } from '../api/employees'
+import { listDepartments, type DepartmentPublic } from '../api/org'
 import {
   GRID_SIZE,
-  snapToGrid,
-  snapRect,
   generateId,
   getInitials,
   getPresenceColor,
@@ -39,6 +38,9 @@ import {
   ROOM_MIN_H,
 } from './officeHelpers'
 import { DeskCharacter } from './DeskCharacter'
+import { notify } from './Toasts'
+import { detectRooms } from '../features/office/rooms'
+const DEFAULT_THEME = { floor_color: '#dbe4f0', wall_color: '#8fa3bf', desk_color: '#b07d4f' }
 import {
   getTaskBoard,
   getMemoryBoard,
@@ -58,9 +60,19 @@ const ZOOM_STEP = 0.2
 const MIN_ZOOM = 0.3
 const MAX_ZOOM = 3
 
-type EditMode = 'none' | 'addRoom' | 'addDesk' | 'addZone'
-type SelectedItem = { type: 'room' | 'desk' | 'zone'; id: string } | null
-type DraggedItem = { type: 'desk'; id: string; startX: number; startY: number; origX: number; origY: number } | null
+type Tool = 'select' | 'addRoom' | 'addDesk' | 'addZone' | 'addWall' | 'addWallH' | 'addDoor'
+type SelectedItem = { type: 'room' | 'desk' | 'zone' | 'wall' | 'door'; id: string } | null
+type DraggedItem = {
+  type: 'desk' | 'wall' | 'door'; id: string
+  startX: number; startY: number; origX: number; origY: number
+  snapshot: OfficeLayoutData; moved: boolean
+} | null
+/** Footprint (grid cells) of the ghost preview / placed item per add tool. */
+const TOOL_SIZES: Record<Exclude<Tool, 'select'>, { w: number; h: number }> = {
+  addRoom: { w: 8, h: 6 }, addDesk: { w: 3, h: 2 }, addZone: { w: 8, h: 6 },
+  addWall: { w: 1, h: 6 }, addWallH: { w: 6, h: 1 }, addDoor: { w: 1, h: 2 },
+}
+const HISTORY_LIMIT = 50
 type AssignState = { employeeId: string; employeeName: string } | null
 
 interface EmployeePresence extends PresenceItem {
@@ -81,9 +93,13 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const [unassignedEmployees, setUnassignedEmployees] = useState<Array<{ employee_id: string; name: string; role: string }>>([])
   const [presenceMap, setPresenceMap] = useState<Map<string, PresenceItem>>(new Map())
   const [allEmployees, setAllEmployees] = useState<EmployeePublic[]>([])
+  const [departments, setDepartments] = useState<DepartmentPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [editMode, setEditMode] = useState<EditMode>('none')
+  const [tool, setTool] = useState<Tool>('select')
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null)
+  const [history, setHistory] = useState<OfficeLayoutData[]>([])
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [selectedItem, setSelectedItem] = useState<SelectedItem>(null)
   const [draggedItem, setDraggedItem] = useState<DraggedItem>(null)
   const [assignState, setAssignState] = useState<AssignState>(null)
@@ -91,7 +107,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const [zoom, setZoom] = useState(1)
   const [unsavedChanges, setUnsavedChanges] = useState(false)
   const [showDetailPanel, setShowDetailPanel] = useState<{ employee: EmployeePresence; deskId: string } | null>(null)
-  const [renameInput, setRenameInput] = useState('')
+  const [renameInput, setRenameInput] = useState<string | null>(null)
   const [resizeWidth, setResizeWidth] = useState(0)
   const [resizeHeight, setResizeHeight] = useState(0)
   const [versionConflict, setVersionConflict] = useState(false)
@@ -108,18 +124,25 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const fittedRef = useRef(false)
   const panStartRef = useRef<{ x: number; y: number } | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+  const lastSavedRef = useRef<string | null>(null)
+  const suppressCanvasClickRef = useRef(false)
 
   // Load initial data
   const loadData = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [layoutRes, employees] = await Promise.all([
+      const [layoutRes, employees, depts] = await Promise.all([
         getOfficeLayoutWithPresence(companyId),
         listEmployees(companyId),
+        listDepartments(companyId).catch(() => [] as DepartmentPublic[]),
       ])
+      setDepartments(depts)
       const parsed = parseLayout(layoutRes.layout)
       setLayoutData(parsed)
+      lastSavedRef.current = serializeLayout(parsed)
+      setHistory([])
+      setSaveState('idle')
       setLayoutVersion(layoutRes.version)
       setEmployeesPlacement(layoutRes.employees_placement)
       setUnassignedEmployees(layoutRes.unassigned_employees)
@@ -171,20 +194,25 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     loadBoards()
   }, [loadBoards])
 
-  // SSE connection
+  // SSE connection. layoutVersion/unsavedChanges are read through a ref:
+  // depending on presenceMap/layoutVersion here closed and reopened the
+  // EventSource on every snapshot, causing an endless reconnect loop.
+  const sseStateRef = useRef({ layoutVersion, unsavedChanges })
+  sseStateRef.current = { layoutVersion, unsavedChanges }
   useEffect(() => {
     const token = localStorage.getItem('access_token')
     if (!token) return
 
     const es = createEventSource(companyId, (event) => {
+      const { layoutVersion: currentVersion, unsavedChanges: dirty } = sseStateRef.current
       if (event.type === 'presence_snapshot') {
         const newPresence = new Map<string, PresenceItem>()
         for (const emp of event.data.employees || []) {
           newPresence.set(emp.employee_id, emp)
         }
         setPresenceMap(newPresence)
-        if (event.data.version !== undefined && event.data.version !== layoutVersion) {
-          if (!unsavedChanges) {
+        if (event.data.version !== undefined && event.data.version !== currentVersion) {
+          if (!dirty) {
             // Reload layout if version changed and no unsaved changes
             loadData()
           } else {
@@ -192,13 +220,15 @@ export function OfficeSection({ companyId }: { companyId: string }) {
           }
         }
       } else if (event.type === 'presence_changed') {
-        const newPresence = new Map<string, PresenceItem>(presenceMap)
-        for (const emp of event.data.employees || []) {
-          newPresence.set(emp.employee_id, emp)
-        }
-        setPresenceMap(newPresence)
+        setPresenceMap((prev) => {
+          const newPresence = new Map<string, PresenceItem>(prev)
+          for (const emp of event.data.employees || []) {
+            newPresence.set(emp.employee_id, emp)
+          }
+          return newPresence
+        })
       } else if (event.type === 'layout_updated') {
-        if (!unsavedChanges) {
+        if (!dirty) {
           loadData()
         } else {
           setLayoutUpdateNotice(true)
@@ -210,7 +240,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     return () => {
       es.close()
     }
-  }, [companyId, layoutVersion, unsavedChanges, loadData, presenceMap])
+  }, [companyId, loadData])
 
 
   // Fit whole layout into the canvas on first load (never clipped)
@@ -231,7 +261,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
 
   // Pan handlers
   const handlePanStart = (e: React.MouseEvent | React.TouchEvent) => {
-    if (editMode !== 'none' || draggedItem || assignState) return
+    if (tool !== 'select' || draggedItem || assignState) return
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY
     panStartRef.current = { x: clientX - pan.x, y: clientY - pan.y }
@@ -273,16 +303,109 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     setPan({ x: 0, y: 0 })
   }
 
-  // Selection
-  const handleCanvasClick = (e: React.MouseEvent<HTMLElement>) => {
-    if (editMode !== 'none' || draggedItem) return
+  // Layout coordinates are grid cells; the SVG is scaled by zoom and
+  // translated by pan, and its bounding rect already includes both, so
+  // client -> cells is (client - rect origin) / zoom / GRID_SIZE.
+  const clientToCellFloat = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const x = (e.clientX - rect.left - pan.x) / zoom
-    const y = (e.clientY - rect.top - pan.y) / zoom
+    if (!rect) return null
+    return {
+      x: (clientX - rect.left) / zoom / GRID_SIZE,
+      y: (clientY - rect.top) / zoom / GRID_SIZE,
+    }
+  }
+  const clientToCell = (clientX: number, clientY: number) => {
+    const f = clientToCellFloat(clientX, clientY)
+    return f ? { x: Math.max(0, Math.floor(f.x)), y: Math.max(0, Math.floor(f.y)) } : null
+  }
+
+  const pushHistory = (snapshot: OfficeLayoutData) =>
+    setHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), snapshot])
+
+  /** Single funnel for layout edits: records undo history + dirty state. */
+  const mutateLayout = (
+    fn: (l: OfficeLayoutData) => OfficeLayoutData,
+    opts: { history?: boolean } = {},
+  ) => {
+    if (!layoutData) return
+    if (opts.history !== false) pushHistory(layoutData)
+    const normalized = {
+      ...layoutData,
+      theme: { ...DEFAULT_THEME, ...(layoutData.theme ?? {}) },
+      walls: layoutData.walls ?? [],
+      doors: layoutData.doors ?? [],
+      detected_rooms: layoutData.detected_rooms ?? [],
+    }
+    setLayoutData(fn(normalized))
+    setUnsavedChanges(true)
+    setSaveState('idle')
+  }
+
+  const handleUndo = () => {
+    const previous = history[history.length - 1]
+    if (!previous) return
+    setHistory(history.slice(0, -1))
+    setLayoutData(previous)
+    setSelectedItem(null)
+    const dirty = serializeLayout(previous) !== lastSavedRef.current
+    setUnsavedChanges(dirty)
+    setSaveState(dirty ? 'idle' : 'saved')
+  }
+
+  const cancelTool = useCallback(() => {
+    setTool('select')
+    setGhost(null)
+    setAssignState(null)
+  }, [])
+
+  const placeAt = (activeTool: Exclude<Tool, 'select'>, cell: { x: number; y: number }) => {
+    if (!layoutData) return
+    const { w, h } = TOOL_SIZES[activeTool]
+    if (activeTool === 'addRoom') {
+      const item: RoomItem = { id: generateId('room'), name: t("غرفة جديدة"), ...cell, w, h, color: '#e0e0e0' }
+      mutateLayout((l) => ({ ...l, rooms: [...l.rooms, item] }))
+      setSelectedItem({ type: 'room', id: item.id })
+    } else if (activeTool === 'addDesk') {
+      const item: DeskItem = {
+        id: generateId('desk'),
+        label: t("مكتب {0}", { 0: layoutData.desks.length + 1 }),
+        ...cell, w, h,
+      }
+      mutateLayout((l) => ({ ...l, desks: [...l.desks, item] }))
+      setSelectedItem({ type: 'desk', id: item.id })
+    } else if (activeTool === 'addZone') {
+      const item: ZoneItem = { id: generateId('zone'), name: t("منطقة جديدة"), ...cell, w, h, color: '#d0e0ff' }
+      mutateLayout((l) => ({ ...l, zones: [...l.zones, item] }))
+      setSelectedItem({ type: 'zone', id: item.id })
+    } else if (activeTool === 'addDoor') {
+      const item = { id: generateId('door'), ...cell, w, h }
+      mutateLayout((l) => ({ ...l, doors: [...(l.doors ?? []), item] }))
+      setSelectedItem({ type: 'door', id: item.id })
+    } else {
+      const item = { id: generateId('wall'), ...cell, w, h }
+      mutateLayout((l) => ({ ...l, walls: [...(l.walls ?? []), item] }))
+      setSelectedItem({ type: 'wall', id: item.id })
+    }
+    // Tool stays active for placing several items; Esc / re-click stops.
+  }
+
+  // Selection / placement
+  const handleCanvasClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (suppressCanvasClickRef.current) {
+      suppressCanvasClickRef.current = false
+      return
+    }
+    if (draggedItem) return
+    const cell = clientToCell(e.clientX, e.clientY)
+    if (!cell) return
+    const { x, y } = cell
+
+    if (tool !== 'select') {
+      placeAt(tool, cell)
+      return
+    }
 
     if (assignState) {
-      // Click-to-assign: assign selected employee to desk at position
       const desk = layoutData && getDeskAt(layoutData, x, y)
       if (desk) {
         handleAssign(assignState.employeeId, desk.id)
@@ -291,7 +414,6 @@ export function OfficeSection({ companyId }: { companyId: string }) {
       return
     }
 
-    // Check for desk click (for detail panel)
     const desk = layoutData && getDeskAt(layoutData, x, y)
     if (desk && desk.employee_id) {
       const presence = presenceMap.get(desk.employee_id)
@@ -302,64 +424,83 @@ export function OfficeSection({ companyId }: { companyId: string }) {
       return
     }
 
-    // Check for room click
     const room = layoutData && getRoomAt(layoutData, x, y)
     if (room) {
       setSelectedItem({ type: 'room', id: room.id })
       return
     }
 
-    // Check for zone click
     const zone = layoutData && getZoneAt(layoutData, x, y)
     if (zone) {
       setSelectedItem({ type: 'zone', id: zone.id })
       return
     }
 
-    // Clicked empty space
     setSelectedItem(null)
   }
 
-  // Desk drag
-  const handleDeskMouseDown = (e: React.MouseEvent<SVGRectElement>, desk: DeskItem) => {
-    if (editMode !== 'none' || assignState) return
+  // Drag desks / walls / doors with 1-cell grid snap
+  const startDrag = (
+    e: { clientX: number; clientY: number; stopPropagation: () => void },
+    type: 'desk' | 'wall' | 'door',
+    item: { id: string; x: number; y: number },
+  ) => {
+    if (tool !== 'select' || assignState || !layoutData) return
     e.stopPropagation()
-    const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const x = (e.clientX - rect.left - pan.x) / zoom
-    const y = (e.clientY - rect.top - pan.y) / zoom
-    setDraggedItem({ type: 'desk', id: desk.id, startX: x, startY: y, origX: desk.x, origY: desk.y })
-    setSelectedItem({ type: 'desk', id: desk.id })
+    const f = clientToCellFloat(e.clientX, e.clientY)
+    if (!f) return
+    // Walls/doors have no canvas-click action of their own; desks keep
+    // theirs (detail panel) unless the drag actually moved.
+    if (type !== 'desk') suppressCanvasClickRef.current = true
+    setDraggedItem({
+      type, id: item.id, startX: f.x, startY: f.y,
+      origX: item.x, origY: item.y, snapshot: layoutData, moved: false,
+    })
+    setSelectedItem({ type, id: item.id })
   }
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const dragMove = (clientX: number, clientY: number) => {
     if (!draggedItem || !layoutData) return
-    const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const x = (e.clientX - rect.left - pan.x) / zoom
-    const y = (e.clientY - rect.top - pan.y) / zoom
-    const dx = x - draggedItem.startX
-    const dy = y - draggedItem.startY
-    const newX = clampToGrid(draggedItem.origX + dx)
-    const newY = clampToGrid(draggedItem.origY + dy)
-    if (!wouldOverlapDesk(layoutData, draggedItem.id, newX, newY, layoutData.desks.find(d => d.id === draggedItem.id)?.w || 4, layoutData.desks.find(d => d.id === draggedItem.id)?.h || 3)) {
-      setLayoutData((prev) =>
-        prev
-          ? {
-              ...prev,
-              desks: prev.desks.map((d) =>
-                d.id === draggedItem.id ? { ...d, x: newX, y: newY } : d
-              ),
-            }
-          : null
-      )
-      setUnsavedChanges(true)
+    const f = clientToCellFloat(clientX, clientY)
+    if (!f) return
+    const newX = Math.max(0, Math.round(draggedItem.origX + (f.x - draggedItem.startX)))
+    const newY = Math.max(0, Math.round(draggedItem.origY + (f.y - draggedItem.startY)))
+    const key = draggedItem.type === 'desk' ? 'desks' : draggedItem.type === 'wall' ? 'walls' : 'doors'
+    const current = (layoutData[key] ?? []).find((i) => i.id === draggedItem.id)
+    if (!current || (current.x === newX && current.y === newY)) return
+    if (draggedItem.type === 'desk' &&
+        wouldOverlapDesk(layoutData, draggedItem.id, newX, newY, current.w, current.h)) return
+    if (!draggedItem.moved) {
+      pushHistory(draggedItem.snapshot)
+      setDraggedItem({ ...draggedItem, moved: true })
     }
+    setLayoutData({
+      ...layoutData,
+      [key]: (layoutData[key] ?? []).map((i) =>
+        i.id === draggedItem.id ? { ...i, x: newX, y: newY } : i),
+    })
+    setUnsavedChanges(true)
+    setSaveState('idle')
   }
 
-  const handleMouseUp = () => {
+  const endDrag = () => {
+    if (draggedItem?.moved) suppressCanvasClickRef.current = true
+    setDraggedItem(null)
+    handlePanEnd()
+  }
+
+  const handleCanvasMouseMove = (e: React.MouseEvent) => {
+    if (tool !== 'select') setGhost(clientToCell(e.clientX, e.clientY))
+    if (draggedItem) dragMove(e.clientX, e.clientY)
+    else handlePanMove(e)
+  }
+
+  const handleCanvasTouchMove = (e: React.TouchEvent) => {
     if (draggedItem) {
-      setDraggedItem(null)
+      e.preventDefault()
+      dragMove(e.touches[0].clientX, e.touches[0].clientY)
+    } else {
+      handlePanMove(e)
     }
   }
 
@@ -375,13 +516,19 @@ export function OfficeSection({ companyId }: { companyId: string }) {
 
   // Save layout
   const handleSave = async () => {
-    if (!layoutData) return
+    if (!layoutData || saveState === 'saving') return
+    setSaveState('saving')
     try {
-      await updateOfficeLayout(companyId, { layout: serializeLayout(layoutData), version: layoutVersion })
+      const saved = await updateOfficeLayout(companyId, { layout: serializeLayout(layoutData), version: layoutVersion })
+      if (saved && typeof saved.version === 'number') setLayoutVersion(saved.version)
+      lastSavedRef.current = serializeLayout(layoutData)
       setUnsavedChanges(false)
       setVersionConflict(false)
-      loadData()
+      setLayoutUpdateNotice(false)
+      setSaveState('saved')
+      notify('success', t("تم حفظ التخطيط"))
     } catch (e) {
+      setSaveState('idle')
       if (e instanceof Error && (e.message.includes('409') || e.message.includes('conflict'))) {
         setVersionConflict(true)
         setError(t("تعارض في الإصدار: تم تعديل التخطيط من مكان آخر. اضغط إعادة تحميل."))
@@ -397,168 +544,102 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     setUnsavedChanges(false)
   }
 
-  // Edit mode actions
-  const handleAddRoom = () => {
-    if (!layoutData) return
-    const canvasSize = layoutToCanvasSize(layoutData)
-    const newRoom: RoomItem = {
-      id: generateId('room'),
-      name: t("غرفة جديدة"),
-      x: snapToGrid(canvasSize.width / GRID_SIZE / 2),
-      y: snapToGrid(canvasSize.height / GRID_SIZE / 2),
-      w: 8,
-      h: 6,
-      color: '#e0e0e0',
-    }
-    setLayoutData({ ...layoutData, rooms: [...layoutData.rooms, newRoom] })
-    setSelectedItem({ type: 'room', id: newRoom.id })
-    setUnsavedChanges(true)
+  const setThemeColor = (key: 'floor_color' | 'wall_color' | 'desk_color', value: string) =>
+    // Colour inputs fire continuously; don't flood the undo stack.
+    mutateLayout((l) => ({ ...l, theme: { ...DEFAULT_THEME, ...l.theme, [key]: value } }), { history: false })
+
+  const itemKey = (type: NonNullable<SelectedItem>['type']) =>
+    type === 'room' ? 'rooms' : type === 'desk' ? 'desks' : type === 'zone' ? 'zones'
+    : type === 'wall' ? 'walls' : 'doors'
+
+  const moveSelected = (dx: number, dy: number) => {
+    if (!selectedItem) return
+    const key = itemKey(selectedItem.type)
+    mutateLayout((l) => ({
+      ...l,
+      [key]: ((l[key] ?? []) as Array<{ id: string; x: number; y: number }>).map((w) =>
+        w.id === selectedItem.id ? { ...w, x: Math.max(0, w.x + dx), y: Math.max(0, w.y + dy) } : w),
+    }))
   }
 
-  const handleAddDesk = () => {
-    if (!layoutData) return
-    const canvasSize = layoutToCanvasSize(layoutData)
-    const newDesk: DeskItem = {
-      id: generateId('desk'),
-      label: t("مكتب {0}", { 0: layoutData.desks.length + 1 }),
-      x: snapToGrid(canvasSize.width / GRID_SIZE / 2),
-      y: snapToGrid(canvasSize.height / GRID_SIZE / 2),
-      w: 4,
-      h: 3,
-    }
-    setLayoutData({ ...layoutData, desks: [...layoutData.desks, newDesk] })
-    setSelectedItem({ type: 'desk', id: newDesk.id })
-    setUnsavedChanges(true)
+  const rotateSelected = () => {
+    if (!selectedItem) return
+    const key = itemKey(selectedItem.type)
+    mutateLayout((l) => ({
+      ...l,
+      [key]: ((l[key] ?? []) as Array<{ id: string; w: number; h: number }>).map((w) =>
+        w.id === selectedItem.id ? { ...w, w: w.h, h: w.w } : w),
+    }))
   }
 
-  const handleAddZone = () => {
-    if (!layoutData) return
-    const canvasSize = layoutToCanvasSize(layoutData)
-    const newZone: ZoneItem = {
-      id: generateId('zone'),
-      name: t("منطقة جديدة"),
-      x: snapToGrid(canvasSize.width / GRID_SIZE / 2),
-      y: snapToGrid(canvasSize.height / GRID_SIZE / 2),
-      w: 8,
-      h: 6,
-      color: '#d0e0ff',
-    }
-    setLayoutData({ ...layoutData, zones: [...layoutData.zones, newZone] })
-    setSelectedItem({ type: 'zone', id: newZone.id })
-    setUnsavedChanges(true)
-  }
+  const nameDetectedRoom = (room: { id: string; x: number; y: number; w: number; h: number }, name: string, head?: string | null) =>
+    mutateLayout((l) => {
+      const rest = (l.detected_rooms ?? []).filter((m) => m.id !== room.id)
+      return { ...l, detected_rooms: [...rest, { id: room.id, name, x: room.x, y: room.y, w: room.w, h: room.h, head_employee_id: head ?? null }] }
+    })
 
   const handleDeleteSelected = () => {
     if (!layoutData || !selectedItem) return
-    if (selectedItem.type === 'room') {
-      setLayoutData({ ...layoutData, rooms: layoutData.rooms.filter((r) => r.id !== selectedItem.id) })
-      // Also remove desks in this room
-      setLayoutData((prev) =>
-        prev ? { ...prev, desks: prev.desks.filter((d) => d.room_id !== selectedItem.id) } : null
-      )
-    } else if (selectedItem.type === 'desk') {
-      setLayoutData({ ...layoutData, desks: layoutData.desks.filter((d) => d.id !== selectedItem.id) })
-    } else if (selectedItem.type === 'zone') {
-      setLayoutData({ ...layoutData, zones: layoutData.zones.filter((z) => z.id !== selectedItem.id) })
-    }
+    const { type, id } = selectedItem
+    mutateLayout((l) => {
+      if (type === 'room') {
+        return {
+          ...l,
+          rooms: l.rooms.filter((r) => r.id !== id),
+          desks: l.desks.filter((d) => d.room_id !== id),
+        }
+      }
+      const key = itemKey(type)
+      return { ...l, [key]: ((l[key] ?? []) as Array<{ id: string }>).filter((w) => w.id !== id) }
+    })
     setSelectedItem(null)
-    setUnsavedChanges(true)
   }
 
   const handleRenameStart = () => {
     if (!selectedItem || !layoutData) return
     const item = findSelectedItem(layoutData, selectedItem.id)
     if (item) {
-      setRenameInput('name' in item.item ? item.item.name : '')
+      setRenameInput('label' in item.item ? item.item.label : item.item.name)
     }
   }
 
   const handleRenameConfirm = () => {
-    if (!selectedItem || !layoutData || !renameInput.trim()) return
-    if (selectedItem.type === 'room') {
-      setLayoutData({
-        ...layoutData,
-        rooms: layoutData.rooms.map((r) => (r.id === selectedItem.id ? { ...r, name: renameInput } : r)),
-      })
-    } else if (selectedItem.type === 'desk') {
-      setLayoutData({
-        ...layoutData,
-        desks: layoutData.desks.map((d) => (d.id === selectedItem.id ? { ...d, label: renameInput } : d)),
-      })
-    } else if (selectedItem.type === 'zone') {
-      setLayoutData({
-        ...layoutData,
-        zones: layoutData.zones.map((z) => (z.id === selectedItem.id ? { ...z, name: renameInput } : z)),
-      })
-    }
-    setRenameInput('')
-    setUnsavedChanges(true)
+    if (!selectedItem || !layoutData || !renameInput?.trim()) return
+    const { type, id } = selectedItem
+    const name = renameInput
+    mutateLayout((l) => {
+      if (type === 'room') return { ...l, rooms: l.rooms.map((r) => (r.id === id ? { ...r, name } : r)) }
+      if (type === 'desk') return { ...l, desks: l.desks.map((d) => (d.id === id ? { ...d, label: name } : d)) }
+      if (type === 'zone') return { ...l, zones: l.zones.map((z) => (z.id === id ? { ...z, name } : z)) }
+      return l
+    })
+    setRenameInput(null)
   }
 
   const handleResizeChange = (dimension: 'width' | 'height', delta: number) => {
     if (!selectedItem || !layoutData) return
     const item = findSelectedItem(layoutData, selectedItem.id)
     if (!item) return
-
+    const min = dimension === 'width'
+      ? (item.type === 'desk' ? DESK_MIN_W : ROOM_MIN_W)
+      : (item.type === 'desk' ? DESK_MIN_H : ROOM_MIN_H)
     const current = dimension === 'width' ? item.item.w : item.item.h
-    const newSize = Math.max(dimension === 'width' ? (item.type === 'desk' ? DESK_MIN_W : ROOM_MIN_W) : (item.type === 'desk' ? DESK_MIN_H : ROOM_MIN_H), current + delta)
-
-    if (item.type === 'room') {
-      if (dimension === 'width') {
-        if (!wouldOverlapRoom(layoutData, item.item.id, item.item.x, item.item.y, newSize, item.item.h)) {
-          setLayoutData({
-            ...layoutData,
-            rooms: layoutData.rooms.map((r) => (r.id === item.item.id ? { ...r, w: newSize } : r)),
-          })
-          setResizeWidth(newSize)
-        }
-      } else {
-        if (!wouldOverlapRoom(layoutData, item.item.id, item.item.x, item.item.y, item.item.w, newSize)) {
-          setLayoutData({
-            ...layoutData,
-            rooms: layoutData.rooms.map((r) => (r.id === item.item.id ? { ...r, h: newSize } : r)),
-          })
-          setResizeHeight(newSize)
-        }
-      }
-    } else if (item.type === 'desk') {
-      if (dimension === 'width') {
-        if (!wouldOverlapDesk(layoutData, item.item.id, item.item.x, item.item.y, newSize, item.item.h)) {
-          setLayoutData({
-            ...layoutData,
-            desks: layoutData.desks.map((d) => (d.id === item.item.id ? { ...d, w: newSize } : d)),
-          })
-          setResizeWidth(newSize)
-        }
-      } else {
-        if (!wouldOverlapDesk(layoutData, item.item.id, item.item.x, item.item.y, item.item.w, newSize)) {
-          setLayoutData({
-            ...layoutData,
-            desks: layoutData.desks.map((d) => (d.id === item.item.id ? { ...d, h: newSize } : d)),
-          })
-          setResizeHeight(newSize)
-        }
-      }
-    } else if (item.type === 'zone') {
-      if (dimension === 'width') {
-        if (!wouldOverlapZone(layoutData, item.item.id, item.item.x, item.item.y, newSize, item.item.h)) {
-          setLayoutData({
-            ...layoutData,
-            zones: layoutData.zones.map((z) => (z.id === item.item.id ? { ...z, w: newSize } : z)),
-          })
-          setResizeWidth(newSize)
-        }
-      } else {
-        if (!wouldOverlapZone(layoutData, item.item.id, item.item.x, item.item.y, item.item.w, newSize)) {
-          setLayoutData({
-            ...layoutData,
-            zones: layoutData.zones.map((z) => (z.id === item.item.id ? { ...z, h: newSize } : z)),
-          })
-          setResizeHeight(newSize)
-        }
-      }
-    }
-    setUnsavedChanges(true)
+    const newSize = Math.max(min, current + delta)
+    const w = dimension === 'width' ? newSize : item.item.w
+    const h = dimension === 'height' ? newSize : item.item.h
+    const overlaps =
+      item.type === 'room' ? wouldOverlapRoom(layoutData, item.item.id, item.item.x, item.item.y, w, h)
+      : item.type === 'desk' ? wouldOverlapDesk(layoutData, item.item.id, item.item.x, item.item.y, w, h)
+      : wouldOverlapZone(layoutData, item.item.id, item.item.x, item.item.y, w, h)
+    if (overlaps) return
+    const key = itemKey(item.type)
+    mutateLayout((l) => ({
+      ...l,
+      [key]: ((l[key] ?? []) as Array<{ id: string }>).map((it) =>
+        it.id === item.item.id ? { ...it, w, h } : it),
+    }))
+    if (dimension === 'width') setResizeWidth(newSize)
+    else setResizeHeight(newSize)
   }
 
   // Start assign mode from unassigned list
@@ -592,6 +673,37 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     }
   }, [layoutData, presenceMap])
 
+  // Build-mode keyboard: Esc cancels tool/assign, Ctrl+Z undo,
+  // R rotates, Delete deletes, arrows nudge the selection by 1 cell.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' || target.isContentEditable)
+      if (e.key === 'Escape') {
+        if (typing) { target?.blur(); return }
+        cancelTool()
+        return
+      }
+      if (typing) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        handleUndo()
+      } else if (e.key === 'Delete' && selectedItem) {
+        e.preventDefault()
+        handleDeleteSelected()
+      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey && selectedItem) {
+        rotateSelected()
+      } else if (selectedItem && e.key.startsWith('Arrow')) {
+        e.preventDefault()
+        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+        if (d) moveSelected(d[0], d[1])
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
   const canvasSize = layoutData ? layoutToCanvasSize(layoutData) : { width: 480, height: 320 }
   const selected = selectedItem && layoutData ? findSelectedItem(layoutData, selectedItem.id) : null
 
@@ -605,6 +717,20 @@ export function OfficeSection({ companyId }: { companyId: string }) {
       setResizeHeight(0)
     }
   }, [selected])
+
+  const building = tool !== 'select' || draggedItem?.type === 'wall' || draggedItem?.type === 'door'
+  const detectedRooms = layoutData ? detectRooms(layoutData) : []
+  // While a wall/door ghost hovers, preview the room it would enclose.
+  const previewLayout = layoutData && ghost && (tool === 'addWall' || tool === 'addWallH' || tool === 'addDoor')
+    ? {
+        ...layoutData,
+        [tool === 'addDoor' ? 'doors' : 'walls']: [
+          ...((tool === 'addDoor' ? layoutData.doors : layoutData.walls) ?? []),
+          { id: '__ghost__', ...ghost, ...TOOL_SIZES[tool] },
+        ],
+      }
+    : layoutData
+  const previewRooms = previewLayout ? detectRooms(previewLayout) : []
 
   if (loading) {
     return <div className="section-loading">{t("جاري تحميل المكتب...")}</div>
@@ -620,6 +746,9 @@ export function OfficeSection({ companyId }: { companyId: string }) {
         <h2>{t("المكتب")}</h2>
         <div className="office-header-actions">
           {unsavedChanges && <span className="unsaved-indicator">{t("⬤ تغييرات غير محفوظة")}</span>}
+          {!unsavedChanges && saveState === 'saved' && (
+            <span className="saved-indicator" role="status">✓ {t("تم حفظ التخطيط")}</span>
+          )}
           {versionConflict && (
             <div className="version-conflict">
               <span>{t("تم تحديث التخطيط من جلسة أخرى")}</span>
@@ -654,29 +783,63 @@ export function OfficeSection({ companyId }: { companyId: string }) {
               {t("ثلاثي الأبعاد")}
             </button>
           </div>
-          <button className="btn btn-primary" onClick={handleSave} disabled={!unsavedChanges}>
-            {t("حفظ")}
+          <button className="btn btn-primary" onClick={handleSave} disabled={!unsavedChanges || saveState === 'saving'}>
+            {saveState === 'saving' ? t("جاري الحفظ...") : t("حفظ")}
           </button>
         </div>
       </div>
 
       {error && <div className="error-message">{error}</div>}
 
-      {viewMode === '2d' && (
-        <div className="office-toolbar">
-          <div className="toolbar-group">
-            <button className="btn btn-secondary" onClick={handleAddRoom} disabled={editMode !== 'none'}>
-              {t("إضافة غرفة")}
+      <div className="office-toolbar">
+          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("أدوات البناء")}>
+            <span className="office-tools-label">{t("أدوات البناء")}</span>
+            {([
+              ['select', '↖', t("تحديد")],
+              ['addRoom', '▭', t("إضافة غرفة")],
+              ['addDesk', '▬', t("إضافة مكتب")],
+              ['addZone', '▨', t("إضافة منطقة")],
+              ['addWall', '┃', t("إضافة حائط")],
+              ['addWallH', '━', t("حائط أفقي")],
+              ['addDoor', '◧', t("إضافة باب")],
+            ] as Array<[Tool, string, string]>).map(([id, icon, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-tool={id}
+                className={`btn office-tool ${tool === id ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
+                aria-pressed={tool === id}
+                disabled={viewMode !== '2d'}
+                onClick={() => {
+                  if (id === 'select' || tool === id) cancelTool()
+                  else { setTool(id); setAssignState(null) }
+                }}
+              >
+                <span aria-hidden="true">{icon}</span> {label}
+              </button>
+            ))}
+            <button type="button" className="btn btn-secondary" onClick={handleUndo}
+              disabled={history.length === 0 || viewMode !== '2d'} title="Ctrl+Z">
+              <span aria-hidden="true">↩</span> {t("تراجع")}
             </button>
-            <button className="btn btn-secondary" onClick={handleAddDesk} disabled={editMode !== 'none'}>
-              {t("إضافة مكتب")}
+            <button type="button" className="btn btn-secondary" onClick={rotateSelected}
+              disabled={!selectedItem || viewMode !== '2d'} title="R">
+              <span aria-hidden="true">⟳</span> {t("تدوير")}
             </button>
-            <button className="btn btn-secondary" onClick={handleAddZone} disabled={editMode !== 'none'}>
-              {t("إضافة منطقة")}
-            </button>
-            <button className="btn btn-danger" onClick={handleDeleteSelected} disabled={!selectedItem}>
+            <button type="button" className="btn btn-danger" onClick={handleDeleteSelected}
+              disabled={!selectedItem || viewMode !== '2d'} title="Delete">
               {t("حذف المحدد")}
             </button>
+          </div>
+          <div className="office-build-hint" role="status" aria-live="polite" data-testid="build-hint">
+            {viewMode !== '2d'
+              ? t("التحرير في العرض ثنائي الأبعاد")
+              : tool === 'select'
+                ? t("اسحب المكاتب والحوائط والأبواب لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")
+                : t("حرّك المؤشر فوق المخطط واضغط للإضافة في المكان المظلّل. اضغط Esc للإلغاء أو اضغط الأداة مجددًا للإيقاف.")}
+            {building && previewRooms.length > 0 && (
+              <span className="office-build-rooms"> · {t("غرف مكتشفة: {0}", { 0: previewRooms.length })}</span>
+            )}
           </div>
           <div className="toolbar-group">
             <button className="btn btn-secondary" onClick={zoomOut} aria-label={t("تصغير")}>−</button>
@@ -684,13 +847,24 @@ export function OfficeSection({ companyId }: { companyId: string }) {
             <button className="btn btn-secondary" onClick={zoomIn} aria-label={t("تكبير")}>+</button>
             <button className="btn btn-secondary" onClick={zoomReset}>{t("إعادة تعيين")}</button>
           </div>
+          <div className="toolbar-group office-theme-controls">
+            <label>{t("لون الأرضية")}<input type="color" aria-label={t("لون الأرضية")} value={layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color} onChange={e => setThemeColor('floor_color', e.target.value)} /></label>
+            <label>{t("لون الحوائط")}<input type="color" aria-label={t("لون الحوائط")} value={layoutData?.theme?.wall_color ?? DEFAULT_THEME.wall_color} onChange={e => setThemeColor('wall_color', e.target.value)} /></label>
+            <label>{t("لون المكاتب")}<input type="color" aria-label={t("لون المكاتب")} value={layoutData?.theme?.desk_color ?? DEFAULT_THEME.desk_color} onChange={e => setThemeColor('desk_color', e.target.value)} /></label>
+            {selectedItem && (<>
+              <button className="btn btn-secondary" aria-label={t("تحريك لليسار")} onClick={() => moveSelected(-1, 0)}>←</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لليمين")} onClick={() => moveSelected(1, 0)}>→</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لأعلى")} onClick={() => moveSelected(0, -1)}>↑</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لأسفل")} onClick={() => moveSelected(0, 1)}>↓</button>
+            </>)}
+          </div>
           <div className="toolbar-group">
             {selected && (
               <>
                 <button className="btn btn-secondary" onClick={handleRenameStart}>
                   {t("إعادة تسمية")}
                 </button>
-                {renameInput && (
+                {renameInput !== null && (
                   <>
                     <input
                       type="text"
@@ -709,21 +883,20 @@ export function OfficeSection({ companyId }: { companyId: string }) {
             )}
           </div>
         </div>
-      )}
 
       <div className="office-main">
         {viewMode === '2d' && (
           <div
             ref={canvasContainerRef}
-            className="office-canvas-container"
+            className={`office-canvas-container${tool !== 'select' ? ' is-building' : ''}`}
             data-testid="office-canvas"
             onMouseDown={handlePanStart}
-            onMouseMove={handlePanMove}
-            onMouseUp={handlePanEnd}
-            onMouseLeave={handlePanEnd}
+            onMouseMove={handleCanvasMouseMove}
+            onMouseUp={endDrag}
+            onMouseLeave={() => { setGhost(null); endDrag() }}
             onTouchStart={handlePanStart}
-            onTouchMove={handlePanMove}
-            onTouchEnd={handlePanEnd}
+            onTouchMove={handleCanvasTouchMove}
+            onTouchEnd={endDrag}
             onWheel={handleWheel}
             onClick={handleCanvasClick}
           >
@@ -742,6 +915,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                   <path d={`M ${GRID_SIZE} 0 L 0 0 0 ${GRID_SIZE}`} fill="none" stroke="var(--color-border)" strokeWidth="0.5" />
                 </pattern>
               </defs>
+              <rect width={canvasSize.width} height={canvasSize.height} fill={layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color} fillOpacity={0.55} />
               <rect width={canvasSize.width} height={canvasSize.height} fill="url(#grid)" />
 
               {/* Zones (bottom layer) */}
@@ -759,10 +933,13 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                     strokeDasharray="4,4"
                     rx={6}
                   />
+                  <rect x={zone.x * GRID_SIZE + 6} y={zone.y * GRID_SIZE + 6}
+                    width={Math.max(84, zone.name.length * 10 + 20)} height={20} rx={10}
+                    fill="var(--color-bg-primary)" fillOpacity={0.9} stroke={zone.color || '#3b82f6'} strokeOpacity={0.55} />
                   <text
-                    x={zone.x * GRID_SIZE + 10}
-                    y={zone.y * GRID_SIZE + 22}
-                    fontSize={13}
+                    x={zone.x * GRID_SIZE + 15}
+                    y={zone.y * GRID_SIZE + 20}
+                    fontSize={12}
                     fill="var(--color-text-primary)"
                     fontWeight={700}
                   >
@@ -787,41 +964,72 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                 </g>
               ))}
 
+
+              {/* Department zones: colored rug + name pill around each
+                  department's seated desks (real department data/color) */}
+              {departments.map((dept) => {
+                const memberIds = new Set(allEmployees.filter(e => e.department_id === dept.id).map(e => e.id))
+                const desks = (layoutData?.desks ?? []).filter(d => d.employee_id && memberIds.has(d.employee_id))
+                if (!desks.length) return null
+                const pad = 14
+                const x0 = Math.min(...desks.map(d => d.x)) * GRID_SIZE - pad
+                const y0 = Math.min(...desks.map(d => d.y)) * GRID_SIZE - pad
+                const x1 = Math.max(...desks.map(d => d.x + d.w)) * GRID_SIZE + pad
+                const y1 = Math.max(...desks.map(d => d.y + d.h)) * GRID_SIZE + 82
+                const color = dept.color || '#64748b'
+                const labelW = Math.max(76, dept.name.length * 10 + 28)
+                return (
+                  <g key={`dept-zone-${dept.id}`} pointerEvents="none">
+                    <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={16}
+                      fill={color} fillOpacity={0.1} stroke={color} strokeOpacity={0.55}
+                      strokeWidth={1.5} strokeDasharray="6,5" />
+                    <rect x={x0 + 8} y={y1 - 24} width={labelW} height={20} rx={10}
+                      fill="var(--color-bg-primary)" fillOpacity={0.94} stroke={color} strokeOpacity={0.6} />
+                    <circle cx={x0 + 20} cy={y1 - 14} r={4.5} fill={color} />
+                    <text x={x0 + 30} y={y1 - 10} fontSize={11.5} fontWeight={700} fill="var(--color-text-primary)">{dept.name}</text>
+                  </g>
+                )
+              })}
+
             {/* Desks */}
             {layoutData?.desks.map((desk) => {
               const isSelected = selectedItem?.type === 'desk' && selectedItem.id === desk.id
               const isDragging = draggedItem?.id === desk.id
               const presence = desk.employee_id ? presenceMap.get(desk.employee_id) : null
-              const { display: labelDisplay, tooltip: labelTooltip } = truncateWithTooltip(desk.label, 12)
+              const { display: labelDisplay } = truncateWithTooltip(desk.label, 12)
               const employeeName = desk.employee_id
                 ? allEmployees.find((e) => e.id === desk.employee_id)?.name || ''
                 : ''
-              const { display: nameDisplay, tooltip: nameTooltip } = truncateWithTooltip(employeeName, 14)
+              const { display: nameDisplay } = truncateWithTooltip(employeeName, 14)
 
               return (
                 <g key={desk.id}>
                   <rect
+                    data-testid={`desk-${desk.id}`}
                     x={desk.x * GRID_SIZE}
                     y={desk.y * GRID_SIZE}
                     width={desk.w * GRID_SIZE}
                     height={desk.h * GRID_SIZE}
-                    fill={deskHasEmployee(desk) ? '#fef3c7' : 'var(--color-bg-secondary)'}
+                    fill={layoutData?.theme?.desk_color ?? DEFAULT_THEME.desk_color} fillOpacity={deskHasEmployee(desk) ? 0.55 : 0.3}
                     stroke={isSelected || isDragging ? 'var(--color-accent)' : deskHasEmployee(desk) ? '#d97706' : 'var(--color-border)'}
                     strokeWidth={isSelected || isDragging ? 2 : 1.5}
                     rx={8}
                     style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
-                    onMouseDown={(e) => handleDeskMouseDown(e, desk)}
+                    onMouseDown={(e) => startDrag(e, 'desk', desk)}
+                    onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'desk', desk)}
                   />
+                  {!desk.employee_id && (
                   <text
                     x={desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2}
-                    y={desk.y * GRID_SIZE + 15}
+                    y={desk.y * GRID_SIZE + 18}
                     textAnchor="middle"
                     fontSize={11}
-                    fill="var(--color-text-primary)"
+                    fill="var(--color-text-secondary)"
                     fontWeight={500}
                   >
                     {labelDisplay}
                   </text>
+                  )}
                   {desk.employee_id && (
                     <>
                       <DeskCharacter
@@ -837,7 +1045,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                       {/* Employee name below desk */}
                       <text
                         x={desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2}
-                        y={desk.y * GRID_SIZE + desk.h * GRID_SIZE + 20}
+                        y={desk.y * GRID_SIZE + desk.h * GRID_SIZE + 34}
                         textAnchor="middle"
                         fontSize={10}
                         fill="var(--color-text-secondary)"
@@ -847,7 +1055,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                       {/* Status text below name */}
                       <text
                         x={desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2}
-                        y={desk.y * GRID_SIZE + desk.h * GRID_SIZE + 34}
+                        y={desk.y * GRID_SIZE + desk.h * GRID_SIZE + 48}
                         textAnchor="middle"
                         fontSize={9}
                         fill={getPresenceColor(presence?.status || 'idle')}
@@ -864,30 +1072,92 @@ export function OfficeSection({ companyId }: { companyId: string }) {
             {/* Room labels on top, with pill background so characters never hide them */}
             {layoutData?.rooms.map((room) => (
               <g key={`label-${room.id}`} pointerEvents="none">
-                <rect x={room.x * GRID_SIZE + 6} y={room.y * GRID_SIZE + 6}
-                  width={Math.max(90, room.name.length * 11 + 20)} height={26} rx={13}
+                <rect x={room.x * GRID_SIZE + 6} y={room.y * GRID_SIZE + 4}
+                  width={Math.max(84, room.name.length * 10 + 20)} height={20} rx={10}
                   fill="var(--color-bg-primary)" fillOpacity={0.92} stroke="var(--color-border)" />
-                <text x={room.x * GRID_SIZE + 16} y={room.y * GRID_SIZE + 24}
-                  fontSize={13} fill="var(--color-text-primary)" fontWeight={700}>
+                <text x={room.x * GRID_SIZE + 15} y={room.y * GRID_SIZE + 18}
+                  fontSize={12} fill="var(--color-text-primary)" fontWeight={700}>
                   {room.name}
                 </text>
               </g>
             ))}
 
+            {/* Detected enclosed rooms: highlighted live while building,
+                including the room a hovered wall/door ghost would enclose */}
+            {previewRooms.map(room => (
+              <g key={`detected-${room.id}`} pointerEvents="none"
+                data-testid={building ? 'detected-room-preview' : 'detected-room'}>
+                <rect x={room.x * GRID_SIZE} y={room.y * GRID_SIZE} width={room.w * GRID_SIZE} height={room.h * GRID_SIZE}
+                  fill="#22c55e" fillOpacity={building ? 0.18 : 0.08}
+                  stroke="#22c55e" strokeWidth={building ? 2.5 : 1} strokeDasharray="3,3" rx={4} />
+                {building && (
+                  <rect x={room.x * GRID_SIZE + 6} y={room.y * GRID_SIZE + 4}
+                    width={Math.max(96, (room.name || t("غرفة مكتشفة")).length * 10 + 20)} height={20} rx={10}
+                    fill="var(--color-bg-primary)" fillOpacity={0.92} stroke="#22c55e" strokeOpacity={0.6} />
+                )}
+                <text x={room.x * GRID_SIZE + (building ? 15 : 8)} y={room.y * GRID_SIZE + (building ? 18 : 16)}
+                  fontSize={11} fontWeight={700} fill="var(--color-text-primary)">
+                  {room.name || t("غرفة مكتشفة")}
+                </text>
+              </g>
+            ))}
+            {/* Walls */}
+            {(layoutData?.walls ?? []).map(wall => (
+              <rect key={wall.id} data-testid={`wall-${wall.id}`} x={wall.x * GRID_SIZE} y={wall.y * GRID_SIZE}
+                width={wall.w * GRID_SIZE} height={wall.h * GRID_SIZE}
+                fill={layoutData?.theme?.wall_color ?? DEFAULT_THEME.wall_color}
+                stroke={selectedItem?.type === 'wall' && selectedItem.id === wall.id ? 'var(--color-accent)' : '#475569'}
+                strokeWidth={selectedItem?.type === 'wall' && selectedItem.id === wall.id ? 3 : 1.5} rx={3}
+                style={{ cursor: draggedItem?.id === wall.id ? 'grabbing' : 'grab' }}
+                onMouseDown={(e) => startDrag(e, 'wall', wall)}
+                onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'wall', wall)} />
+            ))}
+            {/* Doors: opening with swing arc */}
+            {(layoutData?.doors ?? []).map(door => (
+              <g key={door.id} data-testid={`door-${door.id}`}
+                style={{ cursor: draggedItem?.id === door.id ? 'grabbing' : 'grab' }}
+                onMouseDown={(e) => startDrag(e, 'door', door)}
+                onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'door', door)}>
+                <rect x={door.x * GRID_SIZE} y={door.y * GRID_SIZE} width={door.w * GRID_SIZE} height={door.h * GRID_SIZE}
+                  fill="var(--color-bg-primary)" stroke={selectedItem?.type === 'door' && selectedItem.id === door.id ? 'var(--color-accent)' : '#b45309'}
+                  strokeWidth={2} strokeDasharray="4,2" />
+                <path d={`M ${door.x * GRID_SIZE} ${door.y * GRID_SIZE + door.h * GRID_SIZE} A ${door.h * GRID_SIZE} ${door.h * GRID_SIZE} 0 0 1 ${door.x * GRID_SIZE + door.h * GRID_SIZE} ${door.y * GRID_SIZE}`}
+                  fill="none" stroke="#b45309" strokeWidth={1.2} />
+              </g>
+            ))}
+
             {/* Drag preview */}
-            {draggedItem && layoutData && (
-              <rect
-                x={(layoutData.desks.find(d => d.id === draggedItem.id)?.x ?? 0) * GRID_SIZE}
-                y={(layoutData.desks.find(d => d.id === draggedItem.id)?.y ?? 0) * GRID_SIZE}
-                width={(layoutData.desks.find(d => d.id === draggedItem.id)?.w ?? 0) * GRID_SIZE || 80}
-                height={(layoutData.desks.find(d => d.id === draggedItem.id)?.h ?? 0) * GRID_SIZE || 60}
-                fill="var(--color-accent)"
-                fillOpacity={0.2}
-                stroke="var(--color-accent)"
-                strokeWidth={2}
-                strokeDasharray="4,4"
-                pointerEvents="none"
-              />
+            {draggedItem && layoutData && (() => {
+              const key = draggedItem.type === 'desk' ? 'desks' : draggedItem.type === 'wall' ? 'walls' : 'doors'
+              const item = (layoutData[key] ?? []).find((i) => i.id === draggedItem.id)
+              if (!item) return null
+              return (
+                <rect
+                  x={item.x * GRID_SIZE} y={item.y * GRID_SIZE}
+                  width={item.w * GRID_SIZE} height={item.h * GRID_SIZE}
+                  fill="var(--color-accent)" fillOpacity={0.2}
+                  stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="4,4"
+                  pointerEvents="none"
+                />
+              )
+            })()}
+
+            {/* Ghost preview following the cursor while an add tool is active */}
+            {tool !== 'select' && ghost && (
+              <g pointerEvents="none">
+                <rect
+                  data-testid="build-ghost"
+                  x={ghost.x * GRID_SIZE} y={ghost.y * GRID_SIZE}
+                  width={TOOL_SIZES[tool].w * GRID_SIZE} height={TOOL_SIZES[tool].h * GRID_SIZE}
+                  fill="var(--color-accent)" fillOpacity={0.25}
+                  stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="5,3" rx={4}
+                />
+                <text
+                  x={ghost.x * GRID_SIZE + (TOOL_SIZES[tool].w * GRID_SIZE) / 2}
+                  y={ghost.y * GRID_SIZE + (TOOL_SIZES[tool].h * GRID_SIZE) / 2 + 5}
+                  textAnchor="middle" fontSize={16} fontWeight={700} fill="var(--color-accent)"
+                >+</text>
+              </g>
             )}
           </svg>
         </div>
@@ -895,11 +1165,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
 
       {viewMode === '3d' && layoutData && (
         <div className="office-3d-wrapper" data-testid="office-3d-container">
-          {viewMode === '3d' && (
-            <div style={{ marginBottom: '8px', padding: '8px 12px', backgroundColor: 'var(--color-bg-secondary)', borderRadius: 'var(--border-radius)', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-              {t("التحرير في العرض ثنائي الأبعاد")}
-            </div>
-          )}
+          {/* "Editing happens in 2D" note lives in the build hint above. */}
           <Suspense fallback={<div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-secondary)' }}>{t("جاري تحميل العرض ثلاثي الأبعاد...")}</div>}>
             <Office3DView
               layout={layoutData}
@@ -914,6 +1180,37 @@ export function OfficeSection({ companyId }: { companyId: string }) {
 
         {/* Right sidebar: Unassigned employees + Detail panel */}
         <div className="office-sidebar">
+          <div className="sidebar-section detected-rooms-panel">
+            <h3>{t("الغرف المكتشفة")}</h3>
+            {layoutData && detectedRooms.length === 0 && (
+              <p className="empty-state">{t("ابنِ حوائط حول مكاتب وسيكتشف المشروع الغرفة تلقائيًا.")}</p>
+            )}
+            {detectedRooms.map((room, idx) => {
+              const occupants = room.desks.filter(d => d.employee_id)
+                .map(d => allEmployees.find(e => e.id === d.employee_id)).filter(Boolean) as EmployeePublic[]
+              const rankOrder = ['ceo', 'department_head', 'team_lead', 'senior', 'member', 'intern']
+              const head = occupants.find(e => e.id === room.headEmployeeId)
+                ?? [...occupants].sort((a, b) => rankOrder.indexOf(a.rank) - rankOrder.indexOf(b.rank))[0]
+              const working = occupants.filter(e => presenceMap.get(e.id)?.status === 'working')
+              return (
+                <div key={room.id} className="detected-room-card">
+                  <input type="text" aria-label={t("اسم الغرفة")} placeholder={`${t("غرفة مكتشفة")} ${idx + 1}`}
+                    defaultValue={room.name} key={`${room.id}-${room.name}`}
+                    onBlur={e => nameDetectedRoom(room, e.target.value, room.headEmployeeId)} />
+                  <p>{t("من فيها")}: {occupants.length ? occupants.map(e => e.name).join('، ') : t("لا أحد بعد")}</p>
+                  <p>{t("يعمل الآن")}: {working.length ? working.map(e => e.name).join('، ') : '0'}</p>
+                  <p>{t("المسؤول")}: {head ? head.name : t("لا أحد بعد")}</p>
+                  {occupants.length > 0 && (
+                    <select aria-label={t("المسؤول")} value={room.headEmployeeId ?? head?.id ?? ''}
+                      onChange={e => nameDetectedRoom(room, room.name, e.target.value)}>
+                      {occupants.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                    </select>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
           <div className="sidebar-section">
             <h3>{t("موظفون غير معينين (")}{unassignedEmployees.length})</h3>
             {assignState && (
@@ -1198,17 +1495,17 @@ export function OfficeSection({ companyId }: { companyId: string }) {
               <div className="property-row">
                 <label>{t("العرض:")}</label>
                 <div className="stepper">
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', -GRID_SIZE)}>−</button>
+                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', -1)}>−</button>
                   <input type="number" value={resizeWidth} onChange={(e) => setResizeWidth(parseInt(e.target.value) || 0)} />
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', GRID_SIZE)}>+</button>
+                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', 1)}>+</button>
                 </div>
               </div>
               <div className="property-row">
                 <label>{t("الارتفاع:")}</label>
                 <div className="stepper">
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', -GRID_SIZE)}>−</button>
+                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', -1)}>−</button>
                   <input type="number" value={resizeHeight} onChange={(e) => setResizeHeight(parseInt(e.target.value) || 0)} />
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', GRID_SIZE)}>+</button>
+                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', 1)}>+</button>
                 </div>
               </div>
             </div>
@@ -1219,7 +1516,3 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   )
 }
 
-// Helper for clamping
-function clampToGrid(value: number): number {
-  return Math.round(value / GRID_SIZE) * GRID_SIZE
-}

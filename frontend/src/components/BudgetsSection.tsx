@@ -34,13 +34,13 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
       {budget && (
         <div style={{ display: 'grid', gap: 16 }}>
           <div className="card" style={{ padding: 16 }}>
-            <p>{t("الميزانية الشهرية:")}{budget.monthly_budget_usd != null ? `$${budget.monthly_budget_usd}` : t("غير محددة")}</p>
-            <p>{t("المصروف هذا الشهر: $")}{budget.current_month_costs_usd.toFixed(4)}</p>
-            <p>{t("إجمالي المصروف: $")}{budget.total_costs_usd.toFixed(4)}</p>
+            <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${budget.monthly_budget_usd}</bdi> : <span>{t("غير محددة")}</span>}</div>
+            <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(4)}</bdi></div>
+            <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${budget.total_costs_usd.toFixed(4)}</bdi></div>
             <div style={{ height: 14, background: '#e5e7eb', borderRadius: 7, overflow: 'hidden', marginTop: 12 }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#dc2626' : '#2563eb' }} />
             </div>
-            <p style={{ marginTop: 8 }}>{pct.toFixed(1)}{t("٪ من الميزانية")}</p>
+            <p style={{ marginTop: 8 }}><bdi dir="ltr">{pct.toFixed(1)}%</bdi> {t("من الميزانية")}</p>
           </div>
           <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
             <input type="number" min="0" step="0.01" placeholder={t("ميزانية شهرية بالدولار")}
@@ -52,7 +52,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
             {taskCosts.length === 0 && <p>{t("لا توجد تكاليف مسجلة بعد.")}</p>}
             {taskCosts.map((t, i) => (
               <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
-                <span>{t.title}</span><span>${t.cost.toFixed(4)}</span>
+                <span>{t.title}</span><bdi dir="ltr" className="money">${t.cost.toFixed(4)}</bdi>
               </div>
             ))}
           </div>

@@ -1,7 +1,11 @@
-import type { OfficeLayoutData, DeskItem, RoomItem, ZoneItem, PresenceItem } from '../../api/office'
+import { DEFAULT_THEME, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme } from '../../api/office'
+import { detectRooms } from './rooms'
 export type { OfficeLayoutData }
 
-export const WORLD_SCALE = 1
+/** Metres per layout grid unit. A 3x2 desk is 1.26x0.84 m — sized to a
+ * monitor+keyboard+mouse — and the 22x14 starter room is a cozy 9.2x5.9 m
+ * instead of a 28 m hall with tiny characters. */
+export const WORLD_SCALE = 0.42
 
 export interface WorldRect {
   centerX: number
@@ -29,20 +33,23 @@ export interface QualitySettings {
   shadows: boolean
   labelDistance: number
   antialias: boolean
+  /** Render-loop cap: animations are delta-timed, so capping saves
+   *  GPU/battery on modest hardware without slowing motion. */
+  fpsCap: number
 }
 
 export const QUALITY_PRESETS: Record<QualityPreset, QualitySettings> = {
-  low: { pixelRatioCap: 1, shadows: false, labelDistance: 70, antialias: false },
-  medium: { pixelRatioCap: 1.5, shadows: true, labelDistance: 90, antialias: true },
-  high: { pixelRatioCap: 2, shadows: true, labelDistance: 120, antialias: true },
+  low: { pixelRatioCap: 1, shadows: false, labelDistance: 14, antialias: false, fpsCap: 30 },
+  medium: { pixelRatioCap: 1.5, shadows: true, labelDistance: 20, antialias: true, fpsCap: 45 },
+  high: { pixelRatioCap: 2, shadows: true, labelDistance: 28, antialias: true, fpsCap: 60 },
 }
 
 export function gridRectToWorld(rect: { x: number; y: number; w: number; h: number }): WorldRect {
   return {
-    centerX: rect.x + rect.w / 2,
-    centerZ: rect.y + rect.h / 2,
-    width: rect.w,
-    depth: rect.h,
+    centerX: (rect.x + rect.w / 2) * WORLD_SCALE,
+    centerZ: (rect.y + rect.h / 2) * WORLD_SCALE,
+    width: rect.w * WORLD_SCALE,
+    depth: rect.h * WORLD_SCALE,
   }
 }
 
@@ -52,10 +59,10 @@ export function layoutBounds(layout: OfficeLayoutData): LayoutBounds {
   let maxX = -Infinity
   let maxZ = -Infinity
 
-  const items = [...layout.rooms, ...layout.desks, ...layout.zones]
+  const items = [...layout.rooms, ...layout.desks, ...layout.zones, ...(layout.walls ?? [])]
 
   if (items.length === 0) {
-    return { width: 24, depth: 16, centerX: 12, centerZ: 8 }
+    return { width: 10, depth: 7, centerX: 5, centerZ: 3.5 }
   }
 
   for (const item of items) {
@@ -65,21 +72,22 @@ export function layoutBounds(layout: OfficeLayoutData): LayoutBounds {
     maxZ = Math.max(maxZ, item.y + item.h)
   }
 
-  const width = Math.max(maxX - minX, 24)
-  const depth = Math.max(maxZ - minZ, 16)
+  const width = Math.max((maxX - minX) * WORLD_SCALE, 6)
+  const depth = Math.max((maxZ - minZ) * WORLD_SCALE, 4.5)
 
   return {
     width,
     depth,
-    centerX: minX + width / 2,
-    centerZ: minZ + depth / 2,
+    centerX: (minX + (maxX - minX) / 2) * WORLD_SCALE,
+    centerZ: (minZ + (maxZ - minZ) / 2) * WORLD_SCALE,
   }
 }
 
 export function deskAvatarPosition(desk: DeskItem): AvatarPosition {
+  // Seated right at the desk edge, hands over the keyboard.
   return {
-    x: desk.x + desk.w / 2,
-    z: desk.y + desk.h + 0.9,
+    x: (desk.x + desk.w / 2) * WORLD_SCALE,
+    z: (desk.y + desk.h) * WORLD_SCALE + 0.32,
   }
 }
 
@@ -219,11 +227,18 @@ export interface SceneAvatar {
   color: string
 }
 
+export interface SceneWall { id: string; centerX: number; centerZ: number; width: number; depth: number }
+export interface SceneDetectedRoom { id: string; name: string; centerX: number; centerZ: number; width: number; depth: number }
+
 export interface SceneState {
   rooms: SceneRoom[]
   zones: SceneZone[]
   desks: SceneDesk[]
   avatars: SceneAvatar[]
+  theme?: OfficeTheme
+  walls?: SceneWall[]
+  doors?: SceneWall[]
+  detectedRooms?: SceneDetectedRoom[]
 }
 
 export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<string, PresenceItem>): SceneState {
@@ -295,5 +310,15 @@ export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<strin
     })
   }
 
-  return { rooms, zones, desks, avatars }
+  const seg = (w: { id: string; x: number; y: number; w: number; h: number }): SceneWall => {
+    const world = gridRectToWorld(w)
+    return { id: w.id, centerX: world.centerX, centerZ: world.centerZ, width: world.width, depth: world.depth }
+  }
+  return {
+    rooms, zones, desks, avatars,
+    theme: { ...DEFAULT_THEME, ...(layout.theme ?? {}) },
+    walls: (layout.walls ?? []).map(seg),
+    doors: (layout.doors ?? []).map(seg),
+    detectedRooms: detectRooms(layout).map(r => ({ ...seg(r), name: r.name })),
+  }
 }

@@ -2,17 +2,21 @@ import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import './App.css'
 import { LoginPage } from './pages/LoginPage'
 import { CompaniesSection } from './components/CompaniesSection'
-import { ProvidersSection } from './components/ProvidersSection'
-import { EmployeesSection } from './components/EmployeesSection'
-import { TasksSection } from './components/TasksSection'
-import { ApprovalsSection } from './components/ApprovalsSection'
-import { BudgetsSection } from './components/BudgetsSection'
-import { ToolsSection } from './components/ToolsSection'
-import { MemorySection } from './components/MemorySection'
-import { TeamSection } from './components/TeamSection'
-import { AdminBoardSection } from './components/AdminBoardSection'
-import { DashboardSection } from './components/DashboardSection'
-import { PairPhoneSection } from './components/PairPhoneSection'
+import { PresenceStrip } from './components/PresenceStrip'
+// Every section except the first post-login view (Companies) is code-split:
+// the initial bundle carries only the shell + login + companies, each other
+// section loads on first navigation (all render inside <Suspense> below).
+const ProvidersSection = lazy(() => import('./components/ProvidersSection').then(m => ({ default: m.ProvidersSection })))
+const EmployeesSection = lazy(() => import('./components/EmployeesSection').then(m => ({ default: m.EmployeesSection })))
+const TasksSection = lazy(() => import('./components/TasksSection').then(m => ({ default: m.TasksSection })))
+const ApprovalsSection = lazy(() => import('./components/ApprovalsSection').then(m => ({ default: m.ApprovalsSection })))
+const BudgetsSection = lazy(() => import('./components/BudgetsSection').then(m => ({ default: m.BudgetsSection })))
+const ToolsSection = lazy(() => import('./components/ToolsSection').then(m => ({ default: m.ToolsSection })))
+const MemorySection = lazy(() => import('./components/MemorySection').then(m => ({ default: m.MemorySection })))
+const TeamSection = lazy(() => import('./components/TeamSection').then(m => ({ default: m.TeamSection })))
+const AdminBoardSection = lazy(() => import('./components/AdminBoardSection').then(m => ({ default: m.AdminBoardSection })))
+const DashboardSection = lazy(() => import('./components/DashboardSection').then(m => ({ default: m.DashboardSection })))
+const PairPhoneSection = lazy(() => import('./components/PairPhoneSection').then(m => ({ default: m.PairPhoneSection })))
 const OfficeSection = lazy(() => import('./components/OfficeSection').then(m => ({ default: m.OfficeSection })))
 const SkillsSection = lazy(() => import('./components/SkillsSection').then(m => ({ default: m.SkillsSection })))
 const BoardsSection = lazy(() => import('./components/BoardsSection').then(m => ({ default: m.BoardsSection })))
@@ -505,6 +509,10 @@ function App() {
           <div className="error-message">
             <span>{error}</span>
           </div>
+        )}
+
+        {currentCompanyId && view !== 'office' && (
+          <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
         )}
 
         {view === 'dashboard' && currentCompanyId && (

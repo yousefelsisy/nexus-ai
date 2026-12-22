@@ -201,7 +201,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     expect(screen.getByText('Carol')).toBeInTheDocument()
   })
 
-  it('toolbar edit buttons are hidden in 3D mode', async () => {
+  it('customization toolbar stays available in 3D mode', async () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
@@ -219,8 +219,9 @@ describe('OfficeSection - 3D View Toggle', () => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    // In 3D mode, the toolbar with edit buttons should be hidden (since 2D toolbar is conditionally rendered)
-    expect(screen.queryByText('إضافة غرفة')).not.toBeInTheDocument()
+    // Walls/doors/colors editor works from either view and reflects in both.
+    expect(screen.getByText('إضافة حائط')).toBeInTheDocument()
+    expect(screen.getByText('إضافة باب')).toBeInTheDocument()
   })
 
   it('clicking on unassigned employee in 3D mode does not start assign mode', async () => {

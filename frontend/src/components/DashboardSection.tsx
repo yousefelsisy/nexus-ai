@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { listEmployees } from '../api/employees'
 import { listTasks, TaskPublic } from '../api/tasks'
-import { listApprovals } from '../api/approvals'
+import { getOfficePresence } from '../api/office'
 import { adminBoard } from '../api/skills'
 import { getCompanyBudget } from '../api/budgets'
 import { t, tDynamic, formatDate } from '../i18n'
@@ -12,13 +12,13 @@ import { listProviders } from '../api/providers'
 export function DashboardSection({ companyId, onNavigate }: { companyId: string; onNavigate: (v: string) => void }) {
   const [stats, setStats] = useState<{ employees: number; hasCeo: boolean; hasProvider: boolean; tasks: TaskPublic[]; approvals: number; admin: number; spent: number | null } | null>(null)
   useEffect(() => {
-    Promise.allSettled([listEmployees(companyId), listTasks(companyId), listApprovals(companyId), adminBoard(), getCompanyBudget(companyId), listProviders()])
+    Promise.allSettled([listEmployees(companyId), listTasks(companyId), getOfficePresence(companyId), adminBoard(), getCompanyBudget(companyId), listProviders()])
       .then(([e, tk, a, ab, b, pr]) => setStats({
         hasCeo: e.status === 'fulfilled' && e.value.some((x: any) => x.rank === 'ceo'),
         hasProvider: pr.status === 'fulfilled' && pr.value.length > 0,
         employees: e.status === 'fulfilled' ? e.value.length : 0,
         tasks: tk.status === 'fulfilled' ? tk.value : [],
-        approvals: a.status === 'fulfilled' ? a.value.filter((x: any) => x.status === 'pending').length : 0,
+        approvals: a.status === 'fulfilled' ? (a.value.summary?.pending_approvals ?? a.value.employees.filter(x => x.status === 'waiting_approval').length) : 0,
         admin: ab.status === 'fulfilled' ? ab.value.count : 0,
         spent: b.status === 'fulfilled' ? (b.value.current_month_costs_usd ?? null) : null,
       }))

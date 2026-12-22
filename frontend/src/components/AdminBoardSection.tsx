@@ -3,6 +3,7 @@ import { friendlyError } from '../shared/errors'
 import { notify } from './Toasts'
 import { adminBoard, adminAction } from '../api/skills'
 import {t, tDynamic } from '../i18n'
+import { EmptyState } from './uiStates'
 const KIND: Record<string,string> = { approval:"موافقة", proposal:"اقتراح", hiring:"توظيف", task_blocked:"مهمة متوقفة" }
 export function AdminBoardSection({ companyId }: { companyId: string }) {
   const [items, setItems] = useState<any[]>([])
@@ -38,7 +39,7 @@ export function AdminBoardSection({ companyId }: { companyId: string }) {
             </div>
           </div>
         ))}
-        {!items.length && <p>{t("لا شيء يحتاج ردك الآن. 🎉")}</p>}
+        {!items.length && <EmptyState title={t("لا شيء يحتاج ردك الآن. 🎉")} hint={t("الموافقات والاقتراحات وطلبات التوظيف والمهام المتوقفة ستظهر هنا عندما تحتاج قرارك.")} />}
       </div>
     </div>
   )

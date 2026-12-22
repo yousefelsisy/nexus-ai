@@ -1,20 +1,30 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import * as THREE from 'three'
-import { buildOfficeScene, updatePresenceColors } from './scene'
+import { buildOfficeScene, updatePresenceColors, updateAvatarAnimations, type CharacterTemplate } from './scene'
 import type { SceneState, SceneRoom, SceneZone, SceneDesk, SceneAvatar, QualityPreset } from '../layoutBridge'
 
 const mockCanvas = document.createElement('canvas')
 Object.defineProperty(mockCanvas, 'getContext', {
   value: vi.fn(() => ({
     fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    globalAlpha: 1,
     font: '',
     direction: '',
     textAlign: '',
     textBaseline: '',
     fillText: vi.fn(),
+    fillRect: vi.fn(),
     beginPath: vi.fn(),
     roundRect: vi.fn(),
     fill: vi.fn(),
+    stroke: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    bezierCurveTo: vi.fn(),
+    arc: vi.fn(),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     measureText: vi.fn(() => ({ width: 100 })),
   })),
   writable: true,
@@ -158,11 +168,8 @@ describe('buildOfficeScene', () => {
       expect(hasTop).toBe(true)
       expect(hasLegs).toBe(true)
       const deskId = desk.name.replace('desk-', '')
-      if (deskId === 'desk-1' || deskId === 'desk-2' || deskId === 'desk-4') {
-        expect(hasMonitor).toBe(true)
-      } else {
-        expect(hasMonitor).toBe(false)
-      }
+      // Every small desk carries screen+keyboard+mouse now.
+      expect(hasMonitor).toBe(true)
     }
   })
 
@@ -314,7 +321,7 @@ describe('edge cases', () => {
     result.dispose()
   })
 
-  it('handles unassigned desks without monitors', () => {
+  it('unassigned desks still carry screen and keyboard', () => {
     const state = createSampleSceneState()
     state.desks.push({ id: 'desk-5', label: 'Empty', centerX: 20, centerZ: 12, width: 1.6, depth: 1.2, roomId: 'room-1', employeeId: null })
     const result = buildOfficeScene(state, 'medium')
@@ -322,7 +329,61 @@ describe('edge cases', () => {
     expect(desk5).toBeDefined()
     const meshes = Array.from(desk5!.children).filter((c) => c instanceof THREE.Mesh)
     const hasMonitor = meshes.some((m) => m.position.y > 0.9)
-    expect(hasMonitor).toBe(false)
+    expect(hasMonitor).toBe(true)
     result.dispose()
+  })
+})
+
+describe('GLB character template', () => {
+  function fakeTemplate(): CharacterTemplate {
+    const root = new THREE.Group()
+    const hips = new THREE.Bone()
+    hips.name = 'hips'
+    const shirt = new THREE.MeshStandardMaterial({ color: '#000000' })
+    shirt.name = 'Shirt'
+    const mesh = new THREE.SkinnedMesh(new THREE.SphereGeometry(0.3, 8, 6), shirt)
+    mesh.add(hips)
+    mesh.bind(new THREE.Skeleton([hips]))
+    root.add(mesh)
+    const track = new THREE.VectorKeyframeTrack('hips.position', [0, 1], [0, 0, 0, 0, 0.1, 0])
+    return {
+      scene: root,
+      animations: [new THREE.AnimationClip('idle', 1, [track]), new THREE.AnimationClip('typing', 1, [track])],
+    }
+  }
+
+  it('clones a skinned, tinted character per employee and animates it', () => {
+    const state = createSampleSceneState()
+    const template = fakeTemplate()
+    const result = buildOfficeScene(state, 'low', template)
+    expect(result.avatarMeshes.size).toBe(3)
+    for (const avatar of result.avatarMeshes.values()) {
+      let skinned = 0
+      avatar.traverse((child) => {
+        if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+          skinned++
+          const mat = (child as THREE.SkinnedMesh).material as THREE.MeshLambertMaterial
+          expect(mat.name).toBe('Shirt')
+          expect(mat.color.getHexString()).not.toBe('000000') // tinted per employee
+        }
+      })
+      expect(skinned).toBe(1)
+    }
+    // Status-driven clip switching must not throw (wave clip absent here).
+    expect(() => updateAvatarAnimations(0.016, state)).not.toThrow()
+    const waiting: SceneState = {
+      ...state,
+      avatars: state.avatars.map((a) => ({ ...a, status: 'waiting_approval' as const })),
+    }
+    expect(() => updateAvatarAnimations(0.016, waiting)).not.toThrow()
+    result.dispose()
+    // Shared template geometry survives avatar disposal.
+    let templateGeometryAlive = false
+    template.scene.traverse((child) => {
+      if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+        templateGeometryAlive = !!(child as THREE.SkinnedMesh).geometry.attributes.position
+      }
+    })
+    expect(templateGeometryAlive).toBe(true)
   })
 })

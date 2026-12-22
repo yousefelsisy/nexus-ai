@@ -145,3 +145,6 @@ coverage/
 settings.json
 *.db-journal
 *.sqlite-journal
+
+# Blender backup files
+*.blend1

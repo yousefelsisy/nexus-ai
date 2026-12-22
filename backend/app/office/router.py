@@ -22,6 +22,7 @@ from app.errors import (
     NotFoundError,
     ValidationError,
 )
+from app.models.approval_request import ApprovalRequest
 from app.models.employee import Employee
 from app.models.office_layout import OfficeLayout
 from app.models.task import Task, TaskStatus
@@ -75,6 +76,9 @@ class PresenceResponse(BaseModel):
 
     employees: list[PresenceItem]
     unassigned_employees: list[dict]
+    # Single source for strip/dashboard counters: pending_approvals is the
+    # exact pending ApprovalRequest count the dashboard card shows.
+    summary: dict = {}
 
 
 class LayoutWithPresenceResponse(BaseModel):
@@ -97,6 +101,7 @@ async def get_or_create_layout(session, company_id: str, owner_user_id: str) -> 
         layout = OfficeLayout(
             company_id=company_id,
             owner_user_id=owner_user_id,
+            schema_version=2,
             layout=get_default_starter_layout(),
         )
         session.add(layout)
@@ -379,24 +384,13 @@ async def get_office_presence(
         except ValueError:
             layout_data = OfficeLayoutData()
 
-        # Get recent task for each employee
+        pending_tasks, pending_count = await pending_approval_task_ids(session, company_id)
+        # Newest non-terminal task per employee, one query for the company
+        active_tasks = await _active_tasks_by_employee(session, company_id)
         employee_presences = []
         for emp in employees:
-            # Find active task
-            task_stmt = (
-                select(Task)
-                .where(Task.employee_id == emp.id, Task.company_id == company_id)
-                .order_by(Task.updated_at.desc())
-            )
-
-            tasks = (await session.execute(task_stmt)).scalars().all()
-            active_task = None
-            task_status = None
-            for t in tasks:
-                if t.status not in ("completed", "failed", "cancelled"):
-                    active_task = t
-                    task_status = t.status
-                    break
+            active_task = active_tasks.get(emp.id)
+            task_status = active_task.status if active_task else None
 
             if task_status is None and emp.status not in ("archived", "inactive"):
                 presence_status, status_text = "idle", "متاح"
@@ -404,6 +398,11 @@ async def get_office_presence(
                 presence_status, status_text = get_presence_status_from_task(
                     task_status or TaskStatus.DRAFT.value, emp.status
                 )
+                if presence_status == "waiting_approval" and (not active_task or active_task.id not in pending_tasks):
+                    # Stale task state with no pending approval record: the
+                    # dashboard counts approvals, so presence must not claim
+                    # "waiting on you" either (single source of truth).
+                    presence_status, status_text = "idle", "متاح"
 
             current_task_info = None
             if active_task and task_status not in ("idle", "completed", "failed", "cancelled"):
@@ -441,15 +440,15 @@ async def get_office_presence(
             if emp.id not in assigned_emp_ids
         ]
 
-        # Get model names for employees
-        for emp in employees:
-            for p in employee_presences:
-                if p.employee_id == emp.id:
-                    p.model_name = emp.provider_model_id if emp.provider_model_id else None
 
     return PresenceResponse(
         employees=employee_presences,
         unassigned_employees=unassigned,
+        summary={
+            "pending_approvals": pending_count,
+            "waiting_approval_employees": sum(1 for e in employee_presences if e.status == "waiting_approval"),
+            "working": sum(1 for e in employee_presences if e.status == "working"),
+        },
     )
 
 
@@ -464,6 +463,36 @@ PresenceStatusValues: dict[str, str] = {
 }
 
 
+async def _active_tasks_by_employee(session, company_id: str) -> dict:
+    """employee_id -> newest non-terminal Task, in ONE query.
+
+    Presence used to run a query per employee fetching all of their tasks;
+    this scans the company's tasks newest-first once and keeps the first
+    (newest) non-terminal task seen per employee.
+    """
+    stmt = (
+        select(Task)
+        .where(Task.company_id == company_id, Task.employee_id.is_not(None))
+        .order_by(Task.updated_at.desc())
+    )
+    active: dict = {}
+    for task in (await session.execute(stmt)).scalars().all():
+        if task.employee_id not in active and task.status not in (
+            "completed", "failed", "cancelled",
+        ):
+            active[task.employee_id] = task
+    return active
+
+async def pending_approval_task_ids(session, company_id: str) -> tuple[set[str], int]:
+    rows = (await session.execute(
+        select(ApprovalRequest.task_id).where(
+            ApprovalRequest.company_id == company_id,
+            ApprovalRequest.status == "pending",
+        )
+    )).scalars().all()
+    return {r for r in rows if r}, len(rows)
+
+
 async def build_presence_snapshot(company_id: str, user: User) -> dict:
     """Build presence snapshot data for SSE initial event."""
     async with db.async_session_factory() as session:
@@ -472,21 +501,12 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
         emp_stmt = select(Employee).where(Employee.company_id == company_id)
         employees = (await session.execute(emp_stmt)).scalars().all()
 
+        pending_tasks, _pending_count = await pending_approval_task_ids(session, company_id)
+        active_tasks = await _active_tasks_by_employee(session, company_id)
         presence_data = []
         for emp in employees:
-            task_stmt = (
-                select(Task)
-                .where(Task.employee_id == emp.id, Task.company_id == company_id)
-                .order_by(Task.updated_at.desc())
-            )
-            tasks = (await session.execute(task_stmt)).scalars().all()
-            active_task = None
-            task_status = None
-            for t in tasks:
-                if t.status not in ("completed", "failed", "cancelled"):
-                    active_task = t
-                    task_status = t.status
-                    break
+            active_task = active_tasks.get(emp.id)
+            task_status = active_task.status if active_task else None
 
             if task_status is None and emp.status not in ("archived", "inactive"):
                 presence_status, status_text = "idle", "متاح"
@@ -494,6 +514,11 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
                 presence_status, status_text = get_presence_status_from_task(
                     task_status or TaskStatus.DRAFT.value, emp.status
                 )
+                if presence_status == "waiting_approval" and (not active_task or active_task.id not in pending_tasks):
+                    # Stale task state with no pending approval record: the
+                    # dashboard counts approvals, so presence must not claim
+                    # "waiting on you" either (single source of truth).
+                    presence_status, status_text = "idle", "متاح"
 
             current_task = None
             if active_task and task_status not in ("idle", "completed", "failed", "cancelled"):

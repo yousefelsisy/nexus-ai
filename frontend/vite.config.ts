@@ -14,5 +14,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // three.js only changes when the dependency does: a stable vendor
+        // chunk stays in the browser cache (immutable, see backend) across
+        // app releases instead of re-downloading with every office tweak.
+        manualChunks(id) {
+          if (id.includes('node_modules/three/')) return 'three'
+          return undefined
+        },
+      },
+    },
   },
 })

@@ -16,6 +16,8 @@ def _scrubbed_env() -> dict:
 import httpx
 from pydantic import BaseModel
 
+from app.version import APP_VERSION
+
 
 class McpInitializeRequest(BaseModel):
     """MCP initialize request."""
@@ -76,7 +78,7 @@ class StdioMcpSession:
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "clientInfo": {"name": "nexus-ai", "version": "0.1.0"},
+                "clientInfo": {"name": "nexus-ai", "version": APP_VERSION},
             },
         }
 
@@ -229,7 +231,7 @@ class HttpMcpSession:
                     "params": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}},
-                        "clientInfo": {"name": "nexus-ai", "version": "0.1.0"},
+                        "clientInfo": {"name": "nexus-ai", "version": APP_VERSION},
                     },
                     "id": 1,
                 },

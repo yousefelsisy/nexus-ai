@@ -303,7 +303,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                             ))}
                           </select>
                         ) : (
-                          <span className="status-badge" style={{ backgroundColor: getRoleColor(currentRole) }}>
+                          <span className="status-badge" style={{ backgroundColor: getRoleColor(currentRole), color: '#fff' }}>
                             {ROLE_LABELS[currentRole] ? t(ROLE_LABELS[currentRole]) : currentRole}
                           </span>
                         )}

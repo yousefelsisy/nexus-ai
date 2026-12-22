@@ -244,11 +244,10 @@ async def probe_provider(provider_id: str, user: User = Depends(get_current_user
     if not provider:
         raise NotFoundError("Provider not found")
 
-    if not provider.secret_ref:
-        raise ValidationError("Provider has no secret configured")
-
-    secret_value = retrieve_secret(provider.secret_ref)
-    if not secret_value:
+    # Secret is optional: keyless local providers (e.g. Ollama) can be
+    # probed without one, matching the adapter (secret=None).
+    secret_value = retrieve_secret(provider.secret_ref) if provider.secret_ref else None
+    if provider.secret_ref and not secret_value:
         raise ValidationError("Failed to retrieve provider secret")
 
     from app.adapters.openai import OpenAIAdapter, OpenAIConfig

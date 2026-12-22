@@ -59,10 +59,9 @@ class TestOfficeLayout:
         data = resp.json()
         assert data["company_id"] == company_id
         assert data["version"] == 1
-        assert data["schema_version"] == 1
-        # Layout should be valid JSON
+        assert data["schema_version"] == 2
         layout = json.loads(data["layout"])
-        assert layout["schema_version"] == 1
+        assert layout["schema_version"] == 2
         assert len(layout["rooms"]) == 1
         assert len(layout["desks"]) == 7
         assert len(layout["zones"]) == 2
@@ -98,7 +97,7 @@ class TestOfficeLayout:
         assert put_resp.status_code == 200
         data = put_resp.json()
         assert data["version"] == initial_version + 1
-        assert data["schema_version"] == 1
+        assert data["schema_version"] == 2
 
         # Verify persisted
         get_resp2 = client.get(f"/office/{company_id}", headers={"Authorization": f"Bearer {token}"})
@@ -403,6 +402,11 @@ class TestOfficePresence:
                     status=status,
                 )
                 session.add(task)
+                await session.flush()
+                if status == "waiting_for_approval":
+                    from app.models.approval_request import ApprovalRequest
+                    session.add(ApprovalRequest(company_id=company_id, task_id=task.id,
+                                                approval_type="manual", status="pending"))
                 await session.commit()
                 return task.id
 
@@ -439,6 +443,9 @@ class TestOfficePresence:
         emp_presence = next(e for e in data["employees"] if e["employee_id"] == emp_id)
         assert emp_presence["status"] == "waiting_approval"
         assert emp_presence["current_task"] is not None
+        # Strip and dashboard read this same summary count.
+        assert data["summary"]["pending_approvals"] == 1
+        assert data["summary"]["waiting_approval_employees"] == 1
 
     def test_presence_waiting_for_input_shows_waiting_input(self, client):
         """Test employee with waiting_for_input task shows 'waiting_input' status."""
@@ -604,6 +611,11 @@ class TestOfficeSSE:
                     status=status,
                 )
                 session.add(task)
+                await session.flush()
+                if status == "waiting_for_approval":
+                    from app.models.approval_request import ApprovalRequest
+                    session.add(ApprovalRequest(company_id=company_id, task_id=task.id,
+                                                approval_type="manual", status="pending"))
                 await session.commit()
                 return task.id
         import asyncio
@@ -688,3 +700,23 @@ def test_sync_missing_columns_upgrades_old_db(tmp_path):
     assert "employees.department_id" in added
     with eng.begin() as c:
         assert sync_missing_columns(c) == []
+
+
+def test_layout_theme_walls_doors_roundtrip_and_starter_compact():
+    import json
+    from app.office.layout import get_default_starter_layout, validate_layout_json
+
+    layout = validate_layout_json(get_default_starter_layout())
+    assert layout.schema_version == 2
+    assert all(d.w == 3 and d.h == 2 for d in layout.desks)  # small desks
+    assert layout.walls and layout.doors
+    assert layout.theme.floor_color.startswith("#")
+    data = json.loads(get_default_starter_layout())
+    data["theme"]["floor_color"] = "#123456"
+    data["detected_rooms"] = [{"id": "r1", "name": "هندسة", "x": 15, "y": 1, "w": 6, "h": 12}]
+    again = validate_layout_json(json.dumps(data))
+    assert again.theme.floor_color == "#123456"
+    assert again.detected_rooms[0].name == "هندسة"
+    # Old v1 layouts without the new fields still validate with defaults.
+    old = validate_layout_json('{"schema_version":1,"rooms":[],"desks":[],"zones":[]}')
+    assert old.walls == [] and old.theme.desk_color

@@ -59,9 +59,9 @@ const layout = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-const layoutWithPresence = (over: Record<string, unknown> = {}) => ({
+const layoutWithPresence = (over: Record<string, unknown> = {}, layoutOver: Record<string, unknown> = {}) => ({
   schema_version: 1,
-  layout: JSON.stringify(layout()),
+  layout: JSON.stringify(layout(layoutOver)),
   version: 1,
   employees_placement: [
     { employee_id: 'emp_1', desk_id: 'desk_1', name: 'أحمد محمد', role: 'مهندس', desk_position: { x: 2, y: 2, w: 4, h: 3 } },
@@ -135,8 +135,9 @@ describe('OfficeSection', () => {
     // Check rooms rendered
     expect(screen.getByText('المكتب الرئيسي')).toBeInTheDocument()
 
-    // Check desks rendered
-    expect(screen.getByText('مكتب 1')).toBeInTheDocument()
+    // Empty desks keep their label; occupied desk label is hidden
+    // (it overlapped the character's head — name shows below instead)
+    expect(screen.queryByText('مكتب 1')).not.toBeInTheDocument()
     expect(screen.getByText('مكتب 2')).toBeInTheDocument()
 
     // Check zones rendered
@@ -162,8 +163,8 @@ describe('OfficeSection', () => {
 
     // Employee name should be rendered
     expect(screen.getByText('أحمد محمد')).toBeInTheDocument()
-    // Desk labels should be rendered
-    expect(screen.getByText('مكتب 1')).toBeInTheDocument()
+    // Occupied desk label hidden (head overlap); employee name is the label
+    expect(screen.queryByText('مكتب 1')).not.toBeInTheDocument()
   })
 
   it('shows unassigned employees list', async () => {
@@ -216,7 +217,7 @@ describe('OfficeSection', () => {
     // The important UI behavior is verified: assign mode enters and exits
   })
 
-  it('add desk button adds a desk to layout', async () => {
+  it('add desk tool shows ghost, click places at snapped cell, save confirms', async () => {
     routeFetch({
       'GET /office/company-1/with-presence': layoutWithPresence(),
       'GET /employees': [employee()],
@@ -226,23 +227,169 @@ describe('OfficeSection', () => {
     render(<OfficeSection companyId="company-1" />)
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
 
-    fireEvent.click(screen.getByText('إضافة مكتب'))
+    const toolBtn = screen.getByText('إضافة مكتب').closest('button')!
+    fireEvent.click(toolBtn)
+    expect(toolBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('build-hint')).toHaveTextContent('Esc')
 
-    // Should show unsaved changes indicator (with dot prefix)
+    const canvas = screen.getByTestId('office-canvas')
+    // Ghost follows the cursor, snapped to the 20px grid (cell 10,7)
+    fireEvent.mouseMove(canvas, { clientX: 205, clientY: 145 })
+    const ghost = screen.getByTestId('build-ghost')
+    expect(ghost).toHaveAttribute('x', '200')
+    expect(ghost).toHaveAttribute('y', '140')
+
+    fireEvent.click(canvas, { clientX: 205, clientY: 145 })
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
 
-    // Click save
     fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT'
+    )
+    expect(putCall).toBeTruthy()
+    const body = JSON.parse(putCall![1].body)
+    expect(body.version).toBe(1)
+    const saved = JSON.parse(body.layout)
+    expect(saved.desks).toHaveLength(3)
+    expect(saved.desks[2]).toMatchObject({ x: 10, y: 7, w: 3, h: 2 })
+  })
 
-    await waitFor(() => {
-      const putCall = mockFetch.mock.calls.find(
-        ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT'
-      )
-      expect(putCall).toBeTruthy()
-      const body = JSON.parse(putCall![1].body)
-      expect(body.version).toBe(1)
-      expect(body.layout).toContain('desk_') // New desk added
+  it('Esc cancels the active tool and click then places nothing', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
     })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+
+    const toolBtn = screen.getByText('إضافة حائط').closest('button')!
+    fireEvent.click(toolBtn)
+    expect(toolBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(toolBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(screen.getByTestId('office-canvas'), { clientX: 200, clientY: 100 })
+    expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
+  })
+
+  it('undo via Ctrl+Z and via button reverts placements', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.click(screen.getByText('إضافة باب'))
+    fireEvent.click(canvas, { clientX: 200, clientY: 100 })
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
+
+    // Place again, undo with the toolbar button
+    fireEvent.click(canvas, { clientX: 220, clientY: 100 })
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('تراجع'))
+    expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
+    expect(screen.getByText('تراجع').closest('button')).toBeDisabled()
+  })
+
+  it('drags desks, walls and doors with grid snap', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        walls: [{ id: 'wall_1', x: 18, y: 2, w: 1, h: 6 }],
+        doors: [{ id: 'door_1', x: 20, y: 2, w: 1, h: 2 }],
+      }),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    const canvas = screen.getByTestId('office-canvas')
+
+    // Desk 2 at cell (8,2): drag +2 cells right, +2 down
+    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), { clientX: 170, clientY: 50 })
+    fireEvent.mouseMove(canvas, { clientX: 213, clientY: 93 })
+    fireEvent.mouseUp(canvas)
+    // Wall at (18,2): drag +1 cell right
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
+    fireEvent.mouseMove(canvas, { clientX: 385, clientY: 50 })
+    fireEvent.mouseUp(canvas)
+    // Door at (20,2): drag +3 cells down
+    fireEvent.mouseDown(screen.getByTestId('door-door_1'), { clientX: 405, clientY: 50 })
+    fireEvent.mouseMove(canvas, { clientX: 405, clientY: 110 })
+    fireEvent.mouseUp(canvas)
+
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT'
+    )
+    const saved = JSON.parse(JSON.parse(putCall![1].body).layout)
+    expect(saved.desks.find((d: any) => d.id === 'desk_2')).toMatchObject({ x: 10, y: 4 })
+    expect(saved.walls[0]).toMatchObject({ x: 19, y: 2 })
+    expect(saved.doors[0]).toMatchObject({ x: 20, y: 5 })
+
+    // One undo reverts only the last drag (the door)
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+  })
+
+  it('R rotates and Delete removes the selected wall; undo restores it', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        walls: [{ id: 'wall_1', x: 18, y: 2, w: 1, h: 6 }],
+      }),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
+    fireEvent.mouseUp(screen.getByTestId('office-canvas'))
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT'
+    )
+    const saved = JSON.parse(JSON.parse(putCall![1].body).layout)
+    expect(saved.walls[0]).toMatchObject({ w: 6, h: 1 })
+
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
+    fireEvent.mouseUp(screen.getByTestId('office-canvas'))
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(screen.queryByTestId('wall-wall_1')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByTestId('wall-wall_1')).toBeInTheDocument()
+  })
+
+  it('previews the detected room a hovered wall ghost would enclose', async () => {
+    // Three sides of a box around desk_2; the ghost wall closes the fourth.
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        walls: [
+          { id: 'w_top', x: 7, y: 1, w: 6, h: 1 },
+          { id: 'w_bottom', x: 7, y: 6, w: 6, h: 1 },
+          { id: 'w_left', x: 7, y: 2, w: 1, h: 4 },
+        ],
+      }),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('detected-room-preview')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('إضافة حائط'))
+    // Hover cell (12,2): vertical ghost wall closes the box
+    fireEvent.mouseMove(screen.getByTestId('office-canvas'), { clientX: 245, clientY: 45 })
+    expect(screen.getByTestId('build-ghost')).toBeInTheDocument()
+    expect(screen.getByTestId('detected-room-preview')).toBeInTheDocument()
+    expect(screen.getByTestId('build-hint')).toHaveTextContent('غرف مكتشفة: 1')
   })
 
   it('snapToGrid helper snaps to grid size', () => {

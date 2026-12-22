@@ -10,7 +10,7 @@ import {
   type QualityPreset,
   type SceneState,
 } from './layoutBridge'
-import { buildOfficeScene, updatePresenceColors, updateAvatarAnimations, clearAvatarAnimation } from './three/scene'
+import { buildOfficeScene, updatePresenceColors, updateAvatarAnimations, clearAvatarAnimation, type CharacterTemplate } from './three/scene'
 import type { OfficeLayoutData, PresenceItem } from '../../api/office'
 import { t } from '../../i18n'
 
@@ -34,6 +34,23 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
+  // GLB employee character; null = still loading or failed -> procedural
+  // fallback avatars are shown instead (never a broken/empty office).
+  const [characterTemplate, setCharacterTemplate] = useState<CharacterTemplate | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+        const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/employee.glb`)
+        if (!cancelled) setCharacterTemplate({ scene: gltf.scene, animations: gltf.animations })
+      } catch (e) {
+        console.warn('Employee 3D model failed to load; using procedural avatars', e)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   const qualityRef = useRef(quality)
   qualityRef.current = quality
@@ -82,25 +99,36 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     container.appendChild(renderer.domElement)
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0xf1f5f9)
+    scene.background = new THREE.Color(0x0b1220)
     const bounds = layoutBounds(layoutRef.current)
     const span = Math.max(bounds.width, bounds.depth)
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 300)
-    camera.position.set(bounds.centerX + span * 0.18, span * 0.42, bounds.centerZ + span * 0.46)
+    scene.fog = new THREE.Fog(0x0b1220, span * 2.4, span * 5)
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 300)
+    camera.position.set(bounds.centerX + span * 0.34, span * 0.58, bounds.centerZ + span * 0.78)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.target.set(bounds.centerX, 0, bounds.centerZ)
+    controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
     controls.maxPolarAngle = Math.PI / 2 - 0.05
-    controls.minDistance = 6
-    controls.maxDistance = span * 3
+    controls.minDistance = 2.2
+    controls.maxDistance = span * 2.2
     controls.update()
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.85))
-    const dir = new THREE.DirectionalLight(0xffffff, 1.1)
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.12
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    scene.add(new THREE.HemisphereLight(0xbdd7ff, 0x3a2e22, 0.75))
+    const dir = new THREE.DirectionalLight(0xffe3b3, 1.65)
     dir.position.set(bounds.centerX + span, span * 1.4, bounds.centerZ + span * 0.5)
     dir.castShadow = QUALITY_PRESETS[qualityRef.current].shadows
+    dir.shadow.mapSize.set(1024, 1024)
+    dir.shadow.camera.left = -span; dir.shadow.camera.right = span
+    dir.shadow.camera.top = span; dir.shadow.camera.bottom = -span
+    dir.shadow.bias = -0.0004
     scene.add(dir)
+    const fill = new THREE.DirectionalLight(0x7dd3fc, 0.35)
+    fill.position.set(bounds.centerX - span, span * 0.7, bounds.centerZ + span)
+    scene.add(fill)
 
     ctxRef.current = {
       renderer, scene, camera, controls,
@@ -145,16 +173,21 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     window.addEventListener('resize', onResize)
 
     let raf = 0
+    let running = false
+    let onScreen = true
     let frames = 0
     let lastFpsAt = performance.now()
     let lowSince: number | null = null
     let lastLabelAt = 0
     let lastTime = performance.now()
+    let lastRenderAt = 0
     const animate = () => {
       raf = requestAnimationFrame(animate)
-      if (document.hidden) return
       const now = performance.now()
-      const deltaTime = (now - lastTime) / 1000 // seconds
+      // FPS cap by quality (delta-timed animation keeps its speed).
+      if (now - lastRenderAt < 1000 / QUALITY_PRESETS[qualityRef.current].fpsCap) return
+      lastRenderAt = now
+      const deltaTime = Math.min((now - lastTime) / 1000, 0.1) // clamp after pauses
       lastTime = now
       frames++
       if (now - lastFpsAt >= 1000) {
@@ -179,9 +212,10 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
             { x: camera.position.x, z: camera.position.z },
             qualityRef.current,
             selectedRef.current,
-            3.5,
+            1.5,
           )
-          ctx.labelSprites.forEach((sprite, id) => { sprite.visible = shown.includes(id) })
+          const shownSet = new Set(shown)
+          ctx.labelSprites.forEach((sprite, id) => { sprite.visible = shownSet.has(id) })
         }
       }
       // Update avatar procedural animations
@@ -192,10 +226,36 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       controls.update()
       renderer.render(scene, camera)
     }
-    animate()
+    // Fully pause (no rAF at all) while the tab is hidden or the office
+    // is scrolled out of view; resume with fresh timers so the FPS
+    // meter/auto-degrade don't read the pause as a stall.
+    const syncLoop = () => {
+      const shouldRun = !document.hidden && onScreen
+      if (shouldRun && !running) {
+        running = true
+        lastTime = lastFpsAt = performance.now()
+        lastRenderAt = 0
+        frames = 0
+        lowSince = null
+        raf = requestAnimationFrame(animate)
+      } else if (!shouldRun && running) {
+        running = false
+        cancelAnimationFrame(raf)
+      }
+    }
+    const onVisibility = () => syncLoop()
+    document.addEventListener('visibilitychange', onVisibility)
+    const observer = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => { onScreen = entries[0]?.isIntersecting ?? true; syncLoop() })
+      : null
+    observer?.observe(container)
+    syncLoop()
 
     return () => {
+      running = false
       cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisibility)
+      observer?.disconnect()
       window.removeEventListener('resize', onResize)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
@@ -216,19 +276,20 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   // Rebuild office group only when the layout document itself changes.
   useEffect(() => {
     const ctx = ctxRef.current
-    if (!ctx || ctx.builtLayoutKey === layoutKey) return
+    const buildKey = layoutKey + (characterTemplate ? '|glb' : '|procedural')
+    if (!ctx || ctx.builtLayoutKey === buildKey) return
     const state = buildSceneState(layoutRef.current, presenceRef.current)
     ctx.disposeGroup?.()
     if (ctx.group) ctx.scene.remove(ctx.group)
-    const built = buildOfficeScene(state, qualityRef.current)
+    const built = buildOfficeScene(state, qualityRef.current, characterTemplate)
     ctx.scene.add(built.group)
     ctx.group = built.group
     ctx.disposeGroup = built.dispose
     ctx.avatarMeshes = built.avatarMeshes
     ctx.labelSprites = built.labelSprites
     ctx.state = state
-    ctx.builtLayoutKey = layoutKey
-  }, [layoutKey, retryNonce])
+    ctx.builtLayoutKey = buildKey
+  }, [layoutKey, retryNonce, characterTemplate])
 
   // Presence updates recolor/relabel in place — never rebuild.
   useEffect(() => {
@@ -257,7 +318,12 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     const preset = QUALITY_PRESETS[quality]
     ctx.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatioCap))
     ctx.renderer.shadowMap.enabled = preset.shadows
-    ctx.scene.traverse((o) => { if (o instanceof THREE.DirectionalLight) o.castShadow = preset.shadows })
+    ctx.scene.traverse((o) => {
+      if (o instanceof THREE.DirectionalLight) o.castShadow = preset.shadows
+      if (o instanceof THREE.Mesh) {
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true
+      }
+    })
   }, [quality])
 
   if (fallback) {

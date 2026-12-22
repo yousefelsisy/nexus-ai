@@ -63,7 +63,7 @@ export function DeskCharacter(props: DeskCharacterProps) {
   const statusColor = useMemo(() => STATUS_COLORS[status] || STATUS_COLORS.idle, [status])
 
   const baseX = (props.x ?? 0) + deskWidth / 2
-  const baseY = (props.y ?? 0) + deskHeight - 24
+  const baseY = (props.y ?? 0) + deskHeight - 14
 
   const isWorking = status === 'working'
   const isWaiting = status === 'waiting_approval'
@@ -103,6 +103,7 @@ export function DeskCharacter(props: DeskCharacterProps) {
   }), [prefersReducedMotion, isWorking, isWaiting, isBlocked, isIdle, baseX, baseY, bobAnimDuration, armAnimDuration, pulseAnimDuration])
 
   return (
+    <g transform={`translate(${baseX} ${baseY}) scale(0.62) translate(${-baseX} ${-baseY})`}>
     <g className="desk-character" style={styles.container}>
       <defs>
         <style>{`
@@ -365,6 +366,7 @@ export function DeskCharacter(props: DeskCharacterProps) {
           status === 'blocked' ? 'presence-pulse-red' : ''
         }
       />
+    </g>
     </g>
   )
 }

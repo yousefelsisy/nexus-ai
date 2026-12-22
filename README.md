@@ -19,7 +19,7 @@ office is one interface onto it. Everything is user-defined — no fixed
 company type, department list, employee count, or set of job titles. Your
 data, company memory, and provider keys stay on your own machine.
 
-> Status: early development (v0.1.0). Phases 0–8 are implemented: foundation,
+> Status: early development (v0.3.0). Phases 0–8 are implemented: foundation,
 > companies/employees/tasks, approvals & budgets, tools/MCP/sandbox, memory,
 > 2D office, collaboration/LAN, 3D office, and desktop packaging.
 

@@ -3,7 +3,10 @@ import { friendlyError } from '../shared/errors'
 import { notify } from './Toasts'
 import { listEmployees } from '../api/employees'
 import * as api from '../api/skills'
-import { t } from '../i18n'
+import { t, tDynamic } from '../i18n'
+
+const VETTING_LABEL: Record<string, string> = { ok: "سليم", warning: "تحذير", blocked: "محظور" }
+const SOURCE_LABEL: Record<string, string> = { builtin: "مدمجة", manual: "يدوية", folder: "مجلد", zip: "أرشيف ZIP", github: "GitHub" }
 
 export function SkillsSection({ companyId }: { companyId: string }) {
   const [skills, setSkills] = useState<api.Skill[]>([])
@@ -55,8 +58,8 @@ export function SkillsSection({ companyId }: { companyId: string }) {
             <div key={s.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                 <strong>{s.display_name || s.name}</strong>
-                <span className="badge">{s.is_builtin ? t("مدمجة") : s.source}</span>
-                <span className="badge">{t("فحص:")}{s.vetting_status}</span>
+                <span className="badge">{t(SOURCE_LABEL[s.source] ?? s.source)}</span>
+                <span className="badge">{t("فحص:")} {t(VETTING_LABEL[s.vetting_status] ?? s.vetting_status)}</span>
                 <span className="badge">v{s.version}</span>
               </div>
               <div>{s.description}</div>
@@ -98,7 +101,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
           <div key={m.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <strong>{m.name}</strong><span className="badge">{m.transport}</span>
-              <span className="badge">{t("الحالة:")}{m.health_status}</span>
+              <span className="badge">{t("الحالة:")} {tDynamic(m.health_status)}</span>
               <span className="badge">{m.employee_id ? t("خاص بالموظف") : t("عام للشركة")}</span>
               {m.has_secret && <span className="badge">{t("سر محفوظ مشفر")}</span>}
             </div>

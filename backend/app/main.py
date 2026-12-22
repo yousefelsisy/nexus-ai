@@ -52,6 +52,7 @@ from app.providers import router as providers_router
 from app.skills.router import router as skills_router
 from app.tasks import router as tasks_router
 from app.tools.router import router as tools_router
+from app.version import APP_VERSION
 
 logger = structlog.get_logger()
 
@@ -76,7 +77,7 @@ def _auth_rate_record(key: str) -> None:
 
 class HealthResponse(BaseModel):
     status: str = "healthy"
-    version: str = "0.1.0"
+    version: str = APP_VERSION
 
 
 class RefreshRequest(BaseModel):
@@ -91,7 +92,7 @@ class TokensResponse(BaseModel):
 
 app = FastAPI(
     title="NEXUS AI API",
-    version="0.1.0",
+    version=APP_VERSION,
     description="Local-first platform for virtual companies",
 )
 
@@ -126,6 +127,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Gzip for API JSON + the served frontend (JS/CSS/fonts/GLB shrink ~4x,
+# which matters on the phone-over-LAN path). SSE streams are excluded:
+# compressing them only adds latency to each event.
+from starlette.middleware.gzip import GZipMiddleware
+
+
+class _GZipExceptEvents:
+    def __init__(self, app):
+        self._gzip = GZipMiddleware(app, minimum_size=1024)
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path", "").endswith("/events"):
+            await self._app(scope, receive, send)
+        else:
+            await self._gzip(scope, receive, send)
+
+
+app.add_middleware(_GZipExceptEvents)
 
 # Include routers
 app.include_router(companies_router)
@@ -393,10 +414,23 @@ if _frontend_dist:
         _assets_path = _dist_path / "assets"
         _has_assets = _assets_path.exists() and _assets_path.is_dir()
         if _has_assets:
-            app.mount("/assets", StaticFiles(directory=str(_assets_path)), name="assets")
+            # Vite asset filenames are content-hashed: cache them forever.
+            # (fonts/models keep etag revalidation - their names are stable
+            # across releases, so a new model/font must not be masked.)
+            class _ImmutableStaticFiles(StaticFiles):
+                def file_response(self, *args, **kwargs):
+                    response = super().file_response(*args, **kwargs)
+                    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                    return response
+
+            app.mount("/assets", _ImmutableStaticFiles(directory=str(_assets_path)), name="assets")
         _fonts_path = _dist_path / "fonts"
         if _fonts_path.exists() and _fonts_path.is_dir():
             app.mount("/fonts", StaticFiles(directory=str(_fonts_path)), name="fonts")
+        # 3D office character model (frontend/public/models -> dist/models)
+        _models_path = _dist_path / "models"
+        if _models_path.exists() and _models_path.is_dir():
+            app.mount("/models", StaticFiles(directory=str(_models_path)), name="models")
 
         @app.get("/")
         async def serve_index():
@@ -435,7 +469,7 @@ if _frontend_dist:
             ):
                 raise HTTPException(status_code=404, detail="Not found")
             # /assets should 404 if not mounted (no assets dir in dist)
-            if full_path.startswith("assets/"):
+            if full_path.startswith(("assets/", "models/")):
                 raise HTTPException(status_code=404, detail="Not found")
             index_path = _dist_path / "index.html"
             if index_path.exists():

@@ -58,6 +58,44 @@ class ZoneItem(BaseModel):
         return self
 
 
+class OfficeTheme(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    floor_color: str = "#c8a06b"
+    wall_color: str = "#a8bdd6"
+    desk_color: str = "#b07d4f"
+
+
+class WallItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    id: str
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+
+
+class DoorItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    id: str
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+
+
+class DetectedRoomMeta(BaseModel):
+    """User naming/head for a room auto-detected from enclosing walls.
+    Matched to a detected region by bounding box (x/y/w/h)."""
+    model_config = ConfigDict(protected_namespaces=())
+    id: str
+    name: str = ""
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+    head_employee_id: str | None = None
+
+
 class OfficeLayoutData(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -65,6 +103,10 @@ class OfficeLayoutData(BaseModel):
     rooms: list[RoomItem] = Field(default_factory=list)
     desks: list[DeskItem] = Field(default_factory=list)
     zones: list[ZoneItem] = Field(default_factory=list)
+    theme: OfficeTheme = Field(default_factory=OfficeTheme)
+    walls: list[WallItem] = Field(default_factory=list)
+    doors: list[DoorItem] = Field(default_factory=list)
+    detected_rooms: list[DetectedRoomMeta] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_ids_unique(self) -> "OfficeLayoutData":
@@ -90,21 +132,32 @@ class OfficeLayoutData(BaseModel):
 
 
 DEFAULT_STARTER_LAYOUT = {
-    "schema_version": 1,
-    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 28, "h": 18, "color": "#e0e0e0"}],
+    "schema_version": 2,
+    "theme": {"floor_color": "#c8a06b", "wall_color": "#a8bdd6", "desk_color": "#b07d4f"},
+    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 22, "h": 14, "color": "#e0e0e0"}],
     "desks": [
-        {"id": "desk_1", "label": "مكتب 1", "x": 2, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_2", "label": "مكتب 2", "x": 8, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_3", "label": "مكتب 3", "x": 14, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_4", "label": "مكتب 4", "x": 20, "y": 2, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_5", "label": "مكتب 5", "x": 5, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_6", "label": "مكتب 6", "x": 11, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
-        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 9, "w": 4, "h": 3, "room_id": "room_main"},
+        {"id": "desk_1", "label": "مكتب 1", "x": 1, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_2", "label": "مكتب 2", "x": 5, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_3", "label": "مكتب 3", "x": 9, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_4", "label": "مكتب 4", "x": 16, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_5", "label": "مكتب 5", "x": 3, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_6", "label": "مكتب 6", "x": 8, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_7", "label": "مكتب 7", "x": 16, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
     ],
     "zones": [
-        {"id": "zone_meeting", "name": "ركن الاجتماعات", "x": 2, "y": 14, "w": 11, "h": 3, "color": "#fde68a"},
-        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 15, "y": 14, "w": 11, "h": 3, "color": "#bbf7d0"},
+        {"id": "zone_meeting", "name": "ركن الاجتماعات", "x": 1, "y": 11, "w": 9, "h": 2, "color": "#fde68a"},
+        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 12, "y": 11, "w": 9, "h": 2, "color": "#bbf7d0"},
     ],
+    # Partition wall + door: the right-hand desks form an auto-detected room.
+    "walls": [
+        {"id": "wall_partition_top", "x": 14, "y": 0, "w": 1, "h": 5},
+        {"id": "wall_partition_bottom", "x": 14, "y": 7, "w": 1, "h": 7},
+        {"id": "wall_right", "x": 21, "y": 0, "w": 1, "h": 14},
+        {"id": "wall_top_right", "x": 14, "y": 0, "w": 8, "h": 1},
+        {"id": "wall_bottom_right", "x": 14, "y": 13, "w": 8, "h": 1},
+    ],
+    "doors": [{"id": "door_partition", "x": 14, "y": 5, "w": 1, "h": 2}],
+    "detected_rooms": [],
 }
 
 

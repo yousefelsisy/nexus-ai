@@ -651,3 +651,9 @@ A phase is **Completed** when:
 ---
 
 *End of Roadmap. This document is a plan — code now exists: Phases 0–8 implemented. Implementation begins only after user approval at Mode D/E boundary.*
+## Post-0.3.0: Tauri (Rust) desktop shell — approved by Yousef 2026-12-22
+Replace Electron with Tauri for a much smaller installer and lower RAM, keeping the
+React frontend and Python backend unchanged (ADR-013 migration path). Steps:
+install Rust toolchain, scaffold src-tauri, port tray/background/sidecar management,
+verify Windows/Linux builds in CI, compare size/RAM vs Electron, then switch
+releases. Backend Rust rewrite is a separate later decision, not part of this.

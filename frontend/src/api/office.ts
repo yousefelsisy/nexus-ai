@@ -34,11 +34,24 @@ export interface ZoneItem {
   color?: string
 }
 
+export interface WallItem { id: string; x: number; y: number; w: number; h: number }
+export interface DoorItem { id: string; x: number; y: number; w: number; h: number }
+export interface OfficeTheme { floor_color: string; wall_color: string; desk_color: string }
+export interface DetectedRoomMeta {
+  id: string; name: string; x: number; y: number; w: number; h: number
+  head_employee_id?: string | null
+}
+export const DEFAULT_THEME: OfficeTheme = { floor_color: '#c8a06b', wall_color: '#a8bdd6', desk_color: '#b07d4f' }
+
 export interface OfficeLayoutData {
   schema_version: number
   rooms: RoomItem[]
   desks: DeskItem[]
   zones: ZoneItem[]
+  theme?: OfficeTheme
+  walls?: WallItem[]
+  doors?: DoorItem[]
+  detected_rooms?: DetectedRoomMeta[]
 }
 
 export interface LayoutPublic {
@@ -68,6 +81,7 @@ export interface PresenceItem {
 export interface PresenceResponse {
   employees: PresenceItem[]
   unassigned_employees: Array<{ employee_id: string; name: string; role: string }>
+  summary?: { pending_approvals: number; waiting_approval_employees: number; working: number }
 }
 
 export interface LayoutWithPresenceResponse {
@@ -162,7 +176,13 @@ export async function getOfficePresence(companyId: string): Promise<PresenceResp
 }
 
 export function parseLayout(layoutJson: string): OfficeLayoutData {
-  return JSON.parse(layoutJson) as OfficeLayoutData
+  const raw = JSON.parse(layoutJson) as OfficeLayoutData
+  return {
+    ...raw,
+    rooms: raw.rooms ?? [], desks: raw.desks ?? [], zones: raw.zones ?? [],
+    theme: { ...DEFAULT_THEME, ...(raw.theme ?? {}) },
+    walls: raw.walls ?? [], doors: raw.doors ?? [], detected_rooms: raw.detected_rooms ?? [],
+  }
 }
 
 export function serializeLayout(layout: OfficeLayoutData): string {

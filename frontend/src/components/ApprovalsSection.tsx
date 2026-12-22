@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { notify } from './Toasts'
 import { listApprovals, approveRequest, rejectRequest, ApprovalRequest } from '../api/approvals'
 import {t, tDynamic } from '../i18n'
+import { EmptyState } from './uiStates'
 
 export function ApprovalsSection({ companyId }: { companyId: string }) {
   const [items, setItems] = useState<ApprovalRequest[]>([])
@@ -29,7 +30,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
     <div>
       <h2>{t("طلبات الموافقة")}</h2>
       {error && <div className="error-message">{error}</div>}
-      {items.length === 0 && <p>{t("لا توجد طلبات موافقة معلّقة.")}</p>}
+      {items.length === 0 && !error && <EmptyState title={t("لا توجد طلبات موافقة معلّقة.")} hint={t("عندما يطلب موظف موافقتك على مهمة أو ميزانية، سيظهر الطلب هنا لتقرر.")} />}
       <div className="approvals-list">
         {items.map((a) => (
           <div key={a.id} className="card">
