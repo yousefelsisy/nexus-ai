@@ -1,6 +1,6 @@
 [project]
 name = "nexus-ai-backend"
-version = "0.3.0"
+version = "0.3.1"
 description = "NEXUS AI Backend - Local-first platform for virtual companies"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -178,7 +178,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   }
 
   const handleCreateCard = async () => {
-    if (!addCardTitle.trim()) return
+    if (!addCardTitle.trim()) { setAddCardError(t("أدخل عنوان البطاقة")); return }
     try {
       setAddCardError(null)
       const data: BoardCardCreate = {
@@ -232,7 +232,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // HR Board Actions
   const handleCreateHiringRequest = async () => {
-    if (!hiringTitle.trim() || !hiringRole.trim()) return
+    if (!hiringTitle.trim() || !hiringRole.trim()) { setHiringError(t("أدخل عنوان طلب التوظيف والدور")); return }
     try {
       setHiringError(null)
       const hr = await createHiringRequest(companyId, {
@@ -425,14 +425,11 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
     if (memoryError) return <div className="error-message">{memoryError}</div>
 
     // Group by column
-    const columns = useMemo(() => {
-      const groups: Record<string, BoardCardPublic[]> = {}
-      memoryCards.forEach(card => {
-        if (!groups[card.column]) groups[card.column] = []
-        groups[card.column].push(card)
-      })
-      return groups
-    }, [memoryCards])
+    const columns: Record<string, BoardCardPublic[]> = {}
+    memoryCards.forEach(card => {
+      if (!columns[card.column]) columns[card.column] = []
+      columns[card.column].push(card)
+    })
 
     return (
       <div style={{ marginBottom: 'var(--spacing-lg)' }}>

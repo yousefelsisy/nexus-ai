@@ -681,5 +681,20 @@
   "تم حفظ التخطيط": "Layout saved",
   "اسحب المكاتب والحوائط والأبواب لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.": "Drag desks, walls and doors to move them. R rotates, Delete deletes, Ctrl+Z undoes.",
   "حرّك المؤشر فوق المخطط واضغط للإضافة في المكان المظلّل. اضغط Esc للإلغاء أو اضغط الأداة مجددًا للإيقاف.": "Move the cursor over the plan and click to place at the highlighted spot. Press Esc to cancel, or click the tool again to stop.",
-  "غرف مكتشفة: {0}": "Detected rooms: {0}"
+  "غرف مكتشفة: {0}": "Detected rooms: {0}",
+  "لا توجد أقسام.": "No departments yet.",
+  "لا يوجد موظفون في المخطط التنظيمي. أضف موظفين من تبويب الموظفين.": "No employees in the org chart yet. Add employees from the Employees tab.",
+  "البريد الإلكتروني أو كلمة المرور غير صحيحة": "Incorrect email or password",
+  "كلمتا المرور غير متطابقتين": "Passwords do not match",
+  "كلمة المرور قصيرة جدًا (8 أحرف على الأقل)": "Password is too short (at least 8 characters)",
+  "أدخل اسم الشركة": "Enter a company name",
+  "أدخل اسم المزود ورابطه": "Enter the provider name and URL",
+  "اختياري للمزودين المحليين مثل Ollama": "Optional for local providers like Ollama",
+  "أدخل عنوان المهمة ووصفها واختر موظفًا": "Enter a task title and prompt, and choose an employee",
+  "أدخل اسم الموظف ودوره": "Enter the employee name and role",
+  "أدخل معرف النموذج": "Enter the model ID",
+  "أدخل عنوان البطاقة": "Enter a card title",
+  "أدخل عنوان طلب التوظيف والدور": "Enter the hiring request title and role",
+  "أدخل اسم المهارة وتعليماتها": "Enter the skill name and instructions",
+  "تتطلب موافقتي قبل التنفيذ": "Require my approval before running"
 }

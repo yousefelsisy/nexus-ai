@@ -265,6 +265,23 @@ function App() {
     checkAuth()
   }, [])
 
+  // Browser back/forward: each section is a history entry, so Back returns
+  // to the previous section instead of leaving the app on a blank page.
+  useEffect(() => {
+    if (view === 'login') return
+    if (history.state?.nexusView !== view) {
+      history.pushState({ nexusView: view }, '', `#${view}`)
+    }
+  }, [view])
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const v = e.state?.nexusView as View | undefined
+      if (v && v !== 'login') setView(v)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   // Health check polling every 15 seconds
   useEffect(() => {
     const checkHealth = async () => {

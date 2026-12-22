@@ -25,6 +25,7 @@ export interface TaskCreate {
   title: string
   prompt: string
   employee_id: string
+  requires_approval?: boolean
 }
 
 export type TaskStatus = 'queued' | 'running' | 'completed' | 'failed'
@@ -56,12 +57,13 @@ export async function createTask(
   companyId: string,
   title: string,
   prompt: string,
-  employeeId: string
+  employeeId: string,
+  requiresApproval = false
 ): Promise<TaskPublic> {
   const response = await fetch(`${API_BASE}/tasks?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
-    body: JSON.stringify({ title, prompt, employee_id: employeeId }),
+    body: JSON.stringify({ title, prompt, employee_id: employeeId, requires_approval: requiresApproval }),
   })
 
   if (!response.ok) {

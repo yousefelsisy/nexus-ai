@@ -81,7 +81,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
         <div className="form-group"><label>{t("الاسم")}</label><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
         <div className="form-group"><label>{t("الوصف")}</label><input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
         <div className="form-group"><label>{t("التعليمات")}</label><textarea rows={5} value={form.instructions} onChange={e => setForm({ ...form, instructions: e.target.value })} /></div>
-        <button className="btn btn-primary" onClick={() => act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة"))}>{t("إنشاء")}</button>
+        <button className="btn btn-primary" onClick={() => { if (!form.name.trim() || !form.instructions.trim()) { setMsg(t("أدخل اسم المهارة وتعليماتها")); return } act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة")) }}>{t("إنشاء")}</button>
       </div>
 
       <h3>{t("استيراد مهارة")}</h3>

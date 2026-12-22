@@ -37,10 +37,11 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
             <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${budget.monthly_budget_usd}</bdi> : <span>{t("غير محددة")}</span>}</div>
             <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(4)}</bdi></div>
             <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${budget.total_costs_usd.toFixed(4)}</bdi></div>
+            {budget.monthly_budget_usd != null && <>
             <div style={{ height: 14, background: '#e5e7eb', borderRadius: 7, overflow: 'hidden', marginTop: 12 }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#dc2626' : '#2563eb' }} />
             </div>
-            <p style={{ marginTop: 8 }}><bdi dir="ltr">{pct.toFixed(1)}%</bdi> {t("من الميزانية")}</p>
+            <p style={{ marginTop: 8 }}><bdi dir="ltr">{pct.toFixed(1)}%</bdi> {t("من الميزانية")}</p></>}
           </div>
           <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
             <input type="number" min="0" step="0.01" placeholder={t("ميزانية شهرية بالدولار")}

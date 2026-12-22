@@ -21,6 +21,7 @@ export function ProvidersSection() {
   const [newProviderBaseUrl, setNewProviderBaseUrl] = useState('')
   const [newProviderSecret, setNewProviderSecret] = useState('')
   const [probingId, setProbingId] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const [modelsCache, setModelsCache] = useState<Record<string, ModelInfo[]>>({})
 
   useEffect(() => {
@@ -41,7 +42,9 @@ export function ProvidersSection() {
   }
 
   const handleCreateProvider = async () => {
-    if (!newProviderName.trim() || !newProviderBaseUrl.trim() || !newProviderSecret) return
+    if (submitting) return
+    if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError(t("أدخل اسم المزود ورابطه")); return }
+    setSubmitting(true)
 
     try {
       const provider = await createProvider(newProviderName, newProviderBaseUrl, newProviderSecret)
@@ -53,7 +56,7 @@ export function ProvidersSection() {
       setShowCreateForm(false)
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء المزود")))
-    }
+    } finally { setSubmitting(false) }
   }
 
   const handleUpdateProvider = async (id: string) => {
@@ -140,10 +143,10 @@ export function ProvidersSection() {
               type="password"
               value={newProviderSecret}
               onChange={(e) => setNewProviderSecret(e.target.value)}
-              placeholder={t("المفتاح السري")}
+              placeholder={t("اختياري للمزودين المحليين مثل Ollama")}
             />
           </div>
-          <button className="btn btn-primary" onClick={handleCreateProvider}>
+          <button className="btn btn-primary" onClick={handleCreateProvider} disabled={submitting}>
             {t("إنشاء")}
           </button>
         </div>

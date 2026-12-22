@@ -46,7 +46,7 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
       .then(r => { if (alive) { setPeople(r.employees); setPendingApprovals(r.summary?.pending_approvals ?? null) } })
       .catch(() => { if (alive) setPeople(prev => prev ?? []) })
     load()
-    const i = setInterval(load, 20000)
+    const i = setInterval(load, 5000)
     return () => { alive = false; clearInterval(i) }
   }, [companyId])
 

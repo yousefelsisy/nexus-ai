@@ -5,7 +5,7 @@ from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 
 from app import db
@@ -42,10 +42,10 @@ class SkillPublic(BaseModel):
 
 class SkillCreate(BaseModel):
     company_id: str
-    name: str
+    name: str = Field(min_length=1)
     display_name: str | None = None
     description: str | None = None
-    instructions: str = ""
+    instructions: str = Field(min_length=1)
 
 
 class SkillImport(BaseModel):

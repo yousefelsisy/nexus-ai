@@ -392,7 +392,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
         <h3>{t("قائمة الأقسام")}</h3>
         {departments.length === 0 ? (
           <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-xl)' }}>
-            لا توجد أقسام. {canManage(myRole) ? t("أنشئ أول قسم لبدء تنظيم شركتك.") : ''}
+            {t("لا توجد أقسام.")} {canManage(myRole) ? t("أنشئ أول قسم لبدء تنظيم شركتك.") : ''}
           </p>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 'var(--spacing-md)' }}>
@@ -464,7 +464,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
         <h3>{t("المخطط التنظيمي")}</h3>
         {orgChart && orgChart.tree.length === 0 ? (
           <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-xl)' }}>
-            لا يوجد موظفون في المخطط التنظيمي. أضف موظفين من تبويب t("الموظفون").
+            {t("لا يوجد موظفون في المخطط التنظيمي. أضف موظفين من تبويب الموظفين.")}
           </p>
         ) : (
           <div style={{

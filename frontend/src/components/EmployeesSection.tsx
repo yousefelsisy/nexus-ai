@@ -78,6 +78,8 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
       setError(t("الاسم والدور مطلوبان"))
       return
     }
+    if (providerId && !modelIdInput.trim()) { setError(t("أدخل معرف النموذج")); return }
+    if (loading) return
 
     setLoading(true)
     setError(null)
@@ -115,7 +117,7 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card card" onClick={e => e.stopPropagation()}>
-        <h3>{employee ? t("تعديل الموظف") : t("إنشاء موظف")}</h3>
+        <h3>{employee?.id ? t("تعديل الموظف") : t("إنشاء موظف")}</h3>
 
         {error && <div className="error-message" role="alert">{error}</div>}
 

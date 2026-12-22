@@ -21,6 +21,7 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editDesc, setEditDesc] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     loadCompanies()
@@ -40,7 +41,9 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
   }
 
   const handleCreateCompany = async () => {
-    if (!newCompanyName.trim()) return
+    if (submitting) return
+    if (!newCompanyName.trim()) { setError(t("أدخل اسم الشركة")); return }
+    setSubmitting(true)
 
     try {
       const company = await createCompany(newCompanyName, newCompanyDesc)
@@ -51,7 +54,7 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
       setShowCreateForm(false)
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء الشركة")))
-    }
+    } finally { setSubmitting(false) }
   }
 
   const handleUpdateCompany = async (id: string) => {
@@ -112,7 +115,7 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
               rows={3}
             />
           </div>
-          <button className="btn btn-primary" onClick={handleCreateCompany}>
+          <button className="btn btn-primary" onClick={handleCreateCompany} disabled={submitting}>
             {t("إنشاء")}
           </button>
         </div>

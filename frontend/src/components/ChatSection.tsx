@@ -116,7 +116,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
       // Refresh thread to get updated message list
       const updatedThread = await getChatThread(companyId, activeThread.employee_id)
       setActiveThread(updatedThread)
-      setThreads(threads.map(t => t.id === activeThread.id ? updatedThread : t))
+      setThreads(prev => prev.some(t => t.id === updatedThread.id) ? prev.map(t => t.id === updatedThread.id ? updatedThread : t) : [updatedThread, ...prev])
     } catch (err) {
       setError(friendlyError(err, t("فشل إرسال الرسالة")))
     } finally {
@@ -138,6 +138,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
     try {
       const thread = await getChatThread(companyId, targetId)
       setActiveThread(thread)
+      setThreads(prev => prev.some(t => t.id === thread.id) ? prev : [thread, ...prev])
       setShowNewChat(false)
       setSelectedEmployeeId(null)
     } catch (err) {

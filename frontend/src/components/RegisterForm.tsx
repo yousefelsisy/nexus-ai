@@ -18,6 +18,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
     e.preventDefault()
     setError(null)
 
+    if (password.length < 8) { setError(t("كلمة المرور قصيرة جدًا (8 أحرف على الأقل)")); return }
     if (password !== confirmPassword) {
       setError(t("كلمتا المرور غير متطابقتان"))
       return
@@ -36,7 +37,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
+    <form className="form" onSubmit={handleSubmit} noValidate>
       <div className="form-group">
         <label htmlFor="email-register">{t("البريد الإلكتروني")}</label>
         <input

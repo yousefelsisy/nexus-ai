@@ -3,6 +3,26 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.3.1] - 2026-12-22
+
+### Fixed (user-journey problem hunt)
+- Boards Memory/HR/Proposals tabs crashed (React hooks violation).
+- Browser Back left the app on a blank page; sections are now history entries.
+- Double-clicking Create could create duplicate companies; submit guards added
+  to company/provider/task forms, with visible validation messages instead of
+  silent no-ops (register, company, provider, task, employee model, skill,
+  board card, hiring request).
+- Provider secret is optional for local providers (e.g. Ollama).
+- Chat list now includes a newly started conversation immediately.
+- Task form can require owner approval before running (approval gate was
+  unreachable from the UI); presence strip refreshes faster after decisions.
+- Mobile: compact horizontal nav, office build tools and layout no longer
+  overflow the viewport; inactive nav items are readable.
+- i18n leaks/mistranslations fixed (Departments, Senior, Pin, retention,
+  MCP command/arguments, org-chart empty state, login error).
+- Budget percent bar hidden when no monthly budget is set; empty skills are
+  rejected by the API.
+
 ## [0.3.0] - 2026-12-22
 
 ### Improved (office polish round)

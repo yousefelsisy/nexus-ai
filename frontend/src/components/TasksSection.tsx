@@ -29,6 +29,8 @@ export function TasksSection({ companyId }: TasksSectionProps) {
   const [formError, setFormError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [submitting, setSubmitting] = useState(false)
+  const [requiresApproval, setRequiresApproval] = useState(false)
 
   useEffect(() => {
     loadTasks()
@@ -58,11 +60,12 @@ export function TasksSection({ companyId }: TasksSectionProps) {
   }
 
   const handleCreateTask = async () => {
+    if (submitting) return
     if (!newTitle.trim() || !newPrompt.trim() || !selectedEmployeeId) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); return }
     setFormError(null)
-
+    setSubmitting(true)
     try {
-      const task = await createTask(companyId, newTitle, newPrompt, selectedEmployeeId)
+      const task = await createTask(companyId, newTitle, newPrompt, selectedEmployeeId, requiresApproval)
       notify('success', t("تم إنشاء المهمة"))
       setTasks([...tasks, task])
       setNewTitle('')
@@ -71,7 +74,7 @@ export function TasksSection({ companyId }: TasksSectionProps) {
       setShowCreateForm(false)
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء المهمة")))
-    }
+    } finally { setSubmitting(false) }
   }
 
   const handleRunTask = async (taskId: string) => {
@@ -147,8 +150,9 @@ export function TasksSection({ companyId }: TasksSectionProps) {
               ))}
             </select>
           </div>
+<label style={{display:'flex',gap:8,alignItems:'center'}}><input type="checkbox" checked={requiresApproval} onChange={e=>setRequiresApproval(e.target.checked)} />{t("تتطلب موافقتي قبل التنفيذ")}</label>
 {formError && <p className="form-error" role="alert">{formError}</p>}
-          <button className="btn btn-primary" onClick={handleCreateTask} disabled={!newTitle.trim() || !newPrompt.trim() || !selectedEmployeeId}>
+          <button className="btn btn-primary" onClick={handleCreateTask} disabled={submitting}>
             {t("إنشاء المهمة")}
           </button>
         </div>
