@@ -141,7 +141,7 @@ describe('OfficeSection', () => {
     expect(screen.getByText('مكتب 2')).toBeInTheDocument()
 
     // Check zones rendered
-    expect(screen.getByText('منطقة العمل')).toBeInTheDocument()
+    expect(screen.getAllByText('منطقة العمل').length).toBeGreaterThanOrEqual(1) // zone pill + legend chip
 
     // Check employee name
     expect(screen.getByText('أحمد محمد')).toBeInTheDocument()
@@ -392,6 +392,82 @@ describe('OfficeSection', () => {
     expect(screen.getByTestId('build-hint')).toHaveTextContent('غرف مكتشفة: 1')
   })
 
+  it('decor catalog places a user piece that can be dragged and deleted; none by default', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    // Clean office: no decor until the user adds some
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
+
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.mouseMove(canvas, { clientX: 205, clientY: 205 })
+    expect(screen.getByTestId('build-ghost')).toHaveAttribute('width', '100') // sofa 5 cells
+    fireEvent.click(canvas, { clientX: 205, clientY: 205 })
+    const placed = document.querySelector('[data-testid^="decor-"]')!
+    expect(placed).toBeTruthy()
+    expect(placed.getAttribute('data-decor-kind')).toBe('sofa')
+
+    // Drag it +2 cells, then save and verify persisted decor
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!) // stop placing
+    fireEvent.mouseDown(placed, { clientX: 210, clientY: 210 })
+    fireEvent.mouseMove(canvas, { clientX: 250, clientY: 210 })
+    fireEvent.mouseUp(canvas)
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT')
+    const saved = JSON.parse(JSON.parse(putCall![1].body).layout)
+    expect(saved.decor).toHaveLength(1)
+    expect(saved.decor[0]).toMatchObject({ kind: 'sofa', x: 12, y: 10, w: 5, h: 2 })
+
+    // Delete the selected piece
+    fireEvent.mouseDown(document.querySelector('[data-testid^="decor-"]')!, { clientX: 250, clientY: 210 })
+    fireEvent.mouseUp(canvas)
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
+  })
+
+  it('office size presets and custom size persist; shrinking clamps to content', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('28×18')
+
+    fireEvent.click(document.querySelector('[data-office-preset="44x28"]')!)
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('44×28')
+
+    fireEvent.change(screen.getByTestId('office-custom-width'), { target: { value: '50' } })
+    fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '30' } })
+    fireEvent.click(screen.getByTestId('office-custom-apply'))
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('50×30')
+
+    // Shrinking below placed content clamps instead of clipping items
+    // (content spans 24 wide, so 16 clamps back up to 24)
+    fireEvent.change(screen.getByTestId('office-custom-width'), { target: { value: '16' } })
+    fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '12' } })
+    fireEvent.click(screen.getByTestId('office-custom-apply'))
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('24×12')
+    fireEvent.click(document.querySelector('[data-office-preset="24x16"]')!)
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('24×16')
+
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT')
+    const saved = JSON.parse(JSON.parse(putCall![1].body).layout)
+    expect(saved.office_size).toEqual({ width: 24, depth: 16 })
+    expect(saved.rooms[0]).toMatchObject({ x: 0, y: 0, w: 24, h: 16 })
+  })
+
   it('snapToGrid helper snaps to grid size', () => {
     expect(officeHelpers.snapToGrid(23)).toBe(20)
     expect(officeHelpers.snapToGrid(27)).toBe(20)
@@ -448,8 +524,35 @@ describe('officeHelpers', () => {
       desks: [{ id: 'd1', label: 'Desk', x: 2, y: 2, w: 4, h: 3 }],
       zones: [{ id: 'z1', name: 'Zone', x: 0, y: 0, w: 24, h: 8 }],
     }
-    const size = officeHelpers.layoutToCanvasSize(layout)
-    expect(size.width).toBe(24 * 20) // 480
-    expect(size.height).toBe(16 * 20) // 320
+    const size = officeHelpers.layoutToCanvasSize(layout as any)
+    // Legacy layout: roomier derived office size (28x18 minimum)
+    expect(size.width).toBe(28 * 20)
+    expect(size.height).toBe(18 * 20)
+    const custom = officeHelpers.layoutToCanvasSize(
+      { ...layout, office_size: { width: 44, depth: 28 } } as any)
+    expect(custom).toEqual({ width: 44 * 20, height: 28 * 20 })
+  })
+})
+
+describe('bright office visuals (helpers)', () => {
+  it('classifies zone kinds in Arabic and English', () => {
+    expect(officeHelpers.zoneKind({ id: 'zone_meeting', name: 'غرفة الاجتماعات' })).toBe('meeting')
+    expect(officeHelpers.zoneKind({ id: 'z2', name: 'الاستراحة' })).toBe('lounge')
+    expect(officeHelpers.zoneKind({ id: 'z3', name: 'الكافيتريا' })).toBe('cafeteria')
+    expect(officeHelpers.zoneKind({ id: 'z4', name: 'منطقة اللعب' })).toBe('playground')
+    expect(officeHelpers.zoneKind({ id: 'z5', name: 'Focus' })).toBe('generic')
+  })
+  it('walk cycle visits seated -> to -> at -> back over one period', () => {
+    const phases = new Set<string>()
+    for (let t = 0; t < officeHelpers.WALK_PERIOD_S; t += 0.5)
+      phases.add(officeHelpers.walkCycle('emp-walk', t).phase)
+    expect(phases).toEqual(new Set(['seated', 'to', 'at', 'back']))
+  })
+  it('character palette is deterministic per employee', () => {
+    expect(officeHelpers.characterPalette('emp-1')).toEqual(officeHelpers.characterPalette('emp-1'))
+  })
+  it('pointAlongPath interpolates waypoints', () => {
+    const pt = officeHelpers.pointAlongPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], 0.75)
+    expect(pt.x).toBeCloseTo(10); expect(pt.y).toBeCloseTo(5)
   })
 })

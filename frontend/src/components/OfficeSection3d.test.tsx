@@ -24,6 +24,8 @@ vi.mock('../api/office', () => ({
   }),
   parseLayout: vi.fn((layout) => layout),
   serializeLayout: vi.fn((layout) => layout),
+  officeSizeOf: vi.fn((layout: any) => layout.office_size ?? { width: 32, depth: 20 }),
+  OFFICE_MIN_WIDTH: 16, OFFICE_MAX_WIDTH: 80, OFFICE_MIN_DEPTH: 12, OFFICE_MAX_DEPTH: 60,
 }))
 
 vi.mock('../api/employees', () => ({

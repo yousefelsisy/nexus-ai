@@ -3,6 +3,72 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.5.0] - 2026-12-22
+
+### Changed (clean spacious office — user-added decor, resizable floor)
+- Removed all built-in decor that made the office look crowded: zone
+  furniture, row/department carpets, corner plants, posters/clock, floor
+  and desk lamps, mugs/papers. Desks are clean (monitor/keyboard/mouse)
+  and the starter office is bigger (32x20) with desks well separated,
+  no zones/walls/doors by default.
+- Decor/furniture is now opt-in: a build-mode catalog (plant, sofa,
+  meeting table, rug, floor lamp, bookshelf, whiteboard, chair) the user
+  places, drags, rotates, resizes and deletes; pieces persist in the
+  layout (schema v3 `decor`) and render in both 2D and 3D.
+- The office itself is resizable: size presets (24x16 / 32x20 / 44x28 /
+  56x36) plus custom width/depth, persisted as `office_size`; the 2D
+  canvas, 3D floor/walls and camera framing follow it, and shrinking
+  clamps to the placed content so nothing is clipped or lost.
+
+### Changed (bright office visual redesign — look only, no new features)
+- Daylight office inspired by a reference video (original implementation, no
+  copied assets/code): large windows with sky, light walls and wood floor,
+  department-colored floor zones and monitors showing content.
+- Employees stand and walk between desks, meeting room, lounge, cafeteria
+  and playground on a calm cycle (working employees stay seated typing);
+  name + role labels in 2D and 3D; richer character variety/animation
+  (hair/skin/shirt palettes, walk swing, typing arms), reduced-motion safe.
+- Top-down 2D floorplan with labeled zones and legend when the user adds
+  them; bright theme. Fit-to-canvas zoom fixed so the office is never clipped.
+- Visual fixes after screenshot review: 2D walls/doors render as thin
+  bands (no white frame over the side room), zone/department names moved
+  to the legend under the canvas, employee name pills clamped inside the
+  canvas, fewer simultaneous walkers; 3D camera fits the whole office to
+  the container aspect, smaller lounge sofa, lighter quality presets
+  (pixel-ratio/FPS caps, no antialias below high, 512px shadows,
+  hardware-aware default quality, faster auto-degrade).
+
+## [0.4.0] - 2026-12-22
+
+### Added (meetings & growth — 7 features)
+- Meetings: create a meeting with agenda and participating employees, run a
+  turn-based discussion with transcript/decisions/action items, owner
+  intervention, and owner-approved conversion of action items into real tasks
+  (a meeting alone executes nothing).
+- Workday schedules + morning report: daily `HH:MM` schedules create draft
+  tasks for a responsible employee (once per day, or immediately via
+  "run now"); the morning report summarises the last 24 hours (tasks,
+  pending approvals, model cost, active employees).
+- Marketplace: curated skill sources and employee templates; skill install
+  from GitHub/raw URLs through the existing fetch + vetting path (admin
+  only), employee templates create employees with no provider key attached.
+- Visual memory: upload an image with title/description, stored server-side
+  and served back only through the authenticated image endpoint.
+- Generic retail cash-on-delivery (COD) store template: one click creates a
+  new company preset for a COD retail store (starter departments, employees
+  and order-intake/confirmation/shipping follow-up tasks). Generic only —
+  no real business names, prices or private data.
+- PWA + notifications: installable manifest/service worker (static shell
+  only, API traffic never cached), browser notification permission and push
+  subscription storage, test notification, in-app notification list with
+  mark-as-read. Honest limit: push subscriptions are stored but not sent
+  until VAPID keys are configured.
+- Simulations: describe a scenario and options; advisory risk/cost/impact
+  scoring with a recommendation. Executes nothing, creates no tasks and
+  spends no money.
+- All seven live in one lazy-loaded "Meetings & growth" section; see
+  `docs/FEATURES_0_4.md` for endpoints, limits and security notes.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed (user-journey problem hunt)

@@ -22,6 +22,7 @@ const SkillsSection = lazy(() => import('./components/SkillsSection').then(m => 
 const BoardsSection = lazy(() => import('./components/BoardsSection').then(m => ({ default: m.BoardsSection })))
 const ChatSection = lazy(() => import('./components/ChatSection').then(m => ({ default: m.ChatSection })))
 const DepartmentsSection = lazy(() => import('./components/DepartmentsSection').then(m => ({ default: m.DepartmentsSection })))
+const Features7Section = lazy(() => import('./components/Features7Section').then(m => ({ default: m.Features7Section })))
 import { CommandPalette } from './components/CommandPalette'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
@@ -34,7 +35,7 @@ import { getCurrentUser, logout, UserPublic } from './api/auth'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7'
 
 interface NavItem {
   id: View
@@ -67,6 +68,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'boards', label: "اللوحات", icon: <IconBoard />, requiresCompany: true },
       { id: 'approvals', label: "الموافقات", icon: <IconApproval />, requiresCompany: true },
       { id: 'adminboard', label: "لوحة الأدمن", icon: <IconAdmin />, requiresCompany: true },
+      { id: 'features7', label: "الاجتماعات والنمو", icon: <IconChat />, requiresCompany: true },
     ],
   },
   {
@@ -618,6 +620,9 @@ function App() {
         {view === 'pair' && (<div className="section"><PairPhoneSection /></div>)}
         {view === 'adminboard' && currentCompanyId && (
           <div className="section"><AdminBoardSection companyId={currentCompanyId} /></div>
+        )}
+        {view === 'features7' && currentCompanyId && (
+          <div className="section"><Features7Section companyId={currentCompanyId} onCompanyCreated={(id) => handleCompanySelect(id)} /></div>
         )}
       </Suspense></ErrorBoundary></main>
 

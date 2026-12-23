@@ -16,6 +16,11 @@ Object.defineProperty(mockCanvas, 'getContext', {
     textBaseline: '',
     fillText: vi.fn(),
     fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    ellipse: vi.fn(),
+    closePath: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
     beginPath: vi.fn(),
     roundRect: vi.fn(),
     fill: vi.fn(),
@@ -151,7 +156,7 @@ describe('buildOfficeScene', () => {
     const zones = Array.from(result.group.children).filter((c) => c.name.startsWith('zone-'))
     expect(zones.length).toBe(1)
     const zoneMeshes = Array.from(zones[0].children).filter((c) => c instanceof THREE.Mesh)
-    expect(zoneMeshes.length).toBe(1)
+    expect(zoneMeshes.length).toBeGreaterThan(1) // carpet + border + furniture
     const floorMat = zoneMeshes[0].material as THREE.MeshLambertMaterial
     expect(floorMat.transparent).toBe(true)
     expect(floorMat.opacity).toBeLessThan(1)
@@ -175,7 +180,8 @@ describe('buildOfficeScene', () => {
 
   it('builds avatars with body, head, ring, and label', () => {
     for (const [id, avatar] of result.avatarMeshes) {
-      const meshes = Array.from(avatar.children).filter((c) => c instanceof THREE.Mesh)
+      const meshes: THREE.Mesh[] = []
+      avatar.traverse((c) => { if (c instanceof THREE.Mesh) meshes.push(c) })
       const sprites = Array.from(avatar.children).filter((c) => c instanceof THREE.Sprite)
       expect(meshes.length).toBeGreaterThanOrEqual(3)
       expect(sprites.length).toBe(1)

@@ -34,6 +34,7 @@ from app.errors import (
     ConflictError,
     NotFoundError,
 )
+from app.features7.router import create_notification
 from app.memory.injection import inject_memory_into_task, store_injected_memory_ids
 from app.memory.service import MemoryService, MemorySource
 from app.models.approval_request import (
@@ -478,6 +479,11 @@ async def run_task(
             )
             session.add(approval)
             await session.flush()
+            await create_notification(
+                session, company_id=company_id, user_id=user.id, kind="approval_requested",
+                title="موافقة مطلوبة", body=f"المهمة «{task.title}» تنتظر موافقتك.",
+                related_type="approval", related_id=approval.id,
+            )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
             task.approval_request_id = approval.id
             session.add(task)
@@ -527,6 +533,11 @@ async def run_task(
             )
             session.add(approval)
             await session.flush()
+            await create_notification(
+                session, company_id=company_id, user_id=user.id, kind="approval_requested",
+                title="موافقة مطلوبة (ميزانية)", body=f"المهمة «{task.title}» توقفت لمراجعة الميزانية.",
+                related_type="approval", related_id=approval.id,
+            )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
             task.approval_request_id = approval.id
             session.add(task)
@@ -843,6 +854,11 @@ async def run_task(
                     except Exception as e:
                         logger.warning("memory_auto_capture_failed", task_id=task_id, error=str(e))
 
+            await create_notification(
+                session, company_id=company_id, user_id=user.id, kind="task_completed",
+                title="اكتملت مهمة", body=f"المهمة «{db_task.title}» اكتملت.",
+                related_type="task", related_id=db_task.id,
+            )
             await session.commit()
             await session.refresh(db_task)
 

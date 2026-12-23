@@ -1783,3 +1783,41 @@ button.presence-summary{cursor:pointer;font-family:inherit}
   .app{width:100%;max-width:100vw;grid-template-columns:minmax(0,1fr)}
   .app-header,.app-content,.app-footer{min-width:0;max-width:100vw;box-sizing:border-box}
 }
+
+/* Bright daylight office (2D floorplan + 3D frame) */
+.office-canvas-container {
+  background: linear-gradient(180deg, #bae6fd 0, #fef9c3 90px, #f7ecd4 240px, #f3e5c8 100%);
+  border: 1px solid #e7dcc8;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 10px 30px rgba(146,110,52,.14);
+}
+.office-3d-container {
+  background: linear-gradient(180deg, #bae6fd 0%, #e0f2fe 45%, #fef3c7 100%);
+  border: 1px solid #e7dcc8;
+}
+.office-legend {
+  position: absolute; bottom: 10px; inset-inline-start: 10px; z-index: 4;
+  display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 20px);
+  pointer-events: none;
+}
+.office-legend-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(255,255,255,.94); border: 1px solid #e7dcc8; border-radius: 999px;
+  padding: 3px 10px; font-size: .78rem; font-weight: 600; color: #334155;
+  box-shadow: 0 2px 8px rgba(146,110,52,.16);
+}
+.office-legend-dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.12); }
+.office-arm-type { animation: officeArmType .55s ease-in-out infinite alternate; }
+@keyframes officeArmType { from { transform: rotate(-4deg); } to { transform: rotate(7deg); } }
+.detail-department { color: var(--color-text-secondary); font-size: .9rem; margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .office-arm-type { animation: none; }
+}
+
+/* Office size controls (presets + custom width/depth) */
+.office-size-controls{flex-wrap:wrap;flex:1 1 100%;align-items:center}
+.office-size-current{font-weight:800;font-variant-numeric:tabular-nums;background:var(--color-bg-secondary);
+  border:var(--border-hairline,1px solid var(--color-border));border-radius:999px;padding:4px 12px}
+.office-size-custom{display:flex;gap:6px;align-items:center;font-size:.85rem;font-weight:600}
+.office-size-custom input{width:76px;padding:8px;border-radius:8px;border:1px solid var(--color-border);
+  background:var(--color-bg-primary);color:var(--color-text-primary)}
+@media (max-width:640px){.office-size-controls .btn{flex:1 1 42%}}

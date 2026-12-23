@@ -657,3 +657,32 @@ React frontend and Python backend unchanged (ADR-013 migration path). Steps:
 install Rust toolchain, scaffold src-tauri, port tray/background/sidecar management,
 verify Windows/Linux builds in CI, compare size/RAM vs Electron, then switch
 releases. Backend Rust rewrite is a separate later decision, not part of this.
+
+## 0.4 features — seven ideas approved by Yousef 2026-12-22
+
+Approved as one batch and implemented behind a single lazy-loaded
+"الاجتماعات والنمو" (Meetings & growth) section; see `docs/FEATURES_0_4.md`
+for how each works, its limits and its security notes.
+
+1. **AI meetings** — employees meet around an agenda for a set number of
+   rounds; the owner can intervene mid-meeting and must approve the
+   resulting action items before they become real work.
+2. **Autonomous workday + morning report** — recurring schedules run
+   employee work at a set time/frequency; a morning report summarises what
+   happened and what needs the owner.
+3. **Marketplace** — install a skill from a URL and add employees from
+   ready-made templates.
+4. **Visual memory** — attach images (with title/description) to company
+   memory so employees can refer to what things look like.
+5. **Retail cash-on-delivery store template** — one click creates a
+   company pre-set for a cash-on-delivery retail store (order intake,
+   confirmation and shipping follow-up).
+6. **PWA + notifications** — installable web app (manifest + service
+   worker), browser notification permission, Web Push subscription and an
+   in-app notification list with mark-as-read.
+7. **Simulations** — run a hypothetical scenario with the employees before
+   doing it for real; a simulation performs no real actions.
+
+The Tauri (Rust) desktop-shell migration above **stays on the roadmap
+unchanged** — these features are web/PWA work and neither replace nor
+delay it; the same React frontend ships inside the Tauri shell later.

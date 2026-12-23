@@ -101,7 +101,7 @@ async def get_or_create_layout(session, company_id: str, owner_user_id: str) -> 
         layout = OfficeLayout(
             company_id=company_id,
             owner_user_id=owner_user_id,
-            schema_version=2,
+            schema_version=validate_layout_json(get_default_starter_layout()).schema_version,
             layout=get_default_starter_layout(),
         )
         session.add(layout)

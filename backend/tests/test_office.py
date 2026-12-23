@@ -59,12 +59,14 @@ class TestOfficeLayout:
         data = resp.json()
         assert data["company_id"] == company_id
         assert data["version"] == 1
-        assert data["schema_version"] == 2
+        assert data["schema_version"] == 3
         layout = json.loads(data["layout"])
-        assert layout["schema_version"] == 2
+        assert layout["schema_version"] == 3
         assert len(layout["rooms"]) == 1
         assert len(layout["desks"]) == 7
-        assert len(layout["zones"]) == 2
+        assert layout["zones"] == []  # clean office: no built-in decor/zones
+        assert layout["decor"] == []
+        assert layout["office_size"] == {"width": 32, "depth": 20}
 
     def test_put_layout_save_persist_version_increment(self, client):
         """Test PUT /office/{company_id} saves layout, persists, and increments version."""
@@ -97,7 +99,7 @@ class TestOfficeLayout:
         assert put_resp.status_code == 200
         data = put_resp.json()
         assert data["version"] == initial_version + 1
-        assert data["schema_version"] == 2
+        assert data["schema_version"] == 3
 
         # Verify persisted
         get_resp2 = client.get(f"/office/{company_id}", headers={"Authorization": f"Bearer {token}"})
@@ -702,14 +704,25 @@ def test_sync_missing_columns_upgrades_old_db(tmp_path):
         assert sync_missing_columns(c) == []
 
 
-def test_layout_theme_walls_doors_roundtrip_and_starter_compact():
+def test_layout_theme_walls_doors_roundtrip_and_starter_clean_spacious():
     import json
     from app.office.layout import get_default_starter_layout, validate_layout_json
 
     layout = validate_layout_json(get_default_starter_layout())
-    assert layout.schema_version == 2
+    assert layout.schema_version == 3
     assert all(d.w == 3 and d.h == 2 for d in layout.desks)  # small desks
-    assert layout.walls and layout.doors
+    # Clean + spacious: no decor, zones, walls or doors by default, and
+    # desks are well separated (never stuck together).
+    assert layout.decor == [] and layout.zones == []
+    assert layout.walls == [] and layout.doors == []
+    assert (layout.office_size.width, layout.office_size.depth) == (32, 20)
+    for a in layout.desks:
+        for b in layout.desks:
+            if a.id >= b.id:
+                continue
+            gap_x = max(b.x - (a.x + a.w), a.x - (b.x + b.w))
+            gap_y = max(b.y - (a.y + a.h), a.y - (b.y + b.h))
+            assert gap_x >= 3 or gap_y >= 3, f"desks {a.id}/{b.id} too close"
     assert layout.theme.floor_color.startswith("#")
     data = json.loads(get_default_starter_layout())
     data["theme"]["floor_color"] = "#123456"
@@ -720,3 +733,44 @@ def test_layout_theme_walls_doors_roundtrip_and_starter_compact():
     # Old v1 layouts without the new fields still validate with defaults.
     old = validate_layout_json('{"schema_version":1,"rooms":[],"desks":[],"zones":[]}')
     assert old.walls == [] and old.theme.desk_color
+    assert old.decor == [] and old.office_size.width == 32
+
+
+def test_layout_decor_and_office_size_validation():
+    import json
+
+    import pytest
+    from pydantic import ValidationError
+
+    from app.office.layout import validate_layout_json
+
+    # User-placed decor + custom office size round-trip.
+    layout = validate_layout_json(json.dumps({
+        "schema_version": 3,
+        "office_size": {"width": 44, "depth": 28},
+        "rooms": [{"id": "room_main", "name": "المكتب", "x": 0, "y": 0, "w": 44, "h": 28}],
+        "desks": [], "zones": [],
+        "decor": [
+            {"id": "d1", "kind": "sofa", "x": 2, "y": 2, "w": 5, "h": 2, "color": "#64748b"},
+            {"id": "d2", "kind": "plant", "x": 40, "y": 24, "w": 2, "h": 2},
+        ],
+    }))
+    assert [d.kind for d in layout.decor] == ["sofa", "plant"]
+    assert layout.office_size.width == 44
+
+    # Unknown decor kind, duplicate ids, out-of-office items and absurd
+    # office sizes are rejected.
+    with pytest.raises(ValidationError):
+        validate_layout_json('{"decor":[{"id":"d1","kind":"rocket","x":0,"y":0,"w":1,"h":1}]}')
+    with pytest.raises(ValidationError):
+        validate_layout_json(json.dumps({"decor": [
+            {"id": "d1", "kind": "rug", "x": 0, "y": 0, "w": 2, "h": 2},
+            {"id": "d1", "kind": "lamp", "x": 3, "y": 0, "w": 2, "h": 2},
+        ]}))
+    with pytest.raises(ValidationError):
+        validate_layout_json(json.dumps({
+            "office_size": {"width": 16, "depth": 12},
+            "decor": [{"id": "d1", "kind": "sofa", "x": 14, "y": 0, "w": 5, "h": 2}],
+        }))
+    with pytest.raises(ValidationError):
+        validate_layout_json('{"office_size":{"width":500,"depth":20}}')

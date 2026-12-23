@@ -1,0 +1,1395 @@
+"""features7 batch: meetings, workday, marketplace, visual memory,
+retail COD template, notifications, simulations.
+
+All company-scoped endpoints enforce membership via require_company_role
+(non-members get 404, IDOR-safe, same as the rest of the API). Nothing here
+hires, spends or sends externally on its own: meeting action items become
+tasks only on approve-actions, marketplace employees only on the explicit
+template call, notifications are in-app only (push subscriptions are stored,
+never sent to), simulations never execute.
+"""
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import structlog
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+
+from app import db
+from app.auth import get_current_user
+from app.collab.permissions import CompanyRole, require_company_role
+from app.db import User
+from app.errors import ConflictError, NotFoundError, ValidationError
+from app.features7.models import (
+    Meeting,
+    Notification,
+    PushSubscription,
+    Simulation,
+    VisualMemory,
+    WorkSchedule,
+)
+from app.models.approval_request import ApprovalRequest, ApprovalStatus
+from app.models.company import Company
+from app.models.department import Department
+from app.models.employee import Employee
+from app.models.membership import CompanyMembership
+from app.models.skill import Skill
+from app.models.task import Task, TaskStatus
+from app.skills.service import parse_skill_md, slugify
+from app.skills.vetting import vet_skill
+
+logger = structlog.get_logger()
+
+router = APIRouter(tags=["features7"])
+
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _loads(raw: str | None, default: Any) -> Any:
+    try:
+        value = json.loads(raw) if raw else default
+    except (json.JSONDecodeError, TypeError):
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+async def _employees_in_company(session, company_id: str, employee_ids: list[str]) -> list[Employee]:
+    """Resolve ids, preserving order; any foreign/missing id is a 404."""
+    employees = []
+    for employee_id in employee_ids:
+        employee = await session.get(Employee, employee_id)
+        if not employee or employee.company_id != company_id:
+            raise NotFoundError("Employee not found")
+        employees.append(employee)
+    return employees
+
+
+async def create_notification(
+    session,
+    *,
+    company_id: str,
+    user_id: str,
+    kind: str,
+    title: str,
+    body: str = "",
+    related_type: str | None = None,
+    related_id: str | None = None,
+) -> Notification:
+    """Add an in-app notification to the caller's session (no commit, no
+    external send). Hooks in tasks/router.py call this inside their own
+    transaction so the notification lands atomically with the event."""
+    note = Notification(
+        company_id=company_id,
+        user_id=user_id,
+        kind=kind,
+        title=title[:255],
+        body=body,
+        related_type=related_type,
+        related_id=related_id,
+    )
+    session.add(note)
+    return note
+
+
+# ---------------------------------------------------------------- meetings
+
+
+class MeetingCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    title: str = Field(min_length=1, max_length=255)
+    agenda: str = ""
+    participant_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class InterveneIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+def _meeting_public(m: Meeting) -> dict:
+    return {
+        "id": m.id,
+        "company_id": m.company_id,
+        "created_by": m.created_by,
+        "title": m.title,
+        "agenda": m.agenda,
+        "participant_ids": _loads(m.participant_ids, []),
+        "transcript": _loads(m.transcript, []),
+        "decisions": _loads(m.decisions, []),
+        "action_items": _loads(m.action_items, []),
+        "status": m.status,
+        "created_at": m.created_at,
+        "updated_at": m.updated_at,
+    }
+
+
+async def _get_meeting(session, company_id: str, meeting_id: str) -> Meeting:
+    meeting = await session.get(Meeting, meeting_id)
+    if not meeting or meeting.company_id != company_id:
+        raise NotFoundError("Meeting not found")
+    return meeting
+
+
+def _deterministic_turn(employee: Employee, meeting: Meeting) -> str:
+    """Role-based substantive fallback when no working provider exists."""
+    role = (employee.role or "").lower()
+    agenda = (meeting.agenda or meeting.title).strip()
+    if any(k in role for k in ("market", "تسويق", "content", "محتوى")):
+        angle = (
+            "من ناحية التسويق: الأولوية لرسالة واحدة واضحة للعميل مع السعر والشحن والدفع عند الاستلام، "
+            "ونقيس النتيجة بعدد الرسائل والطلبات المؤكدة لا بالمشاهدات فقط"
+        )
+    elif any(k in role for k in ("sales", "مبيعات", "support", "دعم", "customer", "عملاء")):
+        angle = (
+            "من ناحية المبيعات والدعم: لازم نجمع اسم العميل وعنوانه ورقمه والمقاس قبل تأكيد أي طلب، "
+            "ونرد بسرعة وبأدب حتى مع العميل الصعب، من غير وعود بخصم غير معتمد"
+        )
+    elif any(k in role for k in ("financ", "budget", "مال", "حساب")):
+        angle = (
+            "من ناحية التكلفة: أي خطوة لازم يكون لها سقف صرف واضح ونراجع العائد قبل ما نكررها، "
+            "والبدائل المجانية تتجرب الأول"
+        )
+    elif any(k in role for k in ("ceo", "manager", "lead", "مدير", "رئيس")):
+        angle = (
+            "كمسؤول عن القرار: هنختار خطوة واحدة قابلة للقياس هذا الأسبوع، "
+            "وكل مهمة لها صاحب وموعد مراجعة، وأي صرف أو توظيف يحتاج موافقة صريحة"
+        )
+    else:
+        angle = (
+            "من ناحية التنفيذ: نقسم الموضوع لخطوات صغيرة قابلة للتحقق، "
+            "ونوثق ما تم فعلا بدل الافتراضات، ونرفع أي عائق فورا"
+        )
+    return f"بخصوص «{agenda}»: {angle}. أقترح أن نبدأ بأصغر خطوة تثبت النتيجة ثم نوسع بناء على الأرقام."
+
+
+async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: list[dict]) -> str | None:
+    """One short provider call if the employee has a working provider.
+
+    Returns None on any failure so the caller falls back deterministically.
+    Only reached from the explicit user-triggered run/intervene endpoints.
+    """
+    if not employee.provider_connection_id or not employee.provider_model_id:
+        return None
+    try:
+        from app.adapters.openai import OpenAIAdapter, OpenAIConfig
+        from app.models.provider_connection import ProviderConnection
+        from app.secret_store import retrieve_secret
+
+        provider = await session.get(ProviderConnection, employee.provider_connection_id)
+        if not provider:
+            return None
+        secret = retrieve_secret(provider.secret_ref) if provider.secret_ref else None
+        adapter = OpenAIAdapter(OpenAIConfig(base_url=provider.base_url, secret_ref=None, timeout=30.0))
+        context = "\n".join(f"{t.get('speaker_name', '?')}: {t.get('content', '')}" for t in prior[-6:])
+        prompt = (
+            "اجتماع: " + meeting.title + "\n" + "الأجندة: " + meeting.agenda + "\n"
+            + (("ما قيل حتى الآن:\n" + context) if context else "") + "\n"
+            "شارك برأي عملي محدد في فقرة قصيرة واحدة من منظور دورك، مع اقتراح خطوة قابلة للتنفيذ. "
+            "لا تدّعِ أنك نفذت شيئا خارج الاجتماع."
+        )
+        completion = await asyncio.wait_for(
+            adapter.chat_completion(
+                system_prompt=employee.system_prompt or f"You are {employee.name}, {employee.role}.",
+                user_prompt=prompt,
+                secret_value=secret,
+                model=employee.provider_model_id,
+            ),
+            timeout=35,
+        )
+        text = adapter.extract_text_from_completion(completion).strip()
+        return text or None
+    except Exception:
+        logger.info("meeting_provider_turn_failed", employee_id=employee.id)
+        return None
+
+
+@router.post("/companies/{company_id}/meetings", status_code=status.HTTP_201_CREATED)
+async def create_meeting(company_id: str, body: MeetingCreate, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        await _employees_in_company(session, company_id, body.participant_ids)
+        meeting = Meeting(
+            company_id=company_id,
+            created_by=user.id,
+            title=body.title.strip(),
+            agenda=body.agenda,
+            participant_ids=json.dumps(list(dict.fromkeys(body.participant_ids))),
+        )
+        session.add(meeting)
+        await session.commit()
+        await session.refresh(meeting)
+        return _meeting_public(meeting)
+
+
+@router.get("/companies/{company_id}/meetings")
+async def list_meetings(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        rows = (
+            (
+                await session.execute(
+                    select(Meeting).where(Meeting.company_id == company_id).order_by(Meeting.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [_meeting_public(m) for m in rows]
+
+
+@router.get("/companies/{company_id}/meetings/{meeting_id}")
+async def get_meeting(company_id: str, meeting_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        return _meeting_public(await _get_meeting(session, company_id, meeting_id))
+
+
+@router.post("/companies/{company_id}/meetings/{meeting_id}/run")
+async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        meeting = await _get_meeting(session, company_id, meeting_id)
+        if meeting.status == "actions_approved":
+            raise ConflictError("Meeting actions already approved; create a new meeting to re-run")
+        participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
+        transcript: list[dict] = []
+        for employee in participants:
+            text = await _provider_turn(session, employee, meeting, transcript)
+            transcript.append(
+                {
+                    "speaker_id": employee.id,
+                    "speaker_name": employee.name,
+                    "role": employee.role,
+                    "kind": "employee",
+                    "source": "provider" if text else "deterministic",
+                    "content": text or _deterministic_turn(employee, meeting),
+                    "at": _now().isoformat(),
+                }
+            )
+        agenda = (meeting.agenda or meeting.title).strip()
+        decisions = [
+            f"البدء بخطوة صغيرة قابلة للقياس بخصوص «{agenda}» ومراجعة نتيجتها قبل التوسع.",
+            "لا صرف ولا توظيف ولا إرسال خارجي إلا بموافقة صريحة من صاحب الشركة.",
+        ]
+        action_items = [
+            {
+                "title": f"[{meeting.title}] خطوة {employee.role}: {agenda}"[:255],
+                "prompt": (
+                    f"نفّذ الخطوة المتفق عليها في اجتماع «{meeting.title}» بخصوص: {agenda}. "
+                    f"من منظور دورك ({employee.role}) قدّم نتيجة عملية موثقة، واذكر أي عائق أو تكلفة قبل أي صرف."
+                ),
+                "employee_id": employee.id,
+                "status": "proposed",
+            }
+            for employee in participants
+        ]
+        meeting.transcript = json.dumps(transcript, ensure_ascii=False)
+        meeting.decisions = json.dumps(decisions, ensure_ascii=False)
+        meeting.action_items = json.dumps(action_items, ensure_ascii=False)
+        meeting.status = "completed"
+        await session.commit()
+        await session.refresh(meeting)
+        return _meeting_public(meeting)
+
+
+@router.post("/companies/{company_id}/meetings/{meeting_id}/intervene")
+async def intervene_meeting(
+    company_id: str, meeting_id: str, body: InterveneIn, user: User = Depends(get_current_user)
+):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        meeting = await _get_meeting(session, company_id, meeting_id)
+        participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
+        transcript = _loads(meeting.transcript, [])
+        transcript.append(
+            {
+                "speaker_id": user.id,
+                "speaker_name": "user",
+                "role": "owner",
+                "kind": "user",
+                "source": "user",
+                "content": body.message.strip(),
+                "at": _now().isoformat(),
+            }
+        )
+        responder = participants[0] if participants else None
+        if responder is not None:
+            text = await _provider_turn(session, responder, meeting, transcript)
+            source = "provider" if text else "deterministic"
+            if not text:
+                text = (
+                    f"وصلت ملاحظتك: «{body.message.strip()}». "
+                    + _deterministic_turn(responder, meeting)
+                    + " هنعدّل الخطة على هذا الأساس ونعرض النتيجة قبل أي تنفيذ خارجي."
+                )
+            transcript.append(
+                {
+                    "speaker_id": responder.id,
+                    "speaker_name": responder.name,
+                    "role": responder.role,
+                    "kind": "employee",
+                    "source": source,
+                    "content": text,
+                    "at": _now().isoformat(),
+                }
+            )
+        meeting.transcript = json.dumps(transcript, ensure_ascii=False)
+        if meeting.status == "draft":
+            meeting.status = "completed"
+        await session.commit()
+        await session.refresh(meeting)
+        return _meeting_public(meeting)
+
+
+@router.post("/companies/{company_id}/meetings/{meeting_id}/approve-actions")
+async def approve_meeting_actions(company_id: str, meeting_id: str, user: User = Depends(get_current_user)):
+    """The ONLY point meeting action items become tasks (explicit user call).
+    Idempotent: a second call returns the already-created task ids."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        meeting = await _get_meeting(session, company_id, meeting_id)
+        action_items = _loads(meeting.action_items, [])
+        if meeting.status == "actions_approved":
+            return {
+                "meeting": _meeting_public(meeting),
+                "task_ids": [a["task_id"] for a in action_items if a.get("task_id")],
+                "already_approved": True,
+            }
+        if not action_items:
+            raise ConflictError("Meeting has no action items; run the meeting first")
+        task_ids = []
+        for item in action_items:
+            employee = await session.get(Employee, item.get("employee_id") or "")
+            if not employee or employee.company_id != company_id:
+                raise NotFoundError("Employee not found")
+            task = Task(
+                company_id=company_id,
+                employee_id=employee.id,
+                title=item["title"][:255],
+                prompt=item["prompt"],
+                status=TaskStatus.DRAFT.value,
+            )
+            session.add(task)
+            await session.flush()
+            item["task_id"] = task.id
+            item["status"] = "task_created"
+            task_ids.append(task.id)
+        meeting.action_items = json.dumps(action_items, ensure_ascii=False)
+        meeting.status = "actions_approved"
+        await session.commit()
+        await session.refresh(meeting)
+        return {"meeting": _meeting_public(meeting), "task_ids": task_ids, "already_approved": False}
+
+
+# ------------------------------------------------------- workday / schedules
+
+
+class ScheduleCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    name: str = Field(min_length=1, max_length=255)
+    cron_or_time: str = Field(min_length=1, max_length=100)
+    task_template: dict | str = Field(default_factory=dict)
+    employee_id: str
+    enabled: bool = True
+
+
+class SchedulePatch(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    cron_or_time: str | None = Field(default=None, max_length=100)
+    task_template: dict | str | None = None
+    employee_id: str | None = None
+    enabled: bool | None = None
+
+
+def _validate_cron_or_time(value: str) -> str:
+    value = value.strip()
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", value)
+    if m:
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
+    parts = value.split()
+    if len(parts) == 5 and all(re.fullmatch(r"[\d\*/,\-]+", p) for p in parts):
+        return value
+    raise ValidationError("cron_or_time must be HH:MM or a 5-field cron expression")
+
+
+def _template_dict(template: dict | str, fallback_title: str) -> dict:
+    if isinstance(template, str):
+        return {"title": fallback_title, "prompt": template}
+    return {
+        "title": str(template.get("title") or fallback_title)[:255],
+        "prompt": str(template.get("prompt") or template.get("title") or fallback_title),
+    }
+
+
+def _schedule_public(s: WorkSchedule) -> dict:
+    return {
+        "id": s.id,
+        "company_id": s.company_id,
+        "created_by": s.created_by,
+        "name": s.name,
+        "cron_or_time": s.cron_or_time,
+        "task_template": _loads(s.task_template, {}),
+        "employee_id": s.employee_id,
+        "enabled": s.enabled,
+        "last_run_date": s.last_run_date,
+        "last_run_at": s.last_run_at,
+        "created_at": s.created_at,
+        "updated_at": s.updated_at,
+    }
+
+
+async def _get_schedule(session, company_id: str, schedule_id: str) -> WorkSchedule:
+    schedule = await session.get(WorkSchedule, schedule_id)
+    if not schedule or schedule.company_id != company_id:
+        raise NotFoundError("Schedule not found")
+    return schedule
+
+
+async def _create_task_from_schedule(session, schedule: WorkSchedule) -> Task:
+    template = _loads(schedule.task_template, {})
+    task = Task(
+        company_id=schedule.company_id,
+        employee_id=schedule.employee_id,
+        title=str(template.get("title") or schedule.name)[:255],
+        prompt=str(template.get("prompt") or schedule.name),
+        status=TaskStatus.DRAFT.value,
+    )
+    session.add(task)
+    await session.flush()
+    schedule.last_run_date = _now().date().isoformat()
+    schedule.last_run_at = _now()
+    return task
+
+
+@router.post("/companies/{company_id}/schedules", status_code=status.HTTP_201_CREATED)
+async def create_schedule(company_id: str, body: ScheduleCreate, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        await _employees_in_company(session, company_id, [body.employee_id])
+        schedule = WorkSchedule(
+            company_id=company_id,
+            created_by=user.id,
+            name=body.name.strip(),
+            cron_or_time=_validate_cron_or_time(body.cron_or_time),
+            task_template=json.dumps(_template_dict(body.task_template, body.name.strip()), ensure_ascii=False),
+            employee_id=body.employee_id,
+            enabled=body.enabled,
+        )
+        session.add(schedule)
+        await session.commit()
+        await session.refresh(schedule)
+        return _schedule_public(schedule)
+
+
+@router.get("/companies/{company_id}/schedules")
+async def list_schedules(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        rows = (
+            (
+                await session.execute(
+                    select(WorkSchedule)
+                    .where(WorkSchedule.company_id == company_id)
+                    .order_by(WorkSchedule.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [_schedule_public(s) for s in rows]
+
+
+@router.get("/companies/{company_id}/schedules/{schedule_id}")
+async def get_schedule(company_id: str, schedule_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        return _schedule_public(await _get_schedule(session, company_id, schedule_id))
+
+
+@router.patch("/companies/{company_id}/schedules/{schedule_id}")
+async def patch_schedule(
+    company_id: str, schedule_id: str, body: SchedulePatch, user: User = Depends(get_current_user)
+):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        schedule = await _get_schedule(session, company_id, schedule_id)
+        if body.name is not None:
+            if not body.name.strip():
+                raise ValidationError("Name cannot be empty")
+            schedule.name = body.name.strip()
+        if body.cron_or_time is not None:
+            schedule.cron_or_time = _validate_cron_or_time(body.cron_or_time)
+        if body.task_template is not None:
+            schedule.task_template = json.dumps(
+                _template_dict(body.task_template, schedule.name), ensure_ascii=False
+            )
+        if body.employee_id is not None:
+            await _employees_in_company(session, company_id, [body.employee_id])
+            schedule.employee_id = body.employee_id
+        if body.enabled is not None:
+            schedule.enabled = body.enabled
+        await session.commit()
+        await session.refresh(schedule)
+        return _schedule_public(schedule)
+
+
+@router.delete("/companies/{company_id}/schedules/{schedule_id}")
+async def delete_schedule(company_id: str, schedule_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        schedule = await _get_schedule(session, company_id, schedule_id)
+        await session.delete(schedule)
+        await session.commit()
+        return {"message": "deleted"}
+
+
+@router.post("/companies/{company_id}/schedules/{schedule_id}/run-now")
+async def run_schedule_now(company_id: str, schedule_id: str, user: User = Depends(get_current_user)):
+    """Explicit user call: creates one draft task (never auto-runs/spends)."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        schedule = await _get_schedule(session, company_id, schedule_id)
+        task = await _create_task_from_schedule(session, schedule)
+        await session.commit()
+        return {
+            "schedule": _schedule_public(schedule),
+            "task_id": task.id,
+            "task": {"id": task.id, "title": task.title, "status": task.status, "employee_id": task.employee_id},
+        }
+
+
+def _schedule_due(schedule: WorkSchedule, now: datetime) -> bool:
+    """Daily HH:MM (or 'M H * * *' cron) due check, once per day."""
+    if not schedule.enabled or schedule.last_run_date == now.date().isoformat():
+        return False
+    value = schedule.cron_or_time.strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", value)
+    if not m:
+        parts = value.split()
+        if len(parts) == 5 and parts[2:] == ["*", "*", "*"] and parts[0].isdigit() and parts[1].isdigit():
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", f"{parts[1]}:{int(parts[0]):02d}")
+        else:
+            return False  # richer crons: run-now only, documented limit
+    due_minutes = int(m.group(1)) * 60 + int(m.group(2))
+    return now.hour * 60 + now.minute >= due_minutes
+
+
+async def scheduler_tick(now: datetime | None = None) -> list[str]:
+    """Create draft tasks for due schedules. Idempotent per day via
+    last_run_date. Returns created task ids. Safe to call repeatedly."""
+    now = now or _now()
+    created: list[str] = []
+    async with db.async_session_factory() as session:
+        rows = (
+            (await session.execute(select(WorkSchedule).where(WorkSchedule.enabled == True))).scalars().all()
+        )
+        for schedule in rows:
+            if _schedule_due(schedule, now):
+                task = await _create_task_from_schedule(session, schedule)
+                # _create_task_from_schedule stamps today; honour injected now.
+                schedule.last_run_date = now.date().isoformat()
+                schedule.last_run_at = now
+                created.append(task.id)
+        await session.commit()
+    return created
+
+
+async def scheduler_loop(interval_seconds: int = 60) -> None:
+    """Startup background loop (wired in main.py); failures never crash app."""
+    while True:
+        try:
+            await scheduler_tick()
+        except Exception:
+            logger.warning("scheduler_tick_failed")
+        await asyncio.sleep(interval_seconds)
+
+
+@router.get("/companies/{company_id}/morning-report")
+async def morning_report(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        since = _now() - timedelta(hours=24)
+        tasks = (
+            (
+                await session.execute(
+                    select(Task).where(Task.company_id == company_id, Task.created_at >= since)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        done = [t for t in tasks if t.status == TaskStatus.COMPLETED.value]
+        pending_approvals = (
+            await session.execute(
+                select(func.count())
+                .select_from(ApprovalRequest)
+                .where(
+                    ApprovalRequest.company_id == company_id,
+                    ApprovalRequest.status == ApprovalStatus.PENDING.value,
+                )
+            )
+        ).scalar() or 0
+        cost = round(sum(t.cost_usd or 0.0 for t in tasks), 6)
+        active_employee_ids = {t.employee_id for t in tasks}
+        employees_active = (
+            await session.execute(
+                select(func.count())
+                .select_from(Employee)
+                .where(Employee.company_id == company_id, Employee.status == "active")
+            )
+        ).scalar() or 0
+        summary = (
+            f"آخر ٢٤ ساعة: {len(done)} مهمة اكتملت من أصل {len(tasks)}، "
+            f"{pending_approvals} موافقة معلقة، التكلفة ${cost:.4f}، "
+            f"{len(active_employee_ids)} موظف اشتغل على مهام ({employees_active} موظف نشط إجمالا)."
+        )
+        return {
+            "company_id": company_id,
+            "window_hours": 24,
+            "since": since,
+            "tasks_total_24h": len(tasks),
+            "tasks_done_24h": len(done),
+            "tasks_by_status": {
+                s: sum(1 for t in tasks if t.status == s) for s in sorted({t.status for t in tasks})
+            },
+            "pending_approvals": pending_approvals,
+            "cost_usd_24h": cost,
+            "employees_active": employees_active,
+            "employees_with_tasks_24h": len(active_employee_ids),
+            "summary": summary,
+        }
+
+
+# ---------------------------------------------------------------- marketplace
+
+# Curated, well-known public skill sources. Installing still goes through the
+# exact same fetch + vetting path as /skills/import (github-only, blocked
+# content rejected); the catalog itself grants nothing.
+SKILL_CATALOG = [
+    {
+        "id": "anthropic-skills",
+        "name": "Anthropic Skills (official examples)",
+        "description": "Official example Agent Skills from Anthropic.",
+        "url": "https://github.com/anthropics/skills",
+        "kind": "github_skill_source",
+    },
+    {
+        "id": "obra-superpowers",
+        "name": "Superpowers skills",
+        "description": "Community collection of development workflow skills.",
+        "url": "https://github.com/obra/superpowers",
+        "kind": "github_skill_source",
+    },
+    {
+        "id": "awesome-claude-skills",
+        "name": "Awesome Claude Skills (index)",
+        "description": "Curated index of community skills; pick a SKILL.md URL from it to install.",
+        "url": "https://github.com/travisvn/awesome-claude-skills",
+        "kind": "github_skill_source",
+    },
+]
+
+EMPLOYEE_TEMPLATES = [
+    {
+        "id": "marketing-copywriter",
+        "name": "مسوّق محتوى",
+        "role": "Marketing Copywriter",
+        "rank": "member",
+        "system_prompt": "اكتب محتوى تسويقيا واضحا وصادقا: السعر والشحن والدفع عند الاستلام مذكورون بوضوح، بدون مبالغة أو وعود غير مؤكدة. أي نشر أو صرف يحتاج موافقة صريحة.",
+        "description": "Arabic marketing copy with clear price/shipping/COD.",
+    },
+    {
+        "id": "sales-support",
+        "name": "مبيعات ودعم عملاء",
+        "role": "Sales & Customer Support",
+        "rank": "member",
+        "system_prompt": "كن مهذبا وصبورا مع العملاء حتى الصعب منهم. اجمع الاسم والعنوان ورقم الهاتف والمقاس قبل تأكيد أي طلب، ولا تعد بخصم غير معتمد، ولا ترسل لأي عميل بدون موافقة صريحة.",
+        "description": "Polite COD order-taking and support.",
+    },
+    {
+        "id": "research-analyst",
+        "name": "باحث ومحلل",
+        "role": "Research Analyst",
+        "rank": "senior",
+        "system_prompt": "ابحث في مصادر موثوقة أولا، لا تخترع أرقاما، اذكر المصدر مع كل معلومة مهمة، وفرّق بين المؤكد وغير المؤكد.",
+        "description": "Sourced research and summaries.",
+    },
+    {
+        "id": "code-reviewer",
+        "name": "مراجع كود",
+        "role": "Code Reviewer",
+        "rank": "senior",
+        "system_prompt": "راجع الكود: صحة المنطق، حالات الحواف، الأمان والصلاحيات، الأداء، والاختبارات الناقصة. اذكر الملف والسطر واقترح إصلاحا محددا.",
+        "description": "Code review for correctness/security/tests.",
+    },
+    {
+        "id": "operations-coordinator",
+        "name": "منسق عمليات",
+        "role": "Operations Coordinator",
+        "rank": "team_lead",
+        "system_prompt": "نسّق المهام اليومية: أولويات واضحة، صاحب لكل مهمة، متابعة للموافقات المعلقة، وتقرير صباحي مختصر بالأرقام. لا توظيف ولا صرف بدون موافقة صريحة.",
+        "description": "Daily coordination and morning reporting.",
+    },
+]
+
+
+class InstallSkillIn(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+
+
+class EmployeeTemplateIn(BaseModel):
+    template_id: str = Field(min_length=1, max_length=100)
+    name: str | None = Field(default=None, max_length=255)
+    department_id: str | None = None
+
+
+def _skill_public(s: Skill) -> dict:
+    return {
+        "id": s.id,
+        "company_id": s.company_id,
+        "name": s.name,
+        "display_name": s.display_name,
+        "description": s.description,
+        "source": s.source,
+        "source_url": s.source_url,
+        "version": s.version,
+        "vetting_status": s.vetting_status,
+        "vetting_report": _loads(s.vetting_report, {}),
+        "enabled": s.enabled,
+        "is_builtin": s.is_builtin,
+        "created_at": s.created_at,
+    }
+
+
+@router.get("/companies/{company_id}/marketplace")
+async def marketplace_catalog(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+    return {"skill_sources": SKILL_CATALOG, "employee_templates": EMPLOYEE_TEMPLATES}
+
+
+@router.post("/companies/{company_id}/marketplace/install-skill", status_code=status.HTTP_201_CREATED)
+async def marketplace_install_skill(
+    company_id: str, body: InstallSkillIn, user: User = Depends(get_current_user)
+):
+    """Same rules as skills import: github/raw only, SKILL.md, vetting gate.
+    Admin only (matches /skills/import). Blocked content is rejected."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+    url = body.url.strip()
+    if not (url.startswith("https://github.com/") or url.startswith("https://raw.githubusercontent.com/")):
+        raise ValidationError("Only github.com / raw.githubusercontent.com URLs allowed")
+    raw = url.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
+    if not raw.lower().endswith("skill.md"):
+        raw = raw.rstrip("/") + "/SKILL.md"
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=True) as client:
+            response = await client.get(raw)
+    except httpx.HTTPError as exc:
+        raise ValidationError(f"Could not fetch SKILL.md: {exc}") from None
+    if response.status_code != 200:
+        raise ValidationError(f"Could not fetch SKILL.md ({response.status_code})")
+    if len(response.content) > 1_000_000:
+        raise ValidationError("SKILL.md too large (max 1MB)")
+    slug, display, desc, instructions = parse_skill_md(response.text)
+    report = vet_skill(instructions)
+    if report["status"] == "blocked":
+        raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        existing = (
+            await session.execute(
+                select(Skill).where(Skill.company_id == company_id, Skill.name == slugify(slug))
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise ConflictError("Skill with this name already exists in company")
+        skill = Skill(
+            company_id=company_id,
+            owner_user_id=user.id,
+            name=slugify(slug),
+            display_name=display,
+            description=desc,
+            instructions=instructions,
+            source="github",
+            source_url=url,
+            version="1.0.0",
+            vetting_status=report["status"],
+            vetting_report=json.dumps(report),
+            enabled=True,
+            is_builtin=False,
+        )
+        session.add(skill)
+        await session.commit()
+        await session.refresh(skill)
+        return _skill_public(skill)
+
+
+def _employee_public(e: Employee) -> dict:
+    return {
+        "id": e.id,
+        "company_id": e.company_id,
+        "name": e.name,
+        "role": e.role,
+        "system_prompt": e.system_prompt,
+        "provider_connection_id": e.provider_connection_id,
+        "provider_model_id": e.provider_model_id,
+        "status": e.status,
+        "department_id": e.department_id,
+        "rank": e.rank,
+        "created_at": e.created_at,
+    }
+
+
+@router.post("/companies/{company_id}/marketplace/employee-template", status_code=status.HTTP_201_CREATED)
+async def marketplace_employee_template(
+    company_id: str, body: EmployeeTemplateIn, user: User = Depends(get_current_user)
+):
+    """Creates an employee ONLY on this explicit user call (admin+, matching
+    employee creation). No provider key is attached."""
+    template = next((t for t in EMPLOYEE_TEMPLATES if t["id"] == body.template_id), None)
+    if not template:
+        raise NotFoundError("Employee template not found")
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        if body.department_id:
+            dept = await session.get(Department, body.department_id)
+            if not dept or dept.company_id != company_id:
+                raise NotFoundError("Department not found")
+        company = await session.get(Company, company_id)
+        employee = Employee(
+            company_id=company_id,
+            owner_user_id=company.owner_user_id if company else user.id,
+            name=(body.name or template["name"]).strip(),
+            role=template["role"],
+            system_prompt=template["system_prompt"],
+            provider_connection_id=None,
+            provider_model_id=None,
+            department_id=body.department_id,
+            rank=template["rank"],
+        )
+        session.add(employee)
+        await session.commit()
+        await session.refresh(employee)
+        return {"template_id": template["id"], "employee": _employee_public(employee)}
+
+
+# ------------------------------------------------------------- visual memory
+
+_IMAGE_MAGIC = [
+    (b"\x89PNG\r\n\x1a\n", "image/png", ".png"),
+    (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
+    (b"GIF87a", "image/gif", ".gif"),
+    (b"GIF89a", "image/gif", ".gif"),
+]
+
+
+def _detect_image(data: bytes) -> tuple[str, str] | None:
+    for magic, content_type, ext in _IMAGE_MAGIC:
+        if data.startswith(magic):
+            return content_type, ext
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", ".webp"
+    return None
+
+
+def visual_memory_dir() -> Path:
+    base = Path(os.environ.get("NEXUS_DATA_DIR", Path.home() / ".nexus-ai")).expanduser()
+    return base / "visual_memory"
+
+
+class VisualMemoryCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    caption: str = Field(default="", max_length=2000)
+    employee_id: str | None = None
+    task_id: str | None = None
+    image_data_url: str | None = None
+    file_name: str | None = Field(default=None, max_length=255)
+    content_base64: str | None = None
+
+
+def _visual_public(v: VisualMemory) -> dict:
+    return {
+        "id": v.id,
+        "company_id": v.company_id,
+        "created_by": v.created_by,
+        "caption": v.caption,
+        "employee_id": v.employee_id,
+        "task_id": v.task_id,
+        "file_name": v.file_name,
+        "content_type": v.content_type,
+        "size_bytes": v.size_bytes,
+        "image_url": f"/companies/{v.company_id}/visual-memories/{v.id}/image",
+        "created_at": v.created_at,
+    }
+
+
+@router.post("/companies/{company_id}/visual-memories", status_code=status.HTTP_201_CREATED)
+async def create_visual_memory(
+    company_id: str, body: VisualMemoryCreate, user: User = Depends(get_current_user)
+):
+    encoded = body.content_base64
+    if body.image_data_url:
+        m = re.fullmatch(r"data:image/[a-zA-Z0-9.+-]+;base64,(.+)", body.image_data_url.strip(), re.S)
+        if not m:
+            raise ValidationError("image_data_url must be a base64 image data URL")
+        encoded = m.group(1)
+    if not encoded:
+        raise ValidationError("Provide image_data_url or content_base64")
+    if len(encoded) > (MAX_IMAGE_BYTES * 4 // 3 + 1024):
+        raise ValidationError("Image too large (max 5MB)")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValidationError("Invalid base64 image data") from None
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValidationError("Image too large (max 5MB)")
+    detected = _detect_image(data)
+    if not detected:
+        raise ValidationError("Unsupported image type (PNG/JPEG/GIF/WebP only, checked by magic bytes)")
+    content_type, ext = detected
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        if body.employee_id:
+            await _employees_in_company(session, company_id, [body.employee_id])
+        if body.task_id:
+            task = await session.get(Task, body.task_id)
+            if not task or task.company_id != company_id:
+                raise NotFoundError("Task not found")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(body.file_name or f"image{ext}").name)[:120]
+        if not safe_name.lower().endswith(ext):
+            safe_name = Path(safe_name).stem + ext
+        record = VisualMemory(
+            company_id=company_id,
+            created_by=user.id,
+            caption=body.caption,
+            employee_id=body.employee_id,
+            task_id=body.task_id,
+            file_name=safe_name,
+            content_type=content_type,
+            size_bytes=len(data),
+            storage_path="pending",
+        )
+        session.add(record)
+        await session.flush()
+        relative = f"{company_id}/{record.id}{ext}"
+        target = visual_memory_dir() / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        record.storage_path = relative
+        await session.commit()
+        await session.refresh(record)
+        return _visual_public(record)
+
+
+@router.get("/companies/{company_id}/visual-memories")
+async def list_visual_memories(
+    company_id: str,
+    employee_id: str | None = Query(None),
+    task_id: str | None = Query(None),
+    user: User = Depends(get_current_user),
+):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        stmt = select(VisualMemory).where(VisualMemory.company_id == company_id)
+        if employee_id:
+            stmt = stmt.where(VisualMemory.employee_id == employee_id)
+        if task_id:
+            stmt = stmt.where(VisualMemory.task_id == task_id)
+        rows = (await session.execute(stmt.order_by(VisualMemory.created_at.desc()))).scalars().all()
+        return [_visual_public(v) for v in rows]
+
+
+@router.get("/companies/{company_id}/visual-memories/{memory_id}/image")
+async def get_visual_memory_image(company_id: str, memory_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        record = await session.get(VisualMemory, memory_id)
+        if not record or record.company_id != company_id:
+            raise NotFoundError("Visual memory not found")
+        base = visual_memory_dir().resolve()
+        target = (base / record.storage_path).resolve()
+        if base not in target.parents or not target.is_file():
+            raise NotFoundError("Visual memory image not found")
+        return Response(
+            content=target.read_bytes(),
+            media_type=record.content_type,
+            headers={"Content-Disposition": f'inline; filename="{record.file_name}"'},
+        )
+
+
+# ------------------------------------------- generic retail COD template
+# Public, generic e-commerce cash-on-delivery starter. No private business
+# names, prices or details: departments/employees are draft (no provider
+# keys), and nothing is published, sent or spent by creating it.
+
+RETAIL_COD_DEPARTMENTS = [
+    ("Marketing", "تسويق", "Organic content and product presentation; price, shipping and COD stated clearly."),
+    ("Sales", "مبيعات", "Order taking: name, address, phone and size/variant confirmed before any order."),
+    ("Support", "دعم", "Polite, patient customer support; no unapproved discounts or promises."),
+]
+RETAIL_COD_EMPLOYEES = [
+    ("مسوّق محتوى", "Marketing Copywriter", "Marketing",
+     "اكتب محتوى تسويقيا صادقا وواضحا لمنتجات تباع بالدفع عند الاستلام: السعر والشحن واضحان، بدون مبالغة. لا نشر ولا صرف بدون موافقة صريحة."),
+    ("مسؤول مبيعات", "Sales Representative", "Sales",
+     "اجمع اسم العميل وعنوانه ورقم هاتفه والمقاس أو النوع قبل تأكيد أي طلب دفع عند الاستلام. لا خصومات غير معتمدة، ولا إرسال لعميل بدون موافقة صريحة."),
+    ("مسؤول دعم", "Customer Support", "Support",
+     "رد على العملاء بأدب وصبر حتى مع العميل الصعب، تابع حالة الطلبات، وارفع أي مشكلة لصاحب الشركة بدل الوعود غير المؤكدة."),
+]
+
+
+class RetailCodTemplateIn(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/companies/from-template/retail-cod", status_code=status.HTTP_201_CREATED)
+async def create_retail_cod_company(
+    body: RetailCodTemplateIn | None = None, user: User = Depends(get_current_user)
+):
+    """Explicit user call only. Idempotent-ish: if the user already owns a
+    company with the base name, a numeric suffix is used instead of
+    duplicating silently under the same name."""
+    base_name = (body.name.strip() if body and body.name and body.name.strip() else "Retail COD Store")
+    async with db.async_session_factory() as session:
+        owned_names = {
+            row[0]
+            for row in (
+                await session.execute(select(Company.name).where(Company.owner_user_id == user.id))
+            ).all()
+        }
+        name = base_name
+        suffix = 2
+        while name in owned_names:
+            name = f"{base_name} {suffix}"
+            suffix += 1
+        company = Company(
+            owner_user_id=user.id,
+            name=name,
+            description="Generic e-commerce cash-on-delivery starter (draft employees, no provider keys).",
+        )
+        session.add(company)
+        await session.flush()
+        session.add(
+            CompanyMembership(
+                company_id=company.id, user_id=user.id, role=CompanyRole.OWNER.value, invited_by=None
+            )
+        )
+        departments: dict[str, Department] = {}
+        for dept_name, _ar, description in RETAIL_COD_DEPARTMENTS:
+            dept = Department(company_id=company.id, name=dept_name, description=description)
+            session.add(dept)
+            departments[dept_name] = dept
+        await session.flush()
+        employees = []
+        for emp_name, role, dept_name, prompt in RETAIL_COD_EMPLOYEES:
+            employee = Employee(
+                company_id=company.id,
+                owner_user_id=user.id,
+                name=emp_name,
+                role=role,
+                system_prompt=prompt,
+                provider_connection_id=None,
+                provider_model_id=None,
+                department_id=departments[dept_name].id,
+                rank="member",
+            )
+            session.add(employee)
+            employees.append(employee)
+        await session.flush()
+        for (_n, _r, dept_name, _p), employee in zip(RETAIL_COD_EMPLOYEES, employees, strict=True):
+            departments[dept_name].head_employee_id = employee.id
+        await session.commit()
+        return {
+            "template": "retail-cod",
+            "company": {"id": company.id, "name": company.name, "description": company.description},
+            "company_id": company.id,
+            "departments": [
+                {"id": d.id, "name": d.name, "head_employee_id": d.head_employee_id}
+                for d in departments.values()
+            ],
+            "department_ids": [d.id for d in departments.values()],
+            "employees": [_employee_public(e) for e in employees],
+            "employee_ids": [e.id for e in employees],
+        }
+
+
+# -------------------------------------------------------------- notifications
+
+
+class SubscribeIn(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=4000)
+    keys: dict = Field(default_factory=dict)
+
+
+def _notification_public(n: Notification) -> dict:
+    return {
+        "id": n.id,
+        "company_id": n.company_id,
+        "user_id": n.user_id,
+        "kind": n.kind,
+        "title": n.title,
+        "body": n.body,
+        "is_read": n.is_read,
+        "related_type": n.related_type,
+        "related_id": n.related_id,
+        "created_at": n.created_at,
+    }
+
+
+@router.get("/companies/{company_id}/notifications")
+async def list_notifications(
+    company_id: str, unread_only: bool = Query(False), user: User = Depends(get_current_user)
+):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        stmt = select(Notification).where(
+            Notification.company_id == company_id, Notification.user_id == user.id
+        )
+        if unread_only:
+            stmt = stmt.where(Notification.is_read == False)
+        rows = (await session.execute(stmt.order_by(Notification.created_at.desc()))).scalars().all()
+        unread = (
+            await session.execute(
+                select(func.count())
+                .select_from(Notification)
+                .where(
+                    Notification.company_id == company_id,
+                    Notification.user_id == user.id,
+                    Notification.is_read == False,
+                )
+            )
+        ).scalar() or 0
+        return {"notifications": [_notification_public(n) for n in rows], "unread_count": unread}
+
+
+@router.post("/companies/{company_id}/notifications/{notification_id}/read")
+async def mark_notification_read(
+    company_id: str, notification_id: str, user: User = Depends(get_current_user)
+):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        note = await session.get(Notification, notification_id)
+        if not note or note.company_id != company_id or note.user_id != user.id:
+            raise NotFoundError("Notification not found")
+        note.is_read = True
+        await session.commit()
+        return _notification_public(note)
+
+
+@router.post("/companies/{company_id}/notifications/read-all")
+async def mark_all_notifications_read(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        rows = (
+            (
+                await session.execute(
+                    select(Notification).where(
+                        Notification.company_id == company_id,
+                        Notification.user_id == user.id,
+                        Notification.is_read == False,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for note in rows:
+            note.is_read = True
+        await session.commit()
+        return {"marked_read": len(rows), "unread_count": 0}
+
+
+@router.post("/companies/{company_id}/notifications/subscribe", status_code=status.HTTP_201_CREATED)
+async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depends(get_current_user)):
+    """Store a Web Push subscription. Stored only: this backend never sends
+    push messages (no VAPID keys configured), notifications stay in-app."""
+    endpoint = body.endpoint.strip()
+    if not endpoint.startswith("https://"):
+        raise ValidationError("Push endpoint must be an https URL")
+    endpoint_hash = hashlib.sha256(endpoint.encode()).hexdigest()
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        existing = (
+            await session.execute(
+                select(PushSubscription).where(
+                    PushSubscription.company_id == company_id,
+                    PushSubscription.user_id == user.id,
+                    PushSubscription.endpoint_hash == endpoint_hash,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            existing.keys = json.dumps(body.keys)
+            await session.commit()
+            sub = existing
+        else:
+            sub = PushSubscription(
+                company_id=company_id,
+                user_id=user.id,
+                endpoint=endpoint,
+                endpoint_hash=endpoint_hash,
+                keys=json.dumps(body.keys),
+            )
+            session.add(sub)
+            await session.commit()
+            await session.refresh(sub)
+        return {"id": sub.id, "company_id": company_id, "endpoint": sub.endpoint, "stored_only": True}
+
+
+@router.post("/companies/{company_id}/notifications/test", status_code=status.HTTP_201_CREATED)
+async def test_notification(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        note = await create_notification(
+            session,
+            company_id=company_id,
+            user_id=user.id,
+            kind="test",
+            title="إشعار تجريبي",
+            body="الإشعارات داخل التطبيق تعمل. لا يتم إرسال أي شيء خارجيا.",
+        )
+        await session.commit()
+        await session.refresh(note)
+        return _notification_public(note)
+
+
+# --------------------------------------------------------------- simulations
+
+_RISK_WORDS = ("risk", "خطر", "مخاطر", "expensive", "مكلف", "unknown", "غير مؤكد", "delay", "تأخير")
+_COST_WORDS = ("paid", "ads", "إعلان", "مدفوع", "buy", "شراء", "hire", "توظيف", "spend", "صرف")
+_IMPACT_WORDS = ("growth", "نمو", "sales", "مبيعات", "customers", "عملاء", "reach", "وصول", "revenue", "دخل")
+_SAFE_WORDS = ("free", "مجاني", "organic", "عضوي", "test", "تجربة", "small", "صغير", "pilot", "تدريجي")
+
+
+class SimulationCreate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    title: str = Field(min_length=1, max_length=255)
+    scenario: str = ""
+    options: list[Any] = Field(min_length=1, max_length=20)
+
+
+def _score_option(option: Any) -> dict:
+    if isinstance(option, dict):
+        name = str(option.get("name") or option.get("title") or "option")
+        text = " ".join(str(v) for v in option.values())
+        given_cost = option.get("estimated_cost_usd")
+    else:
+        name = str(option)
+        text = name
+        given_cost = None
+    low = text.lower()
+    risk_hits = sum(low.count(w) for w in _RISK_WORDS)
+    cost_hits = sum(low.count(w) for w in _COST_WORDS)
+    impact_hits = sum(low.count(w) for w in _IMPACT_WORDS)
+    safe_hits = sum(low.count(w) for w in _SAFE_WORDS)
+    # Deterministic, explainable scoring (no provider, no execution).
+    risk = max(5, min(95, 35 + 15 * risk_hits + 5 * cost_hits - 10 * safe_hits))
+    impact = max(5, min(95, 40 + 15 * impact_hits + 5 * safe_hits - 5 * risk_hits))
+    if isinstance(given_cost, int | float) and given_cost >= 0:
+        cost_usd = float(given_cost)
+        cost_level = "low" if cost_usd == 0 else "medium" if cost_usd <= 50 else "high"
+    else:
+        cost_level = "high" if cost_hits >= 2 else "medium" if cost_hits == 1 else "low"
+        cost_usd = None
+    cost_penalty = {"low": 0, "medium": 10, "high": 25}[cost_level]
+    score = round(max(0, min(100, impact - risk * 0.5 - cost_penalty + 20)), 1)
+    return {
+        "name": name,
+        "score": score,
+        "risk_score": risk,
+        "risk_level": "high" if risk >= 65 else "medium" if risk >= 40 else "low",
+        "cost_level": cost_level,
+        "estimated_cost_usd": cost_usd,
+        "impact_score": impact,
+        "impact_level": "high" if impact >= 65 else "medium" if impact >= 40 else "low",
+        "rationale": (
+            f"Deterministic estimate: impact {impact}/100, risk {risk}/100, cost {cost_level}. "
+            "Simulation only; nothing was executed, spent or sent."
+        ),
+    }
+
+
+def _simulation_public(s: Simulation) -> dict:
+    return {
+        "id": s.id,
+        "company_id": s.company_id,
+        "created_by": s.created_by,
+        "title": s.title,
+        "scenario": s.scenario,
+        "options": _loads(s.options, []),
+        "results": _loads(s.results, []),
+        "recommendation": s.recommendation,
+        "executed": False,
+        "created_at": s.created_at,
+    }
+
+
+@router.post("/companies/{company_id}/simulations", status_code=status.HTTP_201_CREATED)
+async def create_simulation(company_id: str, body: SimulationCreate, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        results = sorted((_score_option(o) for o in body.options), key=lambda r: r["score"], reverse=True)
+        best = results[0]
+        _lvl = {"low": "منخفضة", "medium": "متوسطة", "high": "عالية"}
+        recommendation = (
+            f"الخيار الأفضل تقديريا: «{best['name']}» (نتيجة {best['score']}/100، "
+            f"مخاطر {_lvl[best['risk_level']]}، تكلفة {_lvl[best['cost_level']]}، "
+            f"أثر {_lvl[best['impact_level']]}). "
+            "هذه محاكاة فقط ولم يتم تنفيذ أي شيء؛ التنفيذ يحتاج قرارا وموافقة صريحة."
+        )
+        sim = Simulation(
+            company_id=company_id,
+            created_by=user.id,
+            title=body.title.strip(),
+            scenario=body.scenario,
+            options=json.dumps(body.options, ensure_ascii=False),
+            results=json.dumps(results, ensure_ascii=False),
+            recommendation=recommendation,
+        )
+        session.add(sim)
+        await session.commit()
+        await session.refresh(sim)
+        return _simulation_public(sim)
+
+
+@router.get("/companies/{company_id}/simulations")
+async def list_simulations(company_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        rows = (
+            (
+                await session.execute(
+                    select(Simulation)
+                    .where(Simulation.company_id == company_id)
+                    .order_by(Simulation.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [_simulation_public(s) for s in rows]
+
+
+@router.get("/companies/{company_id}/simulations/{simulation_id}")
+async def get_simulation(company_id: str, simulation_id: str, user: User = Depends(get_current_user)):
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        sim = await session.get(Simulation, simulation_id)
+        if not sim or sim.company_id != company_id:
+            raise NotFoundError("Simulation not found")
+        return _simulation_public(sim)

@@ -30,7 +30,12 @@ interface Office3DViewProps {
  */
 export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const [quality, setQuality] = useState<QualityPreset>('low')
+  const [quality, setQuality] = useState<QualityPreset>(() => {
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? 8 : 8
+    const memory = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8 : 8
+    return cores <= 4 || memory <= 4 ? 'low' : 'medium'
+  })
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
@@ -85,7 +90,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     if (!container || fallback) return
     let renderer: THREE.WebGLRenderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
+      renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'low-power' })
     } catch (e) {
       setFallback(e instanceof Error ? e.message : t("WebGL غير متاح"))
       return
@@ -99,34 +104,49 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     container.appendChild(renderer.domElement)
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x0b1220)
+    // Bright daylight backdrop (sky gradient feel via fog + clear colour).
+    scene.background = new THREE.Color(0xcfe9fb)
     const bounds = layoutBounds(layoutRef.current)
     const span = Math.max(bounds.width, bounds.depth)
-    scene.fog = new THREE.Fog(0x0b1220, span * 2.4, span * 5)
-    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 300)
-    camera.position.set(bounds.centerX + span * 0.34, span * 0.58, bounds.centerZ + span * 0.78)
+    scene.fog = new THREE.Fog(0xdff2fd, span * 2.6, span * 5.5)
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 300)
+    // Fit the whole office in frame for the container's aspect ratio
+    // (a fixed offset cropped the sides/labels on narrow containers).
+    const vFov = THREE.MathUtils.degToRad(camera.fov)
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
+    const fitDistance = Math.max(
+      (bounds.width / 2 + 0.7) / Math.tan(hFov / 2),
+      (bounds.depth / 2 + 1.1) / Math.tan(vFov / 2),
+    ) * 1.12
+    camera.position.set(
+      bounds.centerX + fitDistance * 0.14,
+      fitDistance * 0.58,
+      bounds.centerZ + fitDistance * 0.8,
+    )
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
     controls.maxPolarAngle = Math.PI / 2 - 0.05
     controls.minDistance = 2.2
-    controls.maxDistance = span * 2.2
+    controls.maxDistance = span * 3
     controls.update()
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.12
+    renderer.toneMappingExposure = 1.18
     renderer.outputColorSpace = THREE.SRGBColorSpace
-    scene.add(new THREE.HemisphereLight(0xbdd7ff, 0x3a2e22, 0.75))
-    const dir = new THREE.DirectionalLight(0xffe3b3, 1.65)
-    dir.position.set(bounds.centerX + span, span * 1.4, bounds.centerZ + span * 0.5)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xe8d9bd, 1.25))
+    scene.add(new THREE.AmbientLight(0xfff6e5, 0.35))
+    // Sun streaming through the back/left window walls.
+    const dir = new THREE.DirectionalLight(0xfff1d6, 2.1)
+    dir.position.set(bounds.centerX - span * 0.7, span * 1.25, bounds.centerZ - span * 0.9)
     dir.castShadow = QUALITY_PRESETS[qualityRef.current].shadows
-    dir.shadow.mapSize.set(1024, 1024)
+    dir.shadow.mapSize.set(512, 512)
     dir.shadow.camera.left = -span; dir.shadow.camera.right = span
     dir.shadow.camera.top = span; dir.shadow.camera.bottom = -span
     dir.shadow.bias = -0.0004
     scene.add(dir)
-    const fill = new THREE.DirectionalLight(0x7dd3fc, 0.35)
+    const fill = new THREE.DirectionalLight(0xbfe3ff, 0.55)
     fill.position.set(bounds.centerX - span, span * 0.7, bounds.centerZ + span)
     scene.add(fill)
 
@@ -195,9 +215,9 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
         setFps(current)
         frames = 0
         lastFpsAt = now
-        if (current < 24 && qualityRef.current !== 'low') {
+        if (current < 20 && qualityRef.current !== 'low') {
           if (lowSince === null) lowSince = now
-          else if (now - lowSince >= 3000) {
+          else if (current < 10 || now - lowSince >= 1500) {
             setQuality((q) => nextQuality(q, current))
             lowSince = null
           }
@@ -212,7 +232,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
             { x: camera.position.x, z: camera.position.z },
             qualityRef.current,
             selectedRef.current,
-            1.5,
+            1.15,
           )
           const shownSet = new Set(shown)
           ctx.labelSprites.forEach((sprite, id) => { sprite.visible = shownSet.has(id) })

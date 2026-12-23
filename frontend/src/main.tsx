@@ -11,3 +11,11 @@ initI18n().finally(() => {
     </React.StrictMode>,
   )
 })
+
+// PWA: register the service worker (offline shell + Web Push) in production
+// builds only, so Vite dev/HMR is never served stale from a cache.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* PWA is optional */ })
+  })
+}

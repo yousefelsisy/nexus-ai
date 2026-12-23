@@ -50,27 +50,25 @@ describe('layoutBridge', () => {
   })
 
   describe('layoutBounds', () => {
-    it('computes bounds covering all rooms, desks, zones', () => {
-      const layout = makeLayout()
+    it('follows the user-chosen office size', () => {
+      const layout = makeLayout({ office_size: { width: 44, depth: 28 } })
       const bounds = layoutBounds(layout)
-      expect(bounds.width).toBeCloseTo(10.08)
-      expect(bounds.depth).toBeCloseTo(4.5)
-      expect(bounds.centerX).toBeCloseTo(5.04)
-      expect(bounds.centerZ).toBeCloseTo(1.68)
+      expect(bounds.width).toBeCloseTo(44 * 0.42)
+      expect(bounds.depth).toBeCloseTo(28 * 0.42)
+      expect(bounds.centerX).toBeCloseTo(22 * 0.42)
+      expect(bounds.centerZ).toBeCloseTo(14 * 0.42)
     })
 
-    it('respects cozy minimum even for empty layout', () => {
-      const layout = makeLayout({ rooms: [], desks: [], zones: [] })
-      const bounds = layoutBounds(layout)
-      expect(bounds.width).toBe(10)
-      expect(bounds.depth).toBe(7)
+    it('legacy layouts derive a roomier size from content', () => {
+      const bounds = layoutBounds(makeLayout())
+      expect(bounds.width).toBeCloseTo(28 * 0.42)
+      expect(bounds.depth).toBeCloseTo(18 * 0.42)
     })
 
-    it('handles layout with only desks', () => {
-      const layout = makeLayout({ rooms: [], zones: [] })
-      const bounds = layoutBounds(layout)
-      expect(bounds.width).toBeGreaterThanOrEqual(6)
-      expect(bounds.depth).toBeGreaterThanOrEqual(4.5)
+    it('empty layout still gets the roomy minimum office', () => {
+      const bounds = layoutBounds(makeLayout({ rooms: [], desks: [], zones: [] }))
+      expect(bounds.width).toBeCloseTo(28 * 0.42)
+      expect(bounds.depth).toBeCloseTo(18 * 0.42)
     })
   })
 
@@ -97,13 +95,13 @@ describe('layoutBridge', () => {
 
   describe('QUALITY_PRESETS', () => {
     it('has correct low preset', () => {
-      expect(QUALITY_PRESETS.low).toEqual({ pixelRatioCap: 1, shadows: false, labelDistance: 14, antialias: false, fpsCap: 30 })
+      expect(QUALITY_PRESETS.low).toEqual({ pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false, fpsCap: 24 })
     })
     it('has correct medium preset', () => {
-      expect(QUALITY_PRESETS.medium).toEqual({ pixelRatioCap: 1.5, shadows: true, labelDistance: 20, antialias: true, fpsCap: 45 })
+      expect(QUALITY_PRESETS.medium).toEqual({ pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false, fpsCap: 40 })
     })
     it('has correct high preset', () => {
-      expect(QUALITY_PRESETS.high).toEqual({ pixelRatioCap: 2, shadows: true, labelDistance: 28, antialias: true, fpsCap: 60 })
+      expect(QUALITY_PRESETS.high).toEqual({ pixelRatioCap: 1.75, shadows: true, labelDistance: 34, antialias: true, fpsCap: 60 })
     })
   })
 
@@ -116,11 +114,11 @@ describe('layoutBridge', () => {
 
     it('respects labelDistance for non-selected', () => {
       expect(labelVisible(10, 'low', false)).toBe(true)
-      expect(labelVisible(16, 'low', false)).toBe(false)
-      expect(labelVisible(16, 'medium', false)).toBe(true)
-      expect(labelVisible(24, 'medium', false)).toBe(false)
-      expect(labelVisible(24, 'high', false)).toBe(true)
-      expect(labelVisible(32, 'high', false)).toBe(false)
+      expect(labelVisible(24, 'low', false)).toBe(false)
+      expect(labelVisible(24, 'medium', false)).toBe(true)
+      expect(labelVisible(30, 'medium', false)).toBe(false)
+      expect(labelVisible(30, 'high', false)).toBe(true)
+      expect(labelVisible(40, 'high', false)).toBe(false)
     })
   })
 
@@ -210,7 +208,7 @@ describe('layoutBridge', () => {
       const presenceMap = new Map<string, any>()
       const state = buildSceneState(layout, presenceMap)
       expect(state.rooms).toHaveLength(2)
-      expect(state.rooms[0].centerX).toBeCloseTo(2.1); expect(state.rooms[0].width).toBeCloseTo(4.2)
+      expect(state.rooms[0].centerX).toBeCloseTo(14 * 0.42); expect(state.rooms[0].width).toBeCloseTo(28 * 0.42) // main room follows office size
     })
 
     it('builds zones with world coordinates', () => {
@@ -251,6 +249,20 @@ describe('layoutBridge', () => {
       expect(a2.name).toBe('')
       expect(a2.status).toBe('idle')
       expect(a2.color).toBe('#9ca3af')
+    })
+
+    it('carries user-placed decor into the scene (none by default)', () => {
+      const empty = buildSceneState(makeLayout(), new Map())
+      expect(empty.decor).toEqual([])
+      const layout = makeLayout({
+        office_size: { width: 44, depth: 28 },
+        decor: [{ id: 'decor1', kind: 'sofa', x: 2, y: 3, w: 5, h: 2, color: '#64748b' }],
+      })
+      const state = buildSceneState(layout, new Map())
+      expect(state.decor).toHaveLength(1)
+      expect(state.decor![0]).toMatchObject({ id: 'decor1', kind: 'sofa', color: '#64748b' })
+      expect(state.decor![0].width).toBeCloseTo(5 * 0.42)
+      expect(state.rooms[0].width).toBeCloseTo(44 * 0.42)
     })
 
     it('uses desk position for avatar x,z', () => {

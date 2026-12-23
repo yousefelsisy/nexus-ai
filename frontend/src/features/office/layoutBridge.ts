@@ -1,4 +1,4 @@
-import { DEFAULT_THEME, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme } from '../../api/office'
+import { brightenTheme, officeSizeOf, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme, type DecorKind } from '../../api/office'
 import { detectRooms } from './rooms'
 export type { OfficeLayoutData }
 
@@ -39,9 +39,9 @@ export interface QualitySettings {
 }
 
 export const QUALITY_PRESETS: Record<QualityPreset, QualitySettings> = {
-  low: { pixelRatioCap: 1, shadows: false, labelDistance: 14, antialias: false, fpsCap: 30 },
-  medium: { pixelRatioCap: 1.5, shadows: true, labelDistance: 20, antialias: true, fpsCap: 45 },
-  high: { pixelRatioCap: 2, shadows: true, labelDistance: 28, antialias: true, fpsCap: 60 },
+  low: { pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false, fpsCap: 24 },
+  medium: { pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false, fpsCap: 40 },
+  high: { pixelRatioCap: 1.75, shadows: true, labelDistance: 34, antialias: true, fpsCap: 60 },
 }
 
 export function gridRectToWorld(rect: { x: number; y: number; w: number; h: number }): WorldRect {
@@ -54,32 +54,14 @@ export function gridRectToWorld(rect: { x: number; y: number; w: number; h: numb
 }
 
 export function layoutBounds(layout: OfficeLayoutData): LayoutBounds {
-  let minX = Infinity
-  let minZ = Infinity
-  let maxX = -Infinity
-  let maxZ = -Infinity
-
-  const items = [...layout.rooms, ...layout.desks, ...layout.zones, ...(layout.walls ?? [])]
-
-  if (items.length === 0) {
-    return { width: 10, depth: 7, centerX: 5, centerZ: 3.5 }
-  }
-
-  for (const item of items) {
-    minX = Math.min(minX, item.x)
-    minZ = Math.min(minZ, item.y)
-    maxX = Math.max(maxX, item.x + item.w)
-    maxZ = Math.max(maxZ, item.y + item.h)
-  }
-
-  const width = Math.max((maxX - minX) * WORLD_SCALE, 6)
-  const depth = Math.max((maxZ - minZ) * WORLD_SCALE, 4.5)
-
+  // The user-chosen office size is the floor: camera framing and the 3D
+  // room follow it exactly, so enlarging the office really enlarges it.
+  const size = officeSizeOf(layout)
   return {
-    width,
-    depth,
-    centerX: (minX + (maxX - minX) / 2) * WORLD_SCALE,
-    centerZ: (minZ + (maxZ - minZ) / 2) * WORLD_SCALE,
+    width: size.width * WORLD_SCALE,
+    depth: size.depth * WORLD_SCALE,
+    centerX: (size.width / 2) * WORLD_SCALE,
+    centerZ: (size.depth / 2) * WORLD_SCALE,
   }
 }
 
@@ -228,6 +210,10 @@ export interface SceneAvatar {
 }
 
 export interface SceneWall { id: string; centerX: number; centerZ: number; width: number; depth: number }
+export interface SceneDecor {
+  id: string; kind: DecorKind; centerX: number; centerZ: number
+  width: number; depth: number; color?: string
+}
 export interface SceneDetectedRoom { id: string; name: string; centerX: number; centerZ: number; width: number; depth: number }
 
 export interface SceneState {
@@ -239,10 +225,17 @@ export interface SceneState {
   walls?: SceneWall[]
   doors?: SceneWall[]
   detectedRooms?: SceneDetectedRoom[]
+  decor?: SceneDecor[]
 }
 
 export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<string, PresenceItem>): SceneState {
-  const rooms: SceneRoom[] = layout.rooms.map((room) => {
+  const size = officeSizeOf(layout)
+  const sourceRooms = layout.rooms.length
+    ? layout.rooms.map((room) => (room.id === 'room_main' || (room.x === 0 && room.y === 0)
+        ? { ...room, x: 0, y: 0, w: size.width, h: size.depth }
+        : room))
+    : [{ id: 'room_main', name: '', x: 0, y: 0, w: size.width, h: size.depth }]
+  const rooms: SceneRoom[] = sourceRooms.map((room) => {
     const world = gridRectToWorld(room)
     return {
       id: room.id,
@@ -316,9 +309,10 @@ export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<strin
   }
   return {
     rooms, zones, desks, avatars,
-    theme: { ...DEFAULT_THEME, ...(layout.theme ?? {}) },
+    theme: brightenTheme(layout.theme),
     walls: (layout.walls ?? []).map(seg),
     doors: (layout.doors ?? []).map(seg),
+    decor: (layout.decor ?? []).map((d) => ({ ...seg(d), kind: d.kind, color: d.color })),
     detectedRooms: detectRooms(layout).map(r => ({ ...seg(r), name: r.name })),
   }
 }

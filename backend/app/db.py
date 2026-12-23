@@ -104,6 +104,7 @@ class RefreshToken(Base):
 
 
 # Import other models to register them with Base for migrations
+from app.features7.models import Meeting, Notification, PushSubscription, Simulation, VisualMemory, WorkSchedule
 from app.models.approval_request import ApprovalRequest, ApprovalStatus, ApprovalType
 from app.models.company import Company, CompanyStatus
 from app.models.employee import Employee, EmployeeStatus
@@ -129,19 +130,25 @@ __all__ = [
     "Employee",
     "EmployeeStatus",
     "McpServer",
+    "Meeting",
     "MembershipEvent",
     "Memory",
     "MemoryScope",
     "MemorySource",
+    "Notification",
     "OfficeLayout",
     "ProviderConnection",
     "ProviderConnectionStatus",
+    "PushSubscription",
     "RefreshToken",
+    "Simulation",
     "Task",
     "TaskStatus",
     "ToolExecution",
     "ToolGrant",
     "User",
+    "VisualMemory",
+    "WorkSchedule",
     "async_session_factory",
     "engine",
     "get_db",

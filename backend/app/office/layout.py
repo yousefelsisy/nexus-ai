@@ -1,8 +1,21 @@
 """Office Layout: Pydantic schemas and validation for 2D office layout data."""
 
 import json
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# Office floor size limits (grid cells). The user resizes the office from
+# the build toolbar (presets or custom width/depth); the size persists in
+# the layout and drives both the 2D canvas and the 3D floor/camera.
+OFFICE_MIN_WIDTH = 16
+OFFICE_MAX_WIDTH = 80
+OFFICE_MIN_DEPTH = 12
+OFFICE_MAX_DEPTH = 60
+DEFAULT_OFFICE_WIDTH = 32
+DEFAULT_OFFICE_DEPTH = 20
+
+DecorKind = Literal["plant", "sofa", "table", "rug", "lamp", "shelf", "board", "chair"]
 
 
 class RoomItem(BaseModel):
@@ -96,6 +109,29 @@ class DetectedRoomMeta(BaseModel):
     head_employee_id: str | None = None
 
 
+class OfficeSize(BaseModel):
+    """User-chosen office floor size in grid cells."""
+    model_config = ConfigDict(protected_namespaces=())
+    width: int = Field(default=DEFAULT_OFFICE_WIDTH, ge=OFFICE_MIN_WIDTH, le=OFFICE_MAX_WIDTH)
+    depth: int = Field(default=DEFAULT_OFFICE_DEPTH, ge=OFFICE_MIN_DEPTH, le=OFFICE_MAX_DEPTH)
+
+
+class DecorItem(BaseModel):
+    """One piece of furniture/decor the user placed themselves.
+
+    The office ships with no decor at all; everything here was added by
+    the user from the build-mode catalog and can be moved/rotated/deleted.
+    """
+    model_config = ConfigDict(protected_namespaces=())
+    id: str
+    kind: DecorKind
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    w: int = Field(ge=1)
+    h: int = Field(ge=1)
+    color: str | None = None
+
+
 class OfficeLayoutData(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -107,6 +143,8 @@ class OfficeLayoutData(BaseModel):
     walls: list[WallItem] = Field(default_factory=list)
     doors: list[DoorItem] = Field(default_factory=list)
     detected_rooms: list[DetectedRoomMeta] = Field(default_factory=list)
+    office_size: OfficeSize = Field(default_factory=OfficeSize)
+    decor: list[DecorItem] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_ids_unique(self) -> "OfficeLayoutData":
@@ -128,36 +166,50 @@ class OfficeLayoutData(BaseModel):
                 raise ValueError(f"Duplicate zone id: {z.id}")
             zone_ids.add(z.id)
 
+        decor_ids = set()
+        for d in self.decor:
+            if d.id in decor_ids:
+                raise ValueError(f"Duplicate decor id: {d.id}")
+            decor_ids.add(d.id)
+
+        # When the user explicitly set an office size, everything must fit
+        # inside it (the UI clamps shrinking to the content bounds, this is
+        # the server-side guard). Legacy layouts without office_size keep
+        # loading untouched.
+        if "office_size" in self.model_fields_set:
+            w, h = self.office_size.width, self.office_size.depth
+            items = [*self.desks, *self.zones, *self.walls, *self.doors, *self.decor]
+            for item in items:
+                if item.x + item.w > w or item.y + item.h > h:
+                    raise ValueError(
+                        f"Item {item.id} does not fit in office {w}x{h}"
+                    )
+
         return self
 
 
 DEFAULT_STARTER_LAYOUT = {
-    "schema_version": 2,
-    "theme": {"floor_color": "#c8a06b", "wall_color": "#a8bdd6", "desk_color": "#b07d4f"},
-    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 22, "h": 14, "color": "#e0e0e0"}],
+    "schema_version": 3,
+    "theme": {"floor_color": "#e6d3ae", "wall_color": "#eef3f8", "desk_color": "#f7f4ee"},
+    # Spacious clean office: no decor, no zones, no partition walls and
+    # desks well separated. The user adds furniture/decor themselves from
+    # the build catalog and resizes the office (presets or custom size).
+    "office_size": {"width": 32, "depth": 20},
+    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 32, "h": 20, "color": "#e0e0e0"}],
     "desks": [
-        {"id": "desk_1", "label": "مكتب 1", "x": 1, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_2", "label": "مكتب 2", "x": 5, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_3", "label": "مكتب 3", "x": 9, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_4", "label": "مكتب 4", "x": 16, "y": 1, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_5", "label": "مكتب 5", "x": 3, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_6", "label": "مكتب 6", "x": 8, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_7", "label": "مكتب 7", "x": 16, "y": 6, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_1", "label": "مكتب 1", "x": 3, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_2", "label": "مكتب 2", "x": 10, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_3", "label": "مكتب 3", "x": 17, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_4", "label": "مكتب 4", "x": 24, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_5", "label": "مكتب 5", "x": 3, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_6", "label": "مكتب 6", "x": 10, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
     ],
-    "zones": [
-        {"id": "zone_meeting", "name": "ركن الاجتماعات", "x": 1, "y": 11, "w": 9, "h": 2, "color": "#fde68a"},
-        {"id": "zone_lounge", "name": "ركن الاستراحة", "x": 12, "y": 11, "w": 9, "h": 2, "color": "#bbf7d0"},
-    ],
-    # Partition wall + door: the right-hand desks form an auto-detected room.
-    "walls": [
-        {"id": "wall_partition_top", "x": 14, "y": 0, "w": 1, "h": 5},
-        {"id": "wall_partition_bottom", "x": 14, "y": 7, "w": 1, "h": 7},
-        {"id": "wall_right", "x": 21, "y": 0, "w": 1, "h": 14},
-        {"id": "wall_top_right", "x": 14, "y": 0, "w": 8, "h": 1},
-        {"id": "wall_bottom_right", "x": 14, "y": 13, "w": 8, "h": 1},
-    ],
-    "doors": [{"id": "door_partition", "x": 14, "y": 5, "w": 1, "h": 2}],
+    "zones": [],
+    "walls": [],
+    "doors": [],
     "detected_rooms": [],
+    "decor": [],
 }
 
 

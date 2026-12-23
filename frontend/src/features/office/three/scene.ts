@@ -1,6 +1,10 @@
 import * as THREE from 'three'
-import type { SceneState, SceneRoom, SceneZone, SceneDesk, SceneAvatar, SceneWall, QualityPreset } from '../layoutBridge'
+import type { SceneState, SceneRoom, SceneZone, SceneDesk, SceneAvatar, SceneWall, SceneDecor, QualityPreset } from '../layoutBridge'
 import { DEFAULT_THEME, type OfficeTheme } from '../../../api/office'
+import {
+  zoneKind, ZONE_KIND_COLORS, characterPalette,
+  hashEmployeeId, walkCycle, pointAlongPath, MAX_WALKERS, type WalkPhase,
+} from '../../../components/officeHelpers'
 
 interface GeometryCacheKey {
   type: string
@@ -27,10 +31,10 @@ function getGeometry(key: GeometryCacheKey): THREE.BufferGeometry {
         geom = new THREE.BoxGeometry(dims[0] ?? 1, dims[1] ?? 1, dims[2] ?? 1)
         break
       case 'cylinder':
-        geom = new THREE.CylinderGeometry(dims[0] ?? 0.3, dims[1] ?? dims[0] ?? 0.3, dims[2] ?? 1, 10)
+        geom = new THREE.CylinderGeometry(dims[0] ?? 0.3, dims[1] ?? dims[0] ?? 0.3, dims[2] ?? 1, 8)
         break
       case 'sphere':
-        geom = new THREE.SphereGeometry(dims[0] ?? 0.5, 16, 12)
+        geom = new THREE.SphereGeometry(dims[0] ?? 0.5, 10, 8)
         break
       case 'ring':
         geom = new THREE.RingGeometry(0.36, 0.47, 28)
@@ -80,44 +84,50 @@ function sharedMaterial(key: string, create: () => THREE.Material): THREE.Materi
 
 function createLabelTexture(
   name: string,
+  role: string,
   statusText: string,
-  isArabic: boolean
+  isArabic: boolean,
+  statusColor = '#9ca3af',
 ): THREE.CanvasTexture | null {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-
-  const padding = 12
-  const fontSize = 20
-  const lineHeight = fontSize + 4
-  ctx.font = `${fontSize}px system-ui, sans-serif`
-  ctx.direction = isArabic ? 'rtl' : 'ltr'
-
-  const nameWidth = ctx.measureText(name).width
-  const statusWidth = ctx.measureText(statusText).width
-  const textWidth = Math.max(nameWidth, statusWidth)
-  const width = textWidth + padding * 2
-  const height = lineHeight * (statusText ? 2 : 1) + padding * 2
-
+  const lines = [
+    { text: name, font: '700 30px system-ui, sans-serif', color: '#1e293b' },
+    ...(role ? [{ text: role, font: '500 23px system-ui, sans-serif', color: '#64748b' }] : []),
+    ...(statusText && statusText !== role
+      ? [{ text: statusText, font: '600 21px system-ui, sans-serif', color: statusColor }] : []),
+  ]
+  let textWidth = 0
+  for (const line of lines) {
+    ctx.font = line.font
+    textWidth = Math.max(textWidth, ctx.measureText(line.text).width)
+  }
+  const width = Math.ceil(textWidth) + 44
+  const height = lines.length * 34 + 20
   canvas.width = width
   canvas.height = height
-
-  ctx.fillStyle = 'rgba(17, 24, 39, 0.9)'
+  ctx.fillStyle = 'rgba(255,255,255,0.96)'
   ctx.beginPath()
-  const radius = 8
-  ctx.roundRect(0, 0, width, height, radius)
+  ctx.roundRect(1, 1, width - 2, height - 2, 16)
   ctx.fill()
-
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `${fontSize}px system-ui, sans-serif`
+  ctx.strokeStyle = 'rgba(214,195,163,0.9)'
+  ctx.lineWidth = 2
+  ctx.stroke()
+  ctx.fillStyle = statusColor
+  ctx.beginPath(); ctx.arc(20, 27, 7, 0, 7); ctx.fill()
   ctx.direction = isArabic ? 'rtl' : 'ltr'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(name, width / 2, lineHeight / 2 + padding)
-  if (statusText) ctx.fillText(statusText, width / 2, lineHeight * 1.5 + padding)
-
+  lines.forEach((line, i) => {
+    ctx.font = line.font
+    ctx.fillStyle = line.color
+    ctx.fillText(line.text, width / 2 + 8, 27 + i * 34)
+  })
   const texture = new THREE.CanvasTexture(canvas)
   texture.needsUpdate = true
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
   return texture
 }
 
@@ -218,10 +228,10 @@ function canvasTexture(key: string, w: number, h: number, draw: (c: CanvasRender
 }
 function floorTexture(): THREE.CanvasTexture {
   const t = canvasTexture('floor-planks', 256, 256, (c) => {
-    c.fillStyle = '#e8e2d8'; c.fillRect(0, 0, 256, 256)
+    c.fillStyle = '#f3e3c2'; c.fillRect(0, 0, 256, 256)
     for (let row = 0; row < 4; row++) {
       const y = row * 64
-      c.fillStyle = row % 2 ? '#ddd4c6' : '#efe8dc'; c.fillRect(0, y, 256, 64)
+      c.fillStyle = row % 2 ? '#ecd9b8' : '#f7ead0'; c.fillRect(0, y, 256, 64)
       c.strokeStyle = 'rgba(90,70,50,.45)'; c.lineWidth = 2
       c.beginPath(); c.moveTo(0, y); c.lineTo(256, y); c.stroke()
       const joint = (row * 97) % 256
@@ -239,42 +249,52 @@ function floorTexture(): THREE.CanvasTexture {
 function screenTexture(occupied: boolean): THREE.CanvasTexture {
   return canvasTexture(occupied ? 'screen-on' : 'screen-off', 256, 160, (c) => {
     const g = c.createLinearGradient(0, 0, 256, 160)
-    g.addColorStop(0, occupied ? '#0e2a47' : '#1e293b'); g.addColorStop(1, occupied ? '#123a5e' : '#0f172a')
+    g.addColorStop(0, occupied ? '#e0f2fe' : '#e2e8f0'); g.addColorStop(1, occupied ? '#ffffff' : '#cbd5e1')
     c.fillStyle = g; c.fillRect(0, 0, 256, 160)
-    c.fillStyle = 'rgba(255,255,255,.14)'; c.fillRect(0, 0, 256, 18)
-    ;['#f87171', '#fbbf24', '#34d399'].forEach((col, i) => { c.fillStyle = col; c.beginPath(); c.arc(12 + i * 16, 9, 4, 0, 7); c.fill() })
+    c.fillStyle = occupied ? '#38bdf8' : '#94a3b8'; c.fillRect(0, 0, 256, 22)
+    ;['#f87171', '#fbbf24', '#34d399'].forEach((col, i) => { c.fillStyle = col; c.beginPath(); c.arc(14 + i * 18, 11, 5, 0, 7); c.fill() })
+    c.fillStyle = 'rgba(255,255,255,.85)'; c.fillRect(70, 6, 110, 10)
     if (!occupied) return
-    const cols = ['#22d3ee', '#f59e0b', '#a5b4fc', '#34d399', '#f472b6']
-    for (let i = 0; i < 9; i++) {
-      c.fillStyle = cols[i % cols.length]; c.globalAlpha = 0.85
-      c.fillRect(14 + (i % 3) * 18, 30 + i * 13, 60 + ((i * 37) % 110), 6)
+    const cols = ['#2563eb', '#f97316', '#16a34a', '#9333ea', '#db2777']
+    for (let i = 0; i < 7; i++) {
+      c.fillStyle = cols[i % cols.length]; c.globalAlpha = 0.9
+      c.fillRect(16 + (i % 3) * 16, 36 + i * 15, 56 + ((i * 41) % 120), 7)
     }
     c.globalAlpha = 1
+    // little chart card bottom-right
+    c.fillStyle = '#ffffff'; c.fillRect(168, 92, 72, 54)
+    c.strokeStyle = '#e2e8f0'; c.strokeRect(168, 92, 72, 54)
+    ;[18, 30, 24, 40].forEach((h, i) => { c.fillStyle = cols[i]; c.fillRect(178 + i * 15, 140 - h, 9, h) })
   })
 }
-function posterTexture(kind: number): THREE.CanvasTexture {
-  return canvasTexture(`poster-${kind}`, 128, 160, (c) => {
-    const palettes = [['#0ea5e9', '#f59e0b'], ['#8b5cf6', '#22d3ee'], ['#f97316', '#fde68a']]
-    const [a, b] = palettes[kind % 3]
-    c.fillStyle = '#f8fafc'; c.fillRect(0, 0, 128, 160)
-    c.fillStyle = a; c.beginPath(); c.arc(64, 62, 34, 0, 7); c.fill()
-    c.fillStyle = b; c.beginPath(); c.arc(84, 46, 18, 0, 7); c.fill()
-    c.fillStyle = '#1e293b'; c.fillRect(24, 116, 80, 8); c.fillRect(38, 132, 52, 6)
-  })
-}
-function nightWindowTexture(): THREE.CanvasTexture {
-  return canvasTexture('night-window', 256, 160, (c) => {
-    const g = c.createLinearGradient(0, 0, 0, 160)
-    g.addColorStop(0, '#0b1e3f'); g.addColorStop(1, '#1d3a63')
-    c.fillStyle = g; c.fillRect(0, 0, 256, 160)
-    c.fillStyle = '#fef9c3'; c.beginPath(); c.arc(205, 38, 17, 0, 7); c.fill()
-    c.fillStyle = '#0b1e3f'; c.beginPath(); c.arc(196, 32, 15, 0, 7); c.fill()
-    c.fillStyle = '#ffffff'
-    for (let i = 0; i < 60; i++) { c.globalAlpha = 0.35 + ((i * 13) % 60) / 100; c.fillRect((i * 47) % 256, (i * 29) % 130, 2, 2) }
-    c.globalAlpha = 1; c.fillStyle = '#081426'
-    c.fillRect(0, 128, 256, 32)
-    c.fillStyle = '#fbbf24'
-    for (let i = 0; i < 14; i++) c.fillRect(8 + i * 18, 136 + (i % 3) * 7, 5, 5)
+/** Bright daylight window view: blue sky, sun, clouds, pale city. */
+function daylightWindowTexture(): THREE.CanvasTexture {
+  return canvasTexture('daylight-window', 512, 320, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 320)
+    g.addColorStop(0, '#38bdf8'); g.addColorStop(0.55, '#bae6fd'); g.addColorStop(1, '#fef9c3')
+    c.fillStyle = g; c.fillRect(0, 0, 512, 320)
+    c.fillStyle = 'rgba(253,224,71,.45)'; c.beginPath(); c.arc(432, 58, 46, 0, 7); c.fill()
+    c.fillStyle = '#fde047'; c.beginPath(); c.arc(432, 58, 30, 0, 7); c.fill()
+    c.fillStyle = 'rgba(255,255,255,.95)'
+    for (const [x, y, r] of [[90, 56, 30], [130, 48, 22], [270, 84, 24], [305, 76, 17], [60, 120, 18]] as const) {
+      c.beginPath(); c.arc(x, y, r, 0, 7); c.fill()
+      c.beginPath(); c.arc(x + r, y + 4, r * 0.7, 0, 7); c.fill()
+    }
+    // distant skyline, then nearer pale buildings with window grids
+    for (let i = 0; i < 14; i++) {
+      const w = 30 + ((i * 29) % 26), h = 70 + ((i * 53) % 90), x = i * 38 - 6
+      c.fillStyle = i % 2 ? '#93c5fd' : '#a5c8f5'
+      c.globalAlpha = 0.75; c.fillRect(x, 320 - h, w, h); c.globalAlpha = 1
+    }
+    for (let i = 0; i < 10; i++) {
+      const w = 42 + ((i * 37) % 30), h = 46 + ((i * 61) % 70), x = i * 54 - 10
+      c.fillStyle = ['#dbeafe', '#e0e7ff', '#fef3c7', '#e2e8f0'][i % 4]
+      c.fillRect(x, 320 - h, w, h)
+      c.fillStyle = 'rgba(56,189,248,.55)'
+      for (let wy = 320 - h + 8; wy < 308; wy += 13)
+        for (let wx = x + 6; wx < x + w - 8; wx += 13) c.fillRect(wx, wy, 7, 8)
+    }
+    c.fillStyle = '#86efac'; c.fillRect(0, 306, 512, 14)
   })
 }
 function box(w: number, h: number, d: number, color: string, x: number, y: number, z: number): THREE.Mesh {
@@ -308,14 +328,16 @@ function buildRoom(room: SceneRoom, quality: QualityPreset, theme: OfficeTheme):
   const floorTex = floorTexture().clone()
   floorTex.needsUpdate = true
   floorTex.repeat.set(Math.max(2, room.width / 1.6), Math.max(2, room.depth / 1.6))
-  const floorMat = new THREE.MeshLambertMaterial({ color: floorColor, map: floorTex })
+  const floorMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(floorColor).lerp(new THREE.Color('#ffffff'), 0.55), map: floorTex,
+  })
   const floor = new THREE.Mesh(floorGeom, floorMat)
   floor.position.set(room.centerX, 0.025, room.centerZ)
   floor.receiveShadow = quality !== 'low'
   floor.userData.employeeId = room.id
   group.add(floor)
 
-  const wallHeight = 1.2
+  const wallHeight = 2.05
   const wallThickness = 0.15
   const wallColor = theme.wall_color
   const wallMat = getMaterial({ type: 'lambert', color: wallColor, transparent: false, opacity: 1 })
@@ -336,67 +358,92 @@ function buildRoom(room: SceneRoom, quality: QualityPreset, theme: OfficeTheme):
   leftWall.userData.employeeId = room.id
   group.add(leftWall)
 
-  const rightWallGeom = getGeometry({ type: 'box', params: `${wallThickness},${wallHeight},${room.depth}` })
+  const rightWallGeom = getGeometry({ type: 'box', params: `${wallThickness},1.15,${room.depth}` })
   const rightWall = new THREE.Mesh(rightWallGeom, wallMat)
-  rightWall.position.set(room.centerX + room.width / 2 - wallThickness / 2, wallHeight / 2, room.centerZ)
+  rightWall.position.set(room.centerX + room.width / 2 - wallThickness / 2, 0.575, room.centerZ)
   rightWall.castShadow = quality !== 'low'
   rightWall.receiveShadow = quality !== 'low'
   rightWall.userData.employeeId = room.id
   group.add(rightWall)
 
-  // ---- Decor: baseboards, night windows, posters, rug, plants, lamp ----
+  // ---- Architecture only: big daylight windows (back + left). No
+  // built-in decor; furniture appears only where the user placed it. ----
   const backZ = room.centerZ - room.depth / 2 + wallThickness
-  group.add(box(room.width, 0.09, 0.03, '#f8fafc', room.centerX, 0.045, backZ + 0.02))
-  const winCount = Math.max(1, Math.min(3, Math.floor(room.width / 3.2)))
+  const leftX = room.centerX - room.width / 2 + wallThickness
+  group.add(box(room.width, 0.09, 0.03, '#ffffff', room.centerX, 0.045, backZ + 0.02))
+  const winMat = sharedMaterial('tex:daylight-window',
+    () => new THREE.MeshBasicMaterial({ map: daylightWindowTexture() }))
+  const frameMat = getMaterial({ type: 'lambert', color: '#ffffff', transparent: false, opacity: 1 })
+  // Back wall: a near-continuous band of tall windows with mullions.
+  const winCount = Math.max(2, Math.min(5, Math.floor(room.width / 1.9)))
+  const winW = (room.width * 0.88) / winCount
   for (let i = 0; i < winCount; i++) {
-    const wx = room.centerX + (i - (winCount - 1) / 2) * (room.width / Math.max(winCount, 1)) * 0.72
-    const frame = box(1.9, 0.95, 0.05, '#f8fafc', wx, 0.78, backZ + 0.03); group.add(frame)
-    const glass = new THREE.Mesh(getGeometry({ type: 'plane', params: '1.78,0.83' }),
-      sharedMaterial('tex:night-window', () => new THREE.MeshBasicMaterial({ map: nightWindowTexture() })))
-    glass.position.set(wx, 0.78, backZ + 0.06); group.add(glass)
-    group.add(box(0.035, 0.83, 0.02, '#f8fafc', wx, 0.78, backZ + 0.07))
-    group.add(box(1.78, 0.035, 0.02, '#f8fafc', wx, 0.78, backZ + 0.07))
+    const wx = room.centerX - room.width * 0.44 + winW * (i + 0.5)
+    const frame = new THREE.Mesh(getGeometry({ type: 'box', params: `${winW},1.5,0.05` }), frameMat)
+    frame.position.set(wx, 1.22, backZ + 0.03); group.add(frame)
+    const glass = new THREE.Mesh(getGeometry({ type: 'plane', params: `${winW - 0.1},1.4` }), winMat)
+    glass.position.set(wx, 1.22, backZ + 0.06); group.add(glass)
+    group.add(box(0.04, 1.4, 0.02, '#ffffff', wx, 1.22, backZ + 0.07))
+    group.add(box(winW - 0.1, 0.04, 0.02, '#ffffff', wx, 1.22, backZ + 0.07))
+    group.add(box(winW, 0.05, 0.1, '#ffffff', wx, 0.45, backZ + 0.06)) // sill
   }
-  for (let i = 0; i < 2; i++) {
-    const px = room.centerX + (i === 0 ? -1 : 1) * (room.width / 2 - 0.55)
-    const poster = new THREE.Mesh(getGeometry({ type: 'plane', params: '0.52,0.66' }),
-      sharedMaterial(`tex:poster-${i}`, () => new THREE.MeshLambertMaterial({ map: posterTexture(i) })))
-    poster.position.set(px, 0.8, backZ + 0.04); group.add(poster)
-    group.add(box(0.58, 0.72, 0.02, '#334155', px, 0.8, backZ + 0.02))
+  // Left wall windows (rotated to face into the room).
+  const leftCount = Math.max(1, Math.min(3, Math.floor(room.depth / 2)))
+  const leftW = (room.depth * 0.8) / leftCount
+  for (let i = 0; i < leftCount; i++) {
+    const wz = room.centerZ - room.depth * 0.4 + leftW * (i + 0.5)
+    const frame = new THREE.Mesh(getGeometry({ type: 'box', params: `0.05,1.5,${leftW}` }), frameMat)
+    frame.position.set(leftX + 0.03, 1.22, wz); group.add(frame)
+    const glass = new THREE.Mesh(getGeometry({ type: 'plane', params: `${leftW - 0.1},1.4` }), winMat)
+    glass.rotation.y = Math.PI / 2
+    glass.position.set(leftX + 0.06, 1.22, wz); group.add(glass)
+    group.add(box(0.02, 1.4, 0.04, '#ffffff', leftX + 0.07, 1.22, wz))
+    group.add(box(0.02, 0.04, leftW - 0.1, '#ffffff', leftX + 0.07, 1.22, wz))
   }
-  const rug = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '1,1,0.015' }),
-    getMaterial({ type: 'lambert', color: '#2a7f8f', transparent: false, opacity: 1 }))
-  rug.scale.set(room.width * 0.26, 1, room.depth * 0.22)
-  rug.position.set(room.centerX, 0.06, room.centerZ + room.depth * 0.08)
-  rug.receiveShadow = quality !== 'low'; group.add(rug)
-  const rugInner = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '1,1,0.016' }),
-    getMaterial({ type: 'lambert', color: '#3595a5', transparent: false, opacity: 1 }))
-  rugInner.scale.set(room.width * 0.225, 1, room.depth * 0.185)
-  rugInner.position.copy(rug.position); group.add(rugInner)
-  group.add(buildPlant(room.centerX - room.width / 2 + 0.45, room.centerZ + room.depth / 2 - 0.45, 1.15, quality))
-  group.add(buildPlant(room.centerX + room.width / 2 - 0.45, backZ + 0.5, 0.95, quality))
-  // Floor lamp with warm glowing shade (emissive look, no extra light cost)
-  const lampX = room.centerX + room.width / 2 - 0.5, lampZ = room.centerZ + room.depth / 2 - 0.5
-  group.add(box(0.05, 1.35, 0.05, '#334155', lampX, 0.675, lampZ))
-  const shade = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '0.16,0.22,0.3' }),
-    sharedMaterial('basic:lamp-shade', () => new THREE.MeshBasicMaterial({ color: '#fcd34d' })))
-  shade.position.set(lampX, 1.45, lampZ); group.add(shade)
-
   return group
 }
 
-function buildZone(zone: SceneZone): THREE.Group {
+function buildZone(zone: SceneZone, quality: QualityPreset = 'low'): THREE.Group {
   const group = new THREE.Group()
   group.name = `zone-${zone.id}`
+  const kind = zoneKind(zone)
+  const zoneColor = zone.color || ZONE_KIND_COLORS[kind]
+  const add = (m: THREE.Mesh) => {
+    m.userData.employeeId = zone.id
+    m.castShadow = quality !== 'low'
+    m.receiveShadow = quality !== 'low'
+    group.add(m)
+    return m
+  }
+  const zb = (w: number, h: number, d: number, color: string, x: number, y: number, z: number) =>
+    add(box(w, h, d, color, x, y, z))
+  // Plain subtle zone floor + white border frame (no furniture).
+  const floor = new THREE.Mesh(
+    getGeometry({ type: 'box', params: `${zone.width},0.03,${zone.depth}` }),
+    getMaterial({ type: 'lambert', color: zoneColor, transparent: true, opacity: 0.35 }),
+  )
+  floor.position.set(zone.centerX, 0.045, zone.centerZ)
+  add(floor)
+  const bw = 0.045
+  zb(zone.width, 0.035, bw, '#ffffff', zone.centerX, 0.05, zone.centerZ - zone.depth / 2 + bw / 2)
+  zb(zone.width, 0.035, bw, '#ffffff', zone.centerX, 0.05, zone.centerZ + zone.depth / 2 - bw / 2)
+  zb(bw, 0.035, zone.depth, '#ffffff', zone.centerX - zone.width / 2 + bw / 2, 0.05, zone.centerZ)
+  zb(bw, 0.035, zone.depth, '#ffffff', zone.centerX + zone.width / 2 - bw / 2, 0.05, zone.centerZ)
 
-  const floorGeom = getGeometry({ type: 'box', params: `${zone.width},0.03,${zone.depth}` })
-  const zoneColor = zone.color ? new THREE.Color(zone.color).getHexString() : '#8b5cf6'
-  const floorMat = getMaterial({ type: 'lambert', color: zoneColor, transparent: true, opacity: 0.25 })
-  const floor = new THREE.Mesh(floorGeom, floorMat)
-  floor.position.set(zone.centerX, 0.04, zone.centerZ)
-  floor.userData.employeeId = zone.id
-  group.add(floor)
-
+  const cx = zone.centerX, cz = zone.centerZ
+  // Zone name plate floating at the back edge.
+  const labelTexture = createLabelTexture(zone.name, '', '', containsArabic(zone.name), zoneColor)
+  if (labelTexture) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: labelTexture, transparent: true, depthTest: false,
+    }))
+    sprite.position.set(cx, 1.08, cz - zone.depth / 2 + 0.1)
+    const aspect = labelTexture.image.width / labelTexture.image.height
+    sprite.scale.set(0.56, 0.56 / aspect, 1)
+    sprite.renderOrder = 9
+    sprite.userData.employeeId = zone.id
+    group.add(sprite)
+  }
   return group
 }
 
@@ -469,18 +516,97 @@ function buildDesk(desk: SceneDesk, quality: QualityPreset, theme: OfficeTheme):
   mouse.position.set(desk.centerX + 0.28, 0.785, desk.centerZ + desk.depth / 2 - 0.2)
   mouse.userData.employeeId = desk.id
   group.add(mouse)
-  const keys = box(0.42, 0.008, 0.12, '#334155', desk.centerX - 0.08, 0.792, desk.centerZ + desk.depth / 2 - 0.2)
-  group.add(keys)
-  group.add(box(0.2, 0.012, 0.28, '#f8fafc', desk.centerX - desk.width / 2 + 0.2, 0.77, desk.centerZ + 0.05))
-  group.add(box(desk.width, 0.02, 0.03, '#7c4a21', desk.centerX, 0.71, desk.centerZ + desk.depth / 2 - 0.015))
-  const mug = new THREE.Mesh(
-    getGeometry({ type: 'cylinder', params: '0.04,0.035,0.09' }),
-    getMaterial({ type: 'lambert', color: '#0ea5e9', transparent: false, opacity: 1 }),
-  )
-  mug.position.set(desk.centerX + desk.width / 2 - 0.14, 0.81, desk.centerZ - desk.depth / 2 + 0.16)
-  mug.userData.employeeId = desk.id
-  group.add(mug)
+  return group
+}
 
+
+/** One user-placed decor piece. Calm proportions inside its footprint;
+ *  nothing here exists unless the user added it from the catalog. */
+function buildDecor(item: SceneDecor, quality: QualityPreset): THREE.Group {
+  const group = new THREE.Group()
+  group.name = `decor-${item.id}`
+  const cx = item.centerX, cz = item.centerZ
+  const w = item.width, d = item.depth
+  const color = item.color || '#64748b'
+  const add = (m: THREE.Mesh) => {
+    m.castShadow = quality !== 'low'
+    m.receiveShadow = quality !== 'low'
+    group.add(m)
+    return m
+  }
+  const cyl = (r: number, h: number, c: string, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(getGeometry({ type: 'cylinder', params: `${r},${r},${h}` }),
+      getMaterial({ type: 'lambert', color: c, transparent: false, opacity: 1 }))
+    m.position.set(x, y, z)
+    return add(m)
+  }
+  switch (item.kind) {
+    case 'plant':
+      group.add(buildPlant(cx, cz, Math.min(1.4, Math.min(w, d) / 0.7), quality))
+      break
+    case 'sofa': {
+      const seatD = Math.max(0.35, d - 0.18)
+      add(box(w - 0.1, 0.3, seatD, color, cx, 0.28, cz))
+      add(box(w - 0.1, 0.45, 0.14, '#475569', cx, 0.55, cz + seatD / 2))
+      add(box(0.14, 0.5, seatD + 0.08, '#475569', cx - w / 2 + 0.09, 0.42, cz))
+      add(box(0.14, 0.5, seatD + 0.08, '#475569', cx + w / 2 - 0.09, 0.42, cz))
+      for (const f of [-0.25, 0.25])
+        add(box(w * 0.36, 0.1, seatD * 0.7, '#e2e8f0', cx + f * w, 0.47, cz - 0.03))
+      break
+    }
+    case 'table': {
+      const top = cyl(Math.min(w, d) * 0.46, 0.06, '#ffffff', cx, 0.7, cz)
+      top.scale.set(w / Math.max(d, 0.01), 1, 1)
+      cyl(0.05, 0.68, '#94a3b8', cx, 0.34, cz)
+      cyl(0.3, 0.04, '#cbd5e1', cx, 0.02, cz)
+      break
+    }
+    case 'rug': {
+      const rug = new THREE.Mesh(
+        getGeometry({ type: 'box', params: `${w - 0.08},0.02,${d - 0.08}` }),
+        getMaterial({ type: 'lambert', color, transparent: true, opacity: 0.45 }),
+      )
+      rug.position.set(cx, 0.06, cz)
+      rug.receiveShadow = quality !== 'low'
+      group.add(rug)
+      break
+    }
+    case 'lamp': {
+      cyl(0.14, 0.04, '#475569', cx, 0.02, cz)
+      add(box(0.04, 1.35, 0.04, '#475569', cx, 0.7, cz))
+      const shade = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '0.14,0.2,0.28' }),
+        sharedMaterial('basic:floor-lamp-shade', () => new THREE.MeshBasicMaterial({ color: '#fcd34d' })))
+      shade.position.set(cx, 1.48, cz)
+      group.add(shade)
+      break
+    }
+    case 'shelf': {
+      add(box(w - 0.06, 1.5, Math.max(0.24, d - 0.06), color, cx, 0.75, cz))
+      const bookColors = ['#2563eb', '#dc2626', '#16a34a', '#eab308', '#9333ea']
+      const count = Math.max(3, Math.floor(w / 0.16))
+      for (let i = 0; i < count; i++) {
+        const bx = cx - w / 2 + 0.14 + i * ((w - 0.28) / count)
+        add(box(0.09, 0.34, 0.05, bookColors[i % bookColors.length], bx, 1.12, cz + Math.max(0.24, d - 0.06) / 2 + 0.01))
+        add(box(0.09, 0.3, 0.05, bookColors[(i + 2) % bookColors.length], bx, 0.62, cz + Math.max(0.24, d - 0.06) / 2 + 0.01))
+      }
+      break
+    }
+    case 'board': {
+      add(box(w - 0.06, 1.05, 0.05, '#ffffff', cx, 1.15, cz))
+      add(box(w * 0.42, 0.06, 0.02, '#38bdf8', cx - w * 0.2, 1.32, cz + 0.04))
+      add(box(w * 0.3, 0.06, 0.02, '#f97316', cx - w * 0.26, 1.12, cz + 0.04))
+      add(box(0.05, 0.65, 0.05, '#64748b', cx - w / 2 + 0.18, 0.32, cz))
+      add(box(0.05, 0.65, 0.05, '#64748b', cx + w / 2 - 0.18, 0.32, cz))
+      break
+    }
+    case 'chair': {
+      add(box(0.46, 0.08, 0.44, color, cx, 0.46, cz))
+      add(box(0.46, 0.55, 0.07, '#334155', cx, 0.8, cz + 0.22))
+      cyl(0.035, 0.44, '#64748b', cx, 0.22, cz)
+      cyl(0.24, 0.04, '#475569', cx, 0.02, cz)
+      break
+    }
+  }
   return group
 }
 
@@ -490,7 +616,8 @@ function buildWall(wall: SceneWall, quality: QualityPreset, theme: OfficeTheme):
   const h = 1.15
   const mesh = new THREE.Mesh(
     getGeometry({ type: 'box', params: `${Math.min(wall.width, wall.width > wall.depth ? wall.width : 0.16)},${h},${Math.min(wall.depth, wall.depth >= wall.width ? wall.depth : 0.16)}` }),
-    getMaterial({ type: 'lambert', color: theme.wall_color, transparent: false, opacity: 1 }),
+    // Slightly deeper than the near-white outer walls so partitions read.
+    getMaterial({ type: 'lambert', color: '#cfdfef', transparent: false, opacity: 1 }),
   )
   mesh.position.set(wall.centerX, h / 2, wall.centerZ)
   mesh.castShadow = quality !== 'low'
@@ -530,14 +657,16 @@ function buildDoor(door: SceneWall, theme: OfficeTheme): THREE.Group {
 interface AvatarAnimationData {
   group: THREE.Group
   chair: THREE.Group
-  // Procedural-fallback parts (null when the GLB character is used)
-  torso: THREE.Mesh | null
+  /** GLB character root (moved while walking); null on procedural fallback */
+  character: THREE.Object3D | null
+  /** Procedural body root in local coords (moved while walking) */
+  body: THREE.Group | null
   head: THREE.Mesh | null
-  upperArmL: THREE.Mesh | null
-  lowerArmL: THREE.Mesh | null
-  upperArmR: THREE.Mesh | null
-  lowerArmR: THREE.Mesh | null
-  // GLB character animation (null on the procedural fallback)
+  armL: THREE.Group | null
+  armR: THREE.Group | null
+  legL: THREE.Group | null
+  legR: THREE.Group | null
+  seatedLegs: THREE.Group | null
   mixer: THREE.AnimationMixer | null
   actions: Map<string, THREE.AnimationAction>
   currentClip: string
@@ -548,6 +677,8 @@ interface AvatarAnimationData {
   baseZ: number
   labelY: number
   labelSprite: THREE.Sprite | null
+  walkPhase: WalkPhase
+  facing: number
 }
 
 const avatarAnimations = new Map<string, AvatarAnimationData>()
@@ -566,12 +697,12 @@ function addRingAndLabel(
   ringMat.name = 'presence'
   const ring = new THREE.Mesh(ringGeom, ringMat)
   ring.rotation.x = -Math.PI / 2
-  ring.position.set(avatar.x, 0.02, ringZ)
+  ring.position.set(avatar.x, 0.065, ringZ)
   ring.userData.employeeId = avatar.employeeId
   group.add(ring)
 
-  const isArabic = containsArabic(avatar.name) || containsArabic(avatar.statusText)
-  const labelTexture = createLabelTexture(avatar.name, avatar.statusText, isArabic)
+  const isArabic = containsArabic(avatar.name) || containsArabic(avatar.title)
+  const labelTexture = createLabelTexture(avatar.name, avatar.title, avatar.statusText, isArabic, avatar.color)
   let labelSprite: THREE.Sprite | null = null
   if (labelTexture) {
     const spriteMat = new THREE.SpriteMaterial({
@@ -582,12 +713,12 @@ function addRingAndLabel(
     const sprite = new THREE.Sprite(spriteMat)
     sprite.position.set(avatar.x, labelY, ringZ)
     const aspect = labelTexture.image.width / labelTexture.image.height
-    const spriteWidth = 0.42
+    const spriteWidth = 0.54
     sprite.scale.set(spriteWidth, spriteWidth / aspect, 1)
     sprite.renderOrder = 10
     sprite.userData.employeeId = avatar.employeeId
     sprite.userData.labelTexture = labelTexture
-    sprite.userData.labelKey = `${avatar.name}\n${avatar.statusText}`
+    sprite.userData.labelKey = `${avatar.name}\n${avatar.title}\n${avatar.statusText}`
     group.add(sprite)
     labelSprite = sprite
   }
@@ -612,7 +743,7 @@ function buildAvatar(avatar: SceneAvatar, quality: QualityPreset, template?: Cha
 
   // Seat
   const seatGeom = getGeometry({ type: 'box', params: '0.5,0.06,0.5' })
-  const seatMat = getMaterial({ type: 'lambert', color: '#1e3a5f', transparent: false, opacity: 1 })
+  const seatMat = getMaterial({ type: 'lambert', color: '#475569', transparent: false, opacity: 1 })
   const seat = new THREE.Mesh(seatGeom, seatMat)
   seat.position.set(avatar.x, seatHeight + 0.03, seatZ)
   seat.castShadow = quality !== 'low'
@@ -680,7 +811,7 @@ function buildAvatar(avatar: SceneAvatar, quality: QualityPreset, template?: Cha
     })
     group.add(character)
 
-    const labelY = 1.72 // above the seated head (~1.45 m)
+    const labelY = 1.78 // above the seated head, clear of the desk lamp
     const { ring, labelSprite } = addRingAndLabel(group, avatar, seatZ, labelY)
 
     const mixer = new THREE.AnimationMixer(character)
@@ -698,281 +829,315 @@ function buildAvatar(avatar: SceneAvatar, quality: QualityPreset, template?: Cha
       start.play()
     }
     avatarAnimations.set(avatar.employeeId, {
-      group, chair: chairGroup,
-      torso: null, head: null, upperArmL: null, lowerArmL: null,
-      upperArmR: null, lowerArmR: null,
+      group, chair: chairGroup, character, body: null, head: null,
+      armL: null, armR: null, legL: null, legR: null, seatedLegs: null,
       mixer, actions, currentClip,
       ring, status: avatar.status, time: 0,
       baseX: avatar.x, baseZ: avatar.z, labelY, labelSprite,
+      walkPhase: 'seated', facing: Math.PI,
     })
     return group
   }
 
-  // ---- TORSO (seated) ----
-  const torsoHeight = 0.95
-  const torsoRadius = 0.3
-  const torsoGeom = getGeometry({ type: 'cylinder', params: `${torsoRadius},${torsoRadius * 0.9},${torsoHeight}` })
-  const palette=['#2563eb','#ea580c','#16a34a','#9333ea','#db2777','#0891b2']; const shirt=palette[[...avatar.employeeId].reduce((a,c)=>a+c.charCodeAt(0),0)%palette.length]; const torsoMat = getMaterial({ type: 'lambert', color: shirt, transparent: false, opacity: 1 })
-  torsoMat.name = 'shirt'
-  const torso = new THREE.Mesh(torsoGeom, torsoMat)
-  torso.position.set(avatar.x, hipY + torsoHeight / 2, avatar.z - 0.05)
-  torso.castShadow = quality !== 'low'
-  torso.receiveShadow = quality !== 'low'
-  torso.userData.employeeId = avatar.employeeId
-  group.add(torso)
-
-  // ---- HEAD ----
-  const headRadius = 0.26
-  const headGeom = getGeometry({ type: 'sphere', params: `${headRadius}` })
-  const headMat = getMaterial({ type: 'lambert', color: '#e8c5a0', transparent: false, opacity: 1 })
-  headMat.name = 'skin'
-  const head = new THREE.Mesh(headGeom, headMat)
-  head.position.set(avatar.x, hipY + torsoHeight + headRadius * 0.9, avatar.z - 0.05)
-  head.castShadow = quality !== 'low'
-  head.receiveShadow = quality !== 'low'
-  head.userData.employeeId = avatar.employeeId
-  group.add(head)
-
-  // ---- ARMS ----
-  const shoulderY = hipY + torsoHeight * 0.85
-  const shoulderOffsetX = torsoRadius + 0.02
-  const upperArmLength = 0.3
-  const lowerArmLength = 0.25
-  const armRadius = 0.065
-
-  const armGeom = getGeometry({ type: 'cylinder', params: `${armRadius},${armRadius * 0.8},${upperArmLength}` })
-  const lowerArmGeom = getGeometry({ type: 'cylinder', params: `${armRadius * 0.8},${armRadius * 0.7},${lowerArmLength}` })
-  const armMat = getMaterial({ type: 'lambert', color: shirt, transparent: false, opacity: 1 })
-  armMat.name = 'shirt'
-
-  // Left arm (upper)
-  const upperArmL = new THREE.Mesh(armGeom, armMat)
-  upperArmL.position.set(avatar.x - shoulderOffsetX, shoulderY - upperArmLength / 2, avatar.z - 0.05)
-  upperArmL.castShadow = quality !== 'low'
-  upperArmL.receiveShadow = quality !== 'low'
-  upperArmL.userData.employeeId = avatar.employeeId
-  upperArmL.userData.isUpperArm = true
-  upperArmL.userData.side = 'left'
-  group.add(upperArmL)
-
-  // Left lower arm
-  const lowerArmL = new THREE.Mesh(lowerArmGeom, armMat)
-  lowerArmL.position.set(avatar.x - shoulderOffsetX, shoulderY - upperArmLength - lowerArmLength / 2, avatar.z - 0.05)
-  lowerArmL.castShadow = quality !== 'low'
-  lowerArmL.receiveShadow = quality !== 'low'
-  lowerArmL.userData.employeeId = avatar.employeeId
-  lowerArmL.userData.isLowerArm = true
-  lowerArmL.userData.side = 'left'
-  group.add(lowerArmL)
-
-  // Right arm (upper)
-  const upperArmR = new THREE.Mesh(armGeom, armMat)
-  upperArmR.position.set(avatar.x + shoulderOffsetX, shoulderY - upperArmLength / 2, avatar.z - 0.05)
-  upperArmR.castShadow = quality !== 'low'
-  upperArmR.receiveShadow = quality !== 'low'
-  upperArmR.userData.employeeId = avatar.employeeId
-  upperArmR.userData.isUpperArm = true
-  upperArmR.userData.side = 'right'
-  group.add(upperArmR)
-
-  // Right lower arm
-  const lowerArmR = new THREE.Mesh(lowerArmGeom, armMat)
-  lowerArmR.position.set(avatar.x + shoulderOffsetX, shoulderY - upperArmLength - lowerArmLength / 2, avatar.z - 0.05)
-  lowerArmR.castShadow = quality !== 'low'
-  lowerArmR.receiveShadow = quality !== 'low'
-  lowerArmR.userData.employeeId = avatar.employeeId
-  lowerArmR.userData.isLowerArm = true
-  lowerArmR.userData.side = 'right'
-  group.add(lowerArmR)
-
-  // Hands (simple spheres at end of lower arms)
-  const handGeom = getGeometry({ type: 'sphere', params: '0.07' })
-  const handMat = getMaterial({ type: 'lambert', color: '#e8c5a0', transparent: false, opacity: 1 })
-
-  const handL = new THREE.Mesh(handGeom, handMat)
-  handL.position.set(avatar.x - shoulderOffsetX, shoulderY - upperArmLength - lowerArmLength, avatar.z - 0.05)
-  handL.userData.employeeId = avatar.employeeId
-  handL.userData.isHand = true
-  handL.userData.side = 'left'
-  group.add(handL)
-
-  const handR = new THREE.Mesh(handGeom, handMat)
-  handR.position.set(avatar.x + shoulderOffsetX, shoulderY - upperArmLength - lowerArmLength, avatar.z - 0.05)
-  handR.userData.employeeId = avatar.employeeId
-  handR.userData.isHand = true
-  handR.userData.side = 'right'
-  group.add(handR)
-
-  const labelY = hipY + torsoHeight + headRadius * 2 + 0.35
-  const { ring, labelSprite } = addRingAndLabel(group, avatar, avatar.z, labelY)
-
-  // Store animation data for procedural animation in render loop
-  const animData: AvatarAnimationData = {
-    group,
-    chair: chairGroup,
-    torso,
-    head,
-    upperArmL,
-    lowerArmL,
-    upperArmR,
-    lowerArmR,
-    mixer: null,
-    actions: new Map(),
-    currentClip: '',
-    ring,
-    status: avatar.status,
-    time: 0,
-    baseX: avatar.x,
-    baseZ: avatar.z,
-    labelY,
-    labelSprite,
+  // ---- PROCEDURAL CHARACTER (local coords, origin at feet) ----
+  // Seated proportions match the chair/desk; standing/walking raises the
+  // body group and swaps bent seated legs for swinging straight legs.
+  const pal = characterPalette(avatar.employeeId)
+  const body = new THREE.Group()
+  body.name = 'body'
+  body.position.set(avatar.x, 0, avatar.z)
+  const part = (m: THREE.Mesh, x: number, y: number, z: number) => {
+    m.position.set(x, y, z)
+    m.castShadow = quality !== 'low'
+    m.receiveShadow = quality !== 'low'
+    m.userData.employeeId = avatar.employeeId
+    body.add(m)
+    return m
   }
-  avatarAnimations.set(avatar.employeeId, animData)
+  const mat = (color: string, name?: string) => {
+    const m = getMaterial({ type: 'lambert', color, transparent: false, opacity: 1 })
+    if (name) m.name = name
+    return m
+  }
+  const mesh = (geom: string, params: string, color: string, name?: string) =>
+    new THREE.Mesh(getGeometry({ type: geom, params }), mat(color, name))
 
+  // Torso: tapered, shirt colour, white collar V.
+  const torso = part(mesh('cylinder', '0.185,0.155,0.56', pal.shirt, 'shirt'), 0, 0.82, 0)
+  torso.scale.z = 0.78
+  const collar = part(mesh('box', '0.14,0.1,0.03', '#ffffff'), 0, 1.06, -0.13)
+  collar.rotation.x = 0.25
+  part(mesh('cylinder', '0.05,0.055,0.09', pal.skin, 'skin'), 0, 1.13, 0) // neck
+
+  // Head with ears, nose, eyes, brows and a hair style.
+  const head = part(mesh('sphere', '0.155', pal.skin, 'skin'), 0, 1.3, 0)
+  head.scale.set(0.92, 1.05, 0.96)
+  part(mesh('sphere', '0.035', pal.skin), -0.145, 1.3, 0)
+  part(mesh('sphere', '0.035', pal.skin), 0.145, 1.3, 0)
+  part(mesh('sphere', '0.028', pal.skin), 0, 1.27, -0.15) // nose (faces -Z)
+  for (const side of [-1, 1]) {
+    part(mesh('sphere', '0.02', '#1f2937'), side * 0.055, 1.33, -0.14)
+    const brow = part(mesh('box', '0.055,0.012,0.012', pal.hair), side * 0.055, 1.375, -0.145)
+    brow.rotation.z = -side * 0.15
+  }
+  const mouth = part(mesh('box', '0.055,0.012,0.012', '#9a3412'), 0, 1.215, -0.145)
+  mouth.rotation.z = 0
+  const hairCap = part(mesh('sphere', '0.163', pal.hair, 'hair'), 0, 1.345, 0.018)
+  hairCap.scale.set(0.96, 0.92, 1)
+  if (pal.hairStyle === 1) { // long hair
+    part(mesh('box', '0.07,0.34,0.2', pal.hair), -0.15, 1.16, 0.03)
+    part(mesh('box', '0.07,0.34,0.2', pal.hair), 0.15, 1.16, 0.03)
+    part(mesh('box', '0.3,0.36,0.07', pal.hair), 0, 1.17, 0.13)
+  } else if (pal.hairStyle === 2) { // bun + glasses
+    part(mesh('sphere', '0.07', pal.hair), 0, 1.5, 0.07)
+    for (const side of [-1, 1]) {
+      const lens = part(mesh('ring', '', '#1f2937'), side * 0.058, 1.33, -0.155)
+      lens.scale.setScalar(0.16)
+    }
+  } else if (pal.hairStyle === 3) { // beard
+    const beard = part(mesh('sphere', '0.13', pal.hair), 0, 1.21, -0.045)
+    beard.scale.set(0.95, 0.85, 0.9)
+  }
+
+  // Arms pivot at the shoulder: sleeve (shirt) + forearm (skin) + hand.
+  const buildArm = (side: 1 | -1) => {
+    const armGroup = new THREE.Group()
+    armGroup.position.set(side * 0.21, 1.04, 0)
+    armGroup.userData.employeeId = avatar.employeeId
+    const upper = mesh('cylinder', '0.055,0.048,0.3', pal.shirt, 'shirt')
+    upper.position.set(side * 0.02, -0.14, 0)
+    const fore = mesh('cylinder', '0.045,0.04,0.27', pal.skin, 'skin')
+    fore.position.set(side * 0.03, -0.4, -0.03)
+    fore.rotation.x = -0.35
+    const hand = mesh('sphere', '0.05', pal.skin, 'skin')
+    hand.position.set(side * 0.035, -0.53, -0.08)
+    for (const m of [upper, fore, hand]) {
+      m.castShadow = quality !== 'low'
+      m.userData.employeeId = avatar.employeeId
+      armGroup.add(m)
+    }
+    body.add(armGroup)
+    return armGroup
+  }
+  const armL = buildArm(-1)
+  const armR = buildArm(1)
+
+  // Standing/walking legs pivot at the hip; seated legs are bent.
+  const buildLeg = (side: 1 | -1) => {
+    const legGroup = new THREE.Group()
+    legGroup.position.set(side * 0.09, 0.8, 0)
+    legGroup.userData.employeeId = avatar.employeeId
+    const legMesh = mesh('cylinder', '0.07,0.055,0.74', pal.pants, 'pants')
+    legMesh.position.set(0, -0.37, 0)
+    const shoe = mesh('box', '0.11,0.07,0.24', pal.shoes)
+    shoe.position.set(0, -0.77, -0.04)
+    const sole = mesh('box', '0.115,0.025,0.25', '#ffffff')
+    sole.position.set(0, -0.805, -0.04)
+    for (const m of [legMesh, shoe, sole]) {
+      m.castShadow = quality !== 'low'
+      m.userData.employeeId = avatar.employeeId
+      legGroup.add(m)
+    }
+    legGroup.visible = false
+    body.add(legGroup)
+    return legGroup
+  }
+  const legL = buildLeg(-1)
+  const legR = buildLeg(1)
+  const seatedLegs = new THREE.Group()
+  seatedLegs.userData.employeeId = avatar.employeeId
+  for (const side of [-1, 1] as const) {
+    const thigh = mesh('cylinder', '0.075,0.065,0.34', pal.pants, 'pants')
+    thigh.position.set(side * 0.1, 0.5, -0.16)
+    thigh.rotation.x = Math.PI / 2 - 0.12
+    const shin = mesh('cylinder', '0.058,0.048,0.44', pal.pants, 'pants')
+    shin.position.set(side * 0.1, 0.26, -0.31)
+    const shoe = mesh('box', '0.11,0.07,0.24', pal.shoes)
+    shoe.position.set(side * 0.1, 0.045, -0.36)
+    for (const m of [thigh, shin, shoe]) {
+      m.castShadow = quality !== 'low'
+      m.userData.employeeId = avatar.employeeId
+      seatedLegs.add(m)
+    }
+  }
+  body.add(seatedLegs)
+  group.add(body)
+
+  const labelY = 1.68
+  const { ring, labelSprite } = addRingAndLabel(group, avatar, avatar.z, labelY)
+  avatarAnimations.set(avatar.employeeId, {
+    group, chair: chairGroup, character: null, body, head,
+    armL, armR, legL, legR, seatedLegs,
+    mixer: null, actions: new Map(), currentClip: '',
+    ring, status: avatar.status, time: 0,
+    baseX: avatar.x, baseZ: avatar.z, labelY, labelSprite,
+    walkPhase: 'seated', facing: Math.PI,
+  })
   return group
 }
 
-// Procedural animation update - call this in the render loop
+// Animation update - call in the render loop. Working employees stay
+// seated typing; idle employees (capped) stroll desk -> zone -> desk on
+// a calm deterministic cycle. No per-frame React state; positions are
+// written straight to three.js objects.
 export function updateAvatarAnimations(deltaTime: number, state: SceneState): void {
   const avatarMap = new Map(state.avatars.map((a) => [a.employeeId, a]))
-  const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const prefersReduced = typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const now = performance.now() / 1000
+
+  // Who may stroll: idle/paused, capped, deterministic order.
+  const walkers = new Set(
+    state.avatars
+      .filter((a) => a.status === 'idle' || a.status === 'paused')
+      .map((a) => a.employeeId)
+      .sort((a, b) => hashEmployeeId(a) - hashEmployeeId(b))
+      .slice(0, MAX_WALKERS),
+  )
+  const perZone = new Map<string, string[]>()
+  if (state.zones.length > 0) {
+    for (const id of walkers) {
+      const zone = state.zones[hashEmployeeId(id) % state.zones.length]
+      perZone.set(zone.id, [...(perZone.get(zone.id) ?? []), id])
+    }
+  }
 
   avatarAnimations.forEach((anim, employeeId) => {
     const avatar = avatarMap.get(employeeId)
     if (!avatar) return
-
     anim.time += deltaTime
     anim.status = avatar.status
-
     const isWorking = avatar.status === 'working'
     const isWaiting = avatar.status === 'waiting_approval'
     const isBlocked = avatar.status === 'blocked'
-    const isIdle = avatar.status === 'idle' || avatar.status === 'paused'
 
-    // GLB character: typing when working, wave when waiting for approval,
-    // seated idle otherwise. Crossfade on status change.
-    if (anim.mixer) {
-      const clip = clipForStatus(avatar.status)
-      if (clip !== anim.currentClip) {
-        const next = anim.actions.get(clip)
-        const prev = anim.actions.get(anim.currentClip)
-        if (next) {
-          next.reset().play()
-          if (prev && prev !== next) prev.crossFadeTo(next, 0.25, false)
-          anim.currentClip = clip
-        }
+    // --- stroll target / path (waypoints via an aisle in front of desks) ---
+    let phase: WalkPhase = 'seated'
+    let pos = { x: anim.baseX, y: anim.baseZ }
+    let dir = { x: 0, y: -1 }
+    const strollZone = !prefersReduced && walkers.has(employeeId) && state.zones.length > 0
+      ? state.zones[hashEmployeeId(employeeId) % state.zones.length] : null
+    if (strollZone) {
+      const group = perZone.get(strollZone.id) ?? [employeeId]
+      const slot = group.indexOf(employeeId)
+      const frac = group.length === 1 ? 0.5 : 0.22 + 0.56 * (slot / (group.length - 1))
+      const target = {
+        x: strollZone.centerX + (frac - 0.5) * strollZone.width,
+        y: strollZone.centerZ + strollZone.depth * 0.18,
       }
-      anim.mixer.timeScale = isBlocked || avatar.status === 'paused' ? 0.5 : 1
-      if (!prefersReduced) anim.mixer.update(deltaTime)
-      if (isWaiting) {
-        const pulse = Math.sin(anim.time * 2.5) * 0.15 + 0.85
-        anim.ring.scale.setScalar(0.8 + pulse * 0.4)
-        ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.3 + pulse * 0.3
-      } else if (isBlocked) {
-        anim.ring.scale.setScalar(0.6)
-        ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.2
-      } else {
-        anim.ring.scale.setScalar(1)
-        ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.6
+      const home = { x: anim.baseX, y: anim.baseZ }
+      const aisleY = Math.max(home.y + 0.55, target.y - 1.1)
+      const path = [home, { x: home.x, y: aisleY }, { x: target.x, y: aisleY }, target]
+      const cycle = walkCycle(employeeId, now)
+      phase = cycle.phase
+      if (phase === 'to' || phase === 'back') {
+        const pt = pointAlongPath(path, phase === 'to' ? cycle.progress : 1 - cycle.progress)
+        pos = { x: pt.x, y: pt.y }
+        dir = phase === 'to' ? { x: pt.dx, y: pt.dy } : { x: -pt.dx, y: -pt.dy }
+      } else if (phase === 'at') {
+        // Linger: small slow wander around the slot, facing the room.
+        const a = now * 0.45 + hashEmployeeId(employeeId)
+        pos = { x: target.x + Math.cos(a) * 0.16, y: target.y + Math.sin(a) * 0.1 }
+        dir = { x: -Math.sin(a), y: Math.cos(a) }
       }
-      return
     }
-    if (prefersReduced) return
-    if (!anim.torso || !anim.head || !anim.upperArmL || !anim.lowerArmL || !anim.upperArmR || !anim.lowerArmR) return
+    const walking = phase === 'to' || phase === 'back'
+    const standing = phase !== 'seated'
 
-    // Head bob (idle/working)
-    if (isWorking || isIdle) {
-      const bobAmount = isWorking ? 0.015 : 0.008
-      const bobSpeed = isWorking ? 3 : 1.2
-      anim.head.position.y = (anim.torso.position.y + 0.7 / 2 + 0.18 * 0.9) + Math.sin(anim.time * bobSpeed) * bobAmount
-    } else {
-      anim.head.position.y = anim.torso.position.y + 0.7 / 2 + 0.18 * 0.9
+    // Facing: model faces +Z unrotated; seated faces the monitor (-Z).
+    const targetFacing = standing ? Math.atan2(dir.x, dir.y) : Math.PI
+    let delta = targetFacing - anim.facing
+    while (delta > Math.PI) delta -= Math.PI * 2
+    while (delta < -Math.PI) delta += Math.PI * 2
+    anim.facing += delta * Math.min(1, deltaTime * 6)
+
+    // Ring + label follow the employee; chair stays at the desk.
+    anim.ring.position.x = pos.x
+    anim.ring.position.z = pos.y
+    if (anim.labelSprite) {
+      anim.labelSprite.position.set(pos.x, anim.labelY + (standing ? 0.28 : 0), pos.y)
     }
-
-    // Arm animations
-    const shoulderY = anim.torso.position.y + 0.7 * 0.85
-    const upperArmLength = 0.3
-    const lowerArmLength = 0.25
-    const shoulderOffsetX = 0.22 + 0.02
-
-    if (isWorking) {
-      // Typing animation - arms moving up/down alternately
-      const typeSpeed = 4.5
-      const typeAngle = Math.sin(anim.time * typeSpeed) * 0.5 // ~28 degrees
-      const typeAngle2 = Math.sin(anim.time * typeSpeed + Math.PI) * 0.5 // opposite phase
-
-      // Left arm
-      anim.upperArmL.rotation.x = -0.3 + typeAngle
-      anim.upperArmL.position.y = shoulderY - Math.cos(anim.upperArmL.rotation.x) * upperArmLength / 2
-      anim.lowerArmL.rotation.x = -0.5 - typeAngle * 0.5
-      anim.lowerArmL.position.y = shoulderY - upperArmLength - Math.cos(anim.lowerArmL.rotation.x) * lowerArmLength / 2
-
-      // Right arm
-      anim.upperArmR.rotation.x = -0.3 + typeAngle2
-      anim.upperArmR.position.y = shoulderY - Math.cos(anim.upperArmR.rotation.x) * upperArmLength / 2
-      anim.lowerArmR.rotation.x = -0.5 - typeAngle2 * 0.5
-      anim.lowerArmR.position.y = shoulderY - upperArmLength - Math.cos(anim.lowerArmR.rotation.x) * lowerArmLength / 2
-    } else if (isWaiting) {
-      // Raised hand (right arm up) - waiting for approval
+    if (isWaiting) {
       const pulse = Math.sin(anim.time * 2.5) * 0.15 + 0.85
-      anim.upperArmR.rotation.x = -1.8 // raised up
-      anim.upperArmR.position.y = shoulderY - Math.cos(-1.8) * upperArmLength / 2
-      anim.lowerArmR.rotation.x = 0.5
-      anim.lowerArmR.position.y = shoulderY - upperArmLength - Math.cos(0.5) * lowerArmLength / 2
-
-      // Left arm relaxed
-      anim.upperArmL.rotation.x = -0.1
-      anim.upperArmL.position.y = shoulderY - Math.cos(-0.1) * upperArmLength / 2
-      anim.lowerArmL.rotation.x = -0.3
-      anim.lowerArmL.position.y = shoulderY - upperArmLength - Math.cos(-0.3) * lowerArmLength / 2
-
-      // Pulse ring
       anim.ring.scale.setScalar(0.8 + pulse * 0.4)
       ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.3 + pulse * 0.3
     } else if (isBlocked) {
-      // Slumped posture - head down, arms hanging
-      anim.head.position.y -= 0.05
-      anim.head.rotation.x = 0.2
-      anim.torso.rotation.x = 0.1
-
-      anim.upperArmL.rotation.x = 0.2
-      anim.upperArmL.position.y = shoulderY - Math.cos(0.2) * upperArmLength / 2
-      anim.lowerArmL.rotation.x = -0.1
-      anim.lowerArmL.position.y = shoulderY - upperArmLength - Math.cos(-0.1) * lowerArmLength / 2
-
-      anim.upperArmR.rotation.x = 0.2
-      anim.upperArmR.position.y = shoulderY - Math.cos(0.2) * upperArmLength / 2
-      anim.lowerArmR.rotation.x = -0.1
-      anim.lowerArmR.position.y = shoulderY - upperArmLength - Math.cos(-0.1) * lowerArmLength / 2
-
-      // Dim ring
       anim.ring.scale.setScalar(0.6)
       ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.2
     } else {
-      // Idle/paused - relaxed arms at sides
-      const idleSway = Math.sin(anim.time * 0.8) * 0.05
-
-      anim.upperArmL.rotation.x = -0.1 + idleSway
-      anim.upperArmL.position.y = shoulderY - Math.cos(anim.upperArmL.rotation.x) * upperArmLength / 2
-      anim.lowerArmL.rotation.x = -0.3
-      anim.lowerArmL.position.y = shoulderY - upperArmLength - Math.cos(-0.3) * lowerArmLength / 2
-
-      anim.upperArmR.rotation.x = -0.1 - idleSway
-      anim.upperArmR.position.y = shoulderY - Math.cos(anim.upperArmR.rotation.x) * upperArmLength / 2
-      anim.lowerArmR.rotation.x = -0.3
-      anim.lowerArmR.position.y = shoulderY - upperArmLength - Math.cos(-0.3) * lowerArmLength / 2
-
-      // Normal ring
       anim.ring.scale.setScalar(1)
-      ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.6
+      ;(anim.ring.material as THREE.MeshBasicMaterial).opacity = 0.55
     }
 
-    // Update label position to follow head
-    if (anim.labelSprite) {
-      anim.labelSprite.position.x = anim.head.position.x
-      anim.labelSprite.position.z = anim.head.position.z
-      anim.labelSprite.position.y = anim.head.position.y + 0.18 * 2 + 0.3
+    // --- GLB character ---
+    if (anim.mixer && anim.character) {
+      anim.character.position.set(pos.x, 0, pos.y)
+      anim.character.rotation.y = anim.facing
+      const clip = standing ? 'walk' : clipForStatus(avatar.status)
+      if (clip !== anim.currentClip) {
+        const next = anim.actions.get(clip) ?? anim.actions.get('idle')
+        const prev = anim.actions.get(anim.currentClip)
+        if (next) {
+          next.reset().play()
+          if (prev && prev !== next) prev.crossFadeTo(next, 0.3, false)
+          anim.currentClip = clip
+        }
+      }
+      const action = anim.actions.get(anim.currentClip)
+      if (action) action.timeScale = phase === 'at' ? 0.45 : isBlocked || avatar.status === 'paused' && !standing ? 0.5 : 1
+      if (!prefersReduced) anim.mixer.update(deltaTime)
+      anim.walkPhase = phase
+      return
     }
+
+    // --- Procedural fallback ---
+    if (!anim.body) return
+    anim.body.position.set(pos.x, 0, pos.y)
+    anim.body.rotation.y = anim.facing - Math.PI // built facing -Z
+    if (anim.legL && anim.legR && anim.seatedLegs) {
+      anim.legL.visible = anim.legR.visible = standing
+      anim.seatedLegs.visible = !standing
+      const swing = walking && !prefersReduced ? Math.sin(now * 7 + hashEmployeeId(employeeId)) * 0.55 : 0
+      anim.legL.rotation.x = swing
+      anim.legR.rotation.x = -swing
+      if (anim.armL && anim.armR) {
+        if (walking) {
+          anim.armL.rotation.x = -swing * 0.8
+          anim.armR.rotation.x = swing * 0.8
+        } else if (phase === 'at') {
+          const sway = Math.sin(now * 1.6 + hashEmployeeId(employeeId)) * 0.12
+          anim.armL.rotation.x = sway
+          anim.armR.rotation.x = -sway
+        }
+      }
+      if (walking && !prefersReduced)
+        anim.body.position.y += Math.abs(Math.cos(now * 7 + hashEmployeeId(employeeId))) * 0.035
+    }
+    if (prefersReduced || standing) { anim.walkPhase = phase; return }
+    // Seated poses.
+    if (anim.head) {
+      const bob = isWorking ? Math.sin(anim.time * 3) * 0.012 : Math.sin(anim.time * 1.2) * 0.007
+      anim.head.position.y = 1.3 + bob - (isBlocked ? 0.045 : 0)
+      anim.head.rotation.x = isBlocked ? 0.22 : 0
+    }
+    if (anim.armL && anim.armR) {
+      if (isWorking) {
+        const t = Math.sin(anim.time * 6) * 0.16
+        anim.armL.rotation.x = -0.85 + t
+        anim.armR.rotation.x = -0.85 - t
+      } else if (isWaiting) {
+        anim.armR.rotation.x = -2.7 + Math.sin(anim.time * 5) * 0.25
+        anim.armL.rotation.x = -0.15
+      } else if (isBlocked) {
+        anim.armL.rotation.x = 0.18
+        anim.armR.rotation.x = 0.18
+      } else {
+        const sway = Math.sin(anim.time * 0.9) * 0.05
+        anim.armL.rotation.x = -0.25 + sway
+        anim.armR.rotation.x = -0.25 - sway
+      }
+    }
+    anim.walkPhase = phase
   })
 }
 
@@ -997,13 +1162,14 @@ export function buildOfficeScene(
   }
 
   for (const zone of state.zones) {
-    rootGroup.add(buildZone(zone))
+    rootGroup.add(buildZone(zone, quality))
   }
 
   for (const desk of state.desks) {
     rootGroup.add(buildDesk(desk, quality, (state.theme ?? DEFAULT_THEME)))
   }
 
+  for (const item of state.decor ?? []) rootGroup.add(buildDecor(item, quality))
   for (const wall of state.walls ?? []) rootGroup.add(buildWall(wall, quality, (state.theme ?? DEFAULT_THEME)))
   for (const door of state.doors ?? []) rootGroup.add(buildDoor(door, (state.theme ?? DEFAULT_THEME)))
 
@@ -1077,14 +1243,16 @@ export function updatePresenceColors(group: THREE.Group, state: SceneState): voi
       const avatar = avatarMap.get(employeeId)
       // Presence polls arrive often; only redraw the canvas when the
       // visible text actually changed.
-      const labelKey = avatar ? `${avatar.name}\n${avatar.statusText}` : ''
+      const labelKey = avatar ? `${avatar.name}\n${avatar.title}\n${avatar.statusText}` : ''
       if (avatar && obj.userData.labelKey !== labelKey) {
         const oldTexture = obj.material.map
-        const isArabic = containsArabic(avatar.name) || containsArabic(avatar.statusText)
-        const newTexture = createLabelTexture(avatar.name, avatar.statusText, isArabic)
+        const isArabic = containsArabic(avatar.name) || containsArabic(avatar.title)
+        const newTexture = createLabelTexture(avatar.name, avatar.title, avatar.statusText, isArabic, avatar.color)
         if (newTexture) {
           obj.material.map = newTexture
           obj.material.needsUpdate = true
+          const aspect = newTexture.image.width / newTexture.image.height
+          obj.scale.set(0.62, 0.62 / aspect, 1)
           obj.userData.labelKey = labelKey
           oldTexture?.dispose()
         }

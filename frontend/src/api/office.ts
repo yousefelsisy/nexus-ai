@@ -34,6 +34,26 @@ export interface ZoneItem {
   color?: string
 }
 
+export type DecorKind = 'plant' | 'sofa' | 'table' | 'rug' | 'lamp' | 'shelf' | 'board' | 'chair'
+/** One piece of furniture/decor the user placed themselves (the office
+ *  ships with none; the build catalog is opt-in). */
+export interface DecorItem {
+  id: string
+  kind: DecorKind
+  x: number
+  y: number
+  w: number
+  h: number
+  color?: string
+}
+/** User-chosen office floor size in grid cells (persisted in the layout). */
+export interface OfficeSize { width: number; depth: number }
+export const DEFAULT_OFFICE_SIZE: OfficeSize = { width: 32, depth: 20 }
+export const OFFICE_MIN_WIDTH = 16
+export const OFFICE_MAX_WIDTH = 80
+export const OFFICE_MIN_DEPTH = 12
+export const OFFICE_MAX_DEPTH = 60
+
 export interface WallItem { id: string; x: number; y: number; w: number; h: number }
 export interface DoorItem { id: string; x: number; y: number; w: number; h: number }
 export interface OfficeTheme { floor_color: string; wall_color: string; desk_color: string }
@@ -41,7 +61,23 @@ export interface DetectedRoomMeta {
   id: string; name: string; x: number; y: number; w: number; h: number
   head_employee_id?: string | null
 }
-export const DEFAULT_THEME: OfficeTheme = { floor_color: '#c8a06b', wall_color: '#a8bdd6', desk_color: '#b07d4f' }
+/** Bright daylight office: light wood floor, near-white walls, white desks. */
+export const DEFAULT_THEME: OfficeTheme = { floor_color: '#ecd9b8', wall_color: '#f4f7fb', desk_color: '#ffffff' }
+
+/** Older saved layouts carrying a previous default palette get the bright
+ *  daylight look on display (custom colours are left untouched). */
+const LEGACY_DEFAULTS: Record<keyof OfficeTheme, string[]> = {
+  floor_color: ['#c8a06b', '#dbe4f0'],
+  wall_color: ['#a8bdd6', '#8fa3bf'],
+  desk_color: ['#b07d4f'],
+}
+export function brightenTheme(theme?: Partial<OfficeTheme> | null): OfficeTheme {
+  const merged = { ...DEFAULT_THEME, ...(theme ?? {}) }
+  for (const key of Object.keys(DEFAULT_THEME) as Array<keyof OfficeTheme>) {
+    if (LEGACY_DEFAULTS[key].includes((merged[key] ?? '').toLowerCase())) merged[key] = DEFAULT_THEME[key]
+  }
+  return merged
+}
 
 export interface OfficeLayoutData {
   schema_version: number
@@ -52,6 +88,8 @@ export interface OfficeLayoutData {
   walls?: WallItem[]
   doors?: DoorItem[]
   detected_rooms?: DetectedRoomMeta[]
+  office_size?: OfficeSize
+  decor?: DecorItem[]
 }
 
 export interface LayoutPublic {
@@ -175,14 +213,40 @@ export async function getOfficePresence(companyId: string): Promise<PresenceResp
   return handle(response)
 }
 
+/** Office size for a layout: the saved user choice, or (legacy layouts)
+ *  derived from the content with a roomier minimum so old cramped offices
+ *  gain breathing space instead of staying stuck at their old bounds. */
+export function officeSizeOf(layout: OfficeLayoutData): OfficeSize {
+  if (layout.office_size?.width && layout.office_size?.depth) {
+    return {
+      width: Math.min(OFFICE_MAX_WIDTH, Math.max(OFFICE_MIN_WIDTH, layout.office_size.width)),
+      depth: Math.min(OFFICE_MAX_DEPTH, Math.max(OFFICE_MIN_DEPTH, layout.office_size.depth)),
+    }
+  }
+  let maxX = 0
+  let maxY = 0
+  for (const item of [...layout.rooms, ...layout.desks, ...layout.zones,
+    ...(layout.walls ?? []), ...(layout.doors ?? []), ...(layout.decor ?? [])]) {
+    maxX = Math.max(maxX, item.x + item.w)
+    maxY = Math.max(maxY, item.y + item.h)
+  }
+  return {
+    width: Math.min(OFFICE_MAX_WIDTH, Math.max(28, maxX)),
+    depth: Math.min(OFFICE_MAX_DEPTH, Math.max(18, maxY)),
+  }
+}
+
 export function parseLayout(layoutJson: string): OfficeLayoutData {
   const raw = JSON.parse(layoutJson) as OfficeLayoutData
-  return {
+  const layout: OfficeLayoutData = {
     ...raw,
     rooms: raw.rooms ?? [], desks: raw.desks ?? [], zones: raw.zones ?? [],
-    theme: { ...DEFAULT_THEME, ...(raw.theme ?? {}) },
+    theme: brightenTheme(raw.theme),
     walls: raw.walls ?? [], doors: raw.doors ?? [], detected_rooms: raw.detected_rooms ?? [],
+    decor: raw.decor ?? [],
   }
+  layout.office_size = officeSizeOf(layout)
+  return layout
 }
 
 export function serializeLayout(layout: OfficeLayoutData): string {

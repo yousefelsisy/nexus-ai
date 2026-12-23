@@ -1,4 +1,12 @@
 from app.db import Base
+from app.features7.models import (
+    Meeting,
+    Notification,
+    PushSubscription,
+    Simulation,
+    VisualMemory,
+    WorkSchedule,
+)
 from app.models.agent_action_log import AgentActionLog
 from app.models.approval_request import ApprovalRequest, ApprovalStatus, ApprovalType
 from app.models.board_card import BoardCard, BoardType
@@ -54,15 +62,19 @@ __all__ = [
     "HiringRequest",
     "HiringRequestStatus",
     "McpServer",
+    "Meeting",
     "MembershipEvent",
     "Memory",
     "MemoryScope",
     "MemorySource",
+    "Notification",
     "OfficeLayout",
     "Proposal",
     "ProposalStatus",
     "ProviderConnection",
     "ProviderConnectionStatus",
+    "PushSubscription",
+    "Simulation",
     "Skill",
     "SkillSource",
     "SkillUsage",
@@ -71,4 +83,6 @@ __all__ = [
     "TaskStatus",
     "ToolExecution",
     "ToolGrant",
+    "VisualMemory",
+    "WorkSchedule",
 ]

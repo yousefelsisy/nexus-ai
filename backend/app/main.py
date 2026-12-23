@@ -42,6 +42,8 @@ from app.errors import (
     add_exception_handlers,
     error_response,
 )
+from app.features7.router import router as features7_router
+from app.features7.router import scheduler_loop as _features7_scheduler_loop
 from app.hiring.router import router as hiring_router
 from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
@@ -148,7 +150,8 @@ class _GZipExceptEvents:
 
 app.add_middleware(_GZipExceptEvents)
 
-# Include routers
+# Include routers (features7 first: /companies/from-template/retail-cod)
+app.include_router(features7_router)
 app.include_router(companies_router)
 app.include_router(providers_router)
 app.include_router(employees_router)
@@ -189,6 +192,11 @@ async def startup_event():
             message="WARNING: backend bound beyond localhost. LAN only - never port-forward to the public internet.",
         )
     logger.info("startup_complete", message="Database initialized")
+    # Workday scheduler: creates draft tasks for due daily schedules only.
+    if os.environ.get("NEXUS_SCHEDULER", "1") == "1":
+        import asyncio as _sched_aio
+
+        app.state.scheduler_task = _sched_aio.create_task(_features7_scheduler_loop())
     # Background resilience: interrupted running tasks -> queued, then resume queued.
     if os.environ.get("NEXUS_RESUME_TASKS", "1") == "1":
         import asyncio as _aio

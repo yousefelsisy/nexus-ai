@@ -1,4 +1,4 @@
-import type { OfficeLayoutData, RoomItem, DeskItem, ZoneItem, PresenceItem } from '../api/office'
+import { officeSizeOf, type OfficeLayoutData, type RoomItem, type DeskItem, type ZoneItem, type DecorItem, type DecorKind, type PresenceItem } from '../api/office'
 
 export const GRID_SIZE = 20
 export const DESK_MIN_W = 3
@@ -104,13 +104,24 @@ export function getZoneAt(layout: OfficeLayoutData, x: number, y: number): ZoneI
 export function findSelectedItem(
   layout: OfficeLayoutData,
   selectedId: string
-): { type: 'room' | 'desk' | 'zone'; item: RoomItem | DeskItem | ZoneItem } | null {
-  const room = layout.rooms.find((r) => r.id === selectedId)
-  if (room) return { type: 'room', item: room }
+): { type: 'room' | 'desk' | 'zone' | 'decor'; item: RoomItem | DeskItem | ZoneItem | DecorItem } | null {
   const desk = layout.desks.find((d) => d.id === selectedId)
   if (desk) return { type: 'desk', item: desk }
+  const decor = (layout.decor ?? []).find((d) => d.id === selectedId)
+  if (decor) return { type: 'decor', item: decor }
   const zone = layout.zones.find((z) => z.id === selectedId)
   if (zone) return { type: 'zone', item: zone }
+  const room = layout.rooms.find((r) => r.id === selectedId)
+  if (room) return { type: 'room', item: room }
+  return null
+}
+
+export function getDecorAt(layout: OfficeLayoutData, x: number, y: number): DecorItem | null {
+  const items = layout.decor ?? []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const d = items[i]
+    if (x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h) return d
+  }
   return null
 }
 
@@ -157,23 +168,155 @@ export function clampToGrid(value: number, min: number = 0): number {
 }
 
 export function layoutToCanvasSize(layout: OfficeLayoutData): { width: number; height: number } {
-  let maxX = 0
-  let maxY = 0
-  for (const room of layout.rooms) {
-    maxX = Math.max(maxX, room.x + room.w)
-    maxY = Math.max(maxY, room.y + room.h)
+  const size = officeSizeOf(layout)
+  return { width: size.width * GRID_SIZE, height: size.depth * GRID_SIZE }
+}
+
+/** Smallest office that still contains every placed item (rooms excluded:
+ *  the main room follows the office size). Shrinking clamps to this. */
+export function contentBounds(layout: OfficeLayoutData): { width: number; depth: number } {
+  let width = 0
+  let depth = 0
+  for (const item of [...layout.desks, ...layout.zones, ...(layout.walls ?? []),
+    ...(layout.doors ?? []), ...(layout.decor ?? [])]) {
+    width = Math.max(width, item.x + item.w)
+    depth = Math.max(depth, item.y + item.h)
   }
-  for (const desk of layout.desks) {
-    maxX = Math.max(maxX, desk.x + desk.w)
-    maxY = Math.max(maxY, desk.y + desk.h)
-  }
-  for (const zone of layout.zones) {
-    maxX = Math.max(maxX, zone.x + zone.w)
-    maxY = Math.max(maxY, zone.y + zone.h)
-  }
-  return { width: Math.max(maxX, 24) * GRID_SIZE, height: Math.max(maxY, 16) * GRID_SIZE }
+  return { width, depth }
 }
 
 export function deskHasEmployee(desk: DeskItem): boolean {
   return !!desk.employee_id
 }
+
+// ---- Bright-office visuals: zones, palettes, calm walking cycle ----
+
+export type ZoneKind = 'meeting' | 'lounge' | 'cafeteria' | 'playground' | 'generic'
+
+/** Classify a layout zone by id/name (Arabic + English) for floorplan
+ *  colours/furniture. Purely visual; unknown zones stay generic. */
+export function zoneKind(zone: { id: string; name: string }): ZoneKind {
+  const s = `${zone.id} ${zone.name}`.toLowerCase()
+  if (/meeting|\u0627\u062c\u062a\u0645\u0627\u0639/.test(s)) return 'meeting'
+  if (/cafeteria|cafe|coffee|\u0643\u0627\u0641\u064a\u062a|\u0643\u0627\u0641\u064a\u0647|\u0642\u0647\u0648\u0629|\u0645\u0637\u0639\u0645/.test(s)) return 'cafeteria'
+  if (/playground|play|game|\u0644\u0639\u0628|\u0623\u0644\u0639\u0627\u0628|\u0627\u0644\u0639\u0627\u0628/.test(s)) return 'playground'
+  if (/lounge|rest|relax|\u0627\u0633\u062a\u0631\u0627\u062d|\u0631\u0627\u062d\u0629|\u062c\u0644\u0648\u0633/.test(s)) return 'lounge'
+  return 'generic'
+}
+
+export const ZONE_KIND_COLORS: Record<ZoneKind, string> = {
+  meeting: '#f59e0b',
+  lounge: '#22c55e',
+  cafeteria: '#f97316',
+  playground: '#3b82f6',
+  generic: '#8b5cf6',
+}
+
+export function hashEmployeeId(id: string): number {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = ((h << 5) - h + id.charCodeAt(i)) | 0
+  return Math.abs(h)
+}
+
+export interface CharacterPalette {
+  skin: string; hair: string; shirt: string; pants: string; shoes: string; hairStyle: number
+}
+
+const SKIN_TONES = ['#ffdfc4', '#f1c27d', '#e0ac69', '#c68642', '#a0663a', '#7c4a2d']
+const HAIR_COLORS = ['#1c1917', '#2d1b0e', '#4a301a', '#6b4423', '#8b5e3c', '#b08968', '#d6ccc2', '#7c3f21']
+const SHIRT_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#db2777', '#0891b2', '#eab308', '#0d9488', '#dc2626', '#4f46e5']
+const PANTS_COLORS = ['#334155', '#1f2937', '#475569', '#3b2f4a', '#5b4632', '#155e75']
+const SHOE_COLORS = ['#111827', '#f8fafc', '#b45309', '#dc2626', '#2563eb']
+
+/** Deterministic per-employee look (same in 2D and 3D). */
+export function characterPalette(employeeId: string): CharacterPalette {
+  const h = hashEmployeeId(employeeId)
+  return {
+    skin: SKIN_TONES[h % SKIN_TONES.length],
+    hair: HAIR_COLORS[Math.floor(h / 7) % HAIR_COLORS.length],
+    shirt: SHIRT_COLORS[Math.floor(h / 13) % SHIRT_COLORS.length],
+    pants: PANTS_COLORS[Math.floor(h / 29) % PANTS_COLORS.length],
+    shoes: SHOE_COLORS[Math.floor(h / 43) % SHOE_COLORS.length],
+    hairStyle: Math.floor(h / 61) % 4,
+  }
+}
+
+export type WalkPhase = 'seated' | 'to' | 'at' | 'back'
+export interface WalkCycle { phase: WalkPhase; /** eased 0..1 progress of the current leg */ progress: number }
+
+export const WALK_PERIOD_S = 34
+export const MAX_WALKERS = 3
+
+/**
+ * Calm deterministic cycle for idle employees: sit a while, stroll to a
+ * zone, linger there, stroll back. Offset by employee hash so the office
+ * never moves in unison and some life is visible at any moment.
+ */
+export function walkCycle(employeeId: string, nowSeconds: number): WalkCycle {
+  const offset = (hashEmployeeId(employeeId) % 1000) / 1000 * WALK_PERIOD_S
+  const u = (((nowSeconds + offset) % WALK_PERIOD_S) + WALK_PERIOD_S) % WALK_PERIOD_S / WALK_PERIOD_S
+  const ease = (p: number) => p * p * (3 - 2 * p)
+  if (u < 0.3) return { phase: 'seated', progress: 0 }
+  if (u < 0.46) return { phase: 'to', progress: ease((u - 0.3) / 0.16) }
+  if (u < 0.72) return { phase: 'at', progress: (u - 0.46) / 0.26 }
+  if (u < 0.88) return { phase: 'back', progress: ease((u - 0.72) / 0.16) }
+  return { phase: 'seated', progress: 0 }
+}
+
+/** Point at eased progress p along a waypoint polyline (arc-length). */
+export function pointAlongPath(
+  points: Array<{ x: number; y: number }>, p: number,
+): { x: number; y: number; dx: number; dy: number } {
+  if (points.length === 0) return { x: 0, y: 0, dx: 0, dy: 1 }
+  if (points.length === 1) return { ...points[0], dx: 0, dy: 1 }
+  const lengths: number[] = []
+  let total = 0
+  for (let i = 1; i < points.length; i++) {
+    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+    lengths.push(len); total += len
+  }
+  let target = Math.min(1, Math.max(0, p)) * total
+  for (let i = 0; i < lengths.length; i++) {
+    if (target <= lengths[i] || i === lengths.length - 1) {
+      const t = lengths[i] === 0 ? 0 : Math.min(1, target / lengths[i])
+      const a = points[i], b = points[i + 1]
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dx: b.x - a.x, dy: b.y - a.y }
+    }
+    target -= lengths[i]
+  }
+  const last = points[points.length - 1]
+  return { ...last, dx: 0, dy: 1 }
+}
+// ---- User-added decor catalog + office size presets ----
+// The office ships clean (no decor). These are opt-in: the user picks a
+// piece from the build catalog and places/moves/rotates/deletes it.
+export interface DecorCatalogEntry {
+  kind: DecorKind
+  /** Arabic source label (i18n key). */
+  label: string
+  icon: string
+  w: number
+  h: number
+  color: string
+}
+export const DECOR_CATALOG: DecorCatalogEntry[] = [
+  { kind: 'plant', label: "نبتة", icon: '❀', w: 2, h: 2, color: '#22c55e' },
+  { kind: 'sofa', label: "كنبة", icon: '▭', w: 5, h: 2, color: '#64748b' },
+  { kind: 'table', label: "ترابيزة اجتماعات", icon: '⬭', w: 6, h: 3, color: '#d6c3a3' },
+  { kind: 'rug', label: "سجادة", icon: '▨', w: 6, h: 4, color: '#93c5fd' },
+  { kind: 'lamp', label: "لمبة أرضية", icon: '☀', w: 2, h: 2, color: '#f59e0b' },
+  { kind: 'shelf', label: "مكتبة", icon: '▦', w: 4, h: 1, color: '#b07d4f' },
+  { kind: 'board', label: "سبورة", icon: '▤', w: 4, h: 1, color: '#f8fafc' },
+  { kind: 'chair', label: "كرسي", icon: '⌐', w: 2, h: 2, color: '#475569' },
+]
+export function decorCatalogEntry(kind: DecorKind): DecorCatalogEntry {
+  return DECOR_CATALOG.find((e) => e.kind === kind) ?? DECOR_CATALOG[0]
+}
+
+export interface OfficeSizePreset { label: string; width: number; depth: number }
+export const OFFICE_SIZE_PRESETS: OfficeSizePreset[] = [
+  { label: "صغير", width: 24, depth: 16 },
+  { label: "متوسط", width: 32, depth: 20 },
+  { label: "كبير", width: 44, depth: 28 },
+  { label: "واسع جدًا", width: 56, depth: 36 },
+]
