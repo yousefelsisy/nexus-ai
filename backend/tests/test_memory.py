@@ -116,7 +116,7 @@ class TestMemoryAPI:
         """Helper to create provider and employee."""
         provider_resp = client.post(
             "/providers",
-            json={"name": "Test Provider", "base_url": "http://localhost:8080"},
+            json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"},
             headers={"Authorization": f"Bearer {token}"},
         )
         provider_id = provider_resp.json()["id"]

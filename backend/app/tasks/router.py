@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,7 +70,7 @@ class TaskCreate(BaseModel):
     priority: int = 0
     requires_approval: bool = False
     estimated_cost_usd: float | None = None
-    max_retries: int = 2
+    max_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
     @classmethod
@@ -114,7 +114,7 @@ class TaskPublic(BaseModel):
     requires_approval: bool = False
     priority: int = 0
     retry_count: int = 0
-    max_retries: int = 2
+    max_retries: int = Field(default=2, ge=0, le=5)
     dead_letter: bool = False
     approval_request_id: str | None = None
     injected_memory_ids: str | None = None
@@ -239,7 +239,7 @@ async def update_task(
     user: User = Depends(get_current_user),
 ):
     async with db.async_session_factory() as session:
-        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
         task = await get_task_in_company(task_id, company_id)
         if not task:
@@ -348,10 +348,19 @@ async def discover_enabled_mcp_tools(
         _or(McpServer.employee_id.is_(None), McpServer.employee_id == employee_id),
     )
     servers = list((await session.execute(stmt)).scalars().all())
+    # Only servers this employee actually has a grant for, and prefer the
+    # cached discovery: running a task must not spawn every configured
+    # stdio command.
+    grants = await load_employee_grants(session, employee_id) if employee_id else []
+    granted_servers = {
+        g.tool_name.split(".")[1] for g in grants if g.tool_name.startswith("mcp.") and len(g.tool_name.split(".")) > 2
+    }
+    servers = [srv for srv in servers if srv.name in granted_servers]
     discovered: dict[str, dict] = {}
     for server in servers:
         try:
-            tools = await mcp_discover_tools(
+            cached = json.loads(server.discovered_tools) if getattr(server, "discovered_tools", None) else None
+            tools = cached if cached else await mcp_discover_tools(
                 server.command or "",
                 json.loads(server.args) if server.args else [],
                 server.transport,
@@ -504,7 +513,8 @@ async def run_task(
             model_id,
         )
         if task.estimated_cost_usd is not None:
-            estimated_cost = task.estimated_cost_usd
+            # Client estimate may raise, never lower, the server estimate.
+            estimated_cost = max(estimated_cost, task.estimated_cost_usd)
 
         # Check budgets
         budget_result = await BudgetService.check_task_can_run(
@@ -699,7 +709,7 @@ async def run_task(
                     message_content = ""
                     if "message" in choice:
                         message_content = choice["message"].get("content", "")
-                        tool_calls = choice["message"].get("tool_calls", [])
+                        tool_calls = (choice["message"].get("tool_calls", []) or [])[:10]
                     elif "text" in choice:
                         message_content = choice["text"]
                         tool_calls = []

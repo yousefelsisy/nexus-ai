@@ -36,7 +36,7 @@ class TestOfficeLayout:
         """Helper to create a provider connection."""
         provider_resp = client.post(
             "/providers",
-            json={"name": "Test Provider", "base_url": "http://localhost:8080"},
+            json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"},
             headers={"Authorization": f"Bearer {token}"},
         )
         return provider_resp.json()["id"]
@@ -265,7 +265,7 @@ class TestOfficeAssign:
         return token, company_id
 
     def _setup_provider(self, client, token):
-        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "http://localhost:8080"}, headers={"Authorization": f"Bearer {token}"})
+        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"}, headers={"Authorization": f"Bearer {token}"})
         return provider_resp.json()["id"]
 
     def _setup_employee(self, client, token, company_id, provider_id):
@@ -377,7 +377,7 @@ class TestOfficePresence:
         return token, company_id
 
     def _setup_provider(self, client, token):
-        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "http://localhost:8080"}, headers={"Authorization": f"Bearer {token}"})
+        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"}, headers={"Authorization": f"Bearer {token}"})
         return provider_resp.json()["id"]
 
     def _setup_employee(self, client, token, company_id, provider_id, name="Test Employee", role="Assistant"):
@@ -530,7 +530,7 @@ class TestOfficeCrossUserIsolation:
         return token, company_id
 
     def _setup_provider(self, client, token):
-        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "http://localhost:8080"}, headers={"Authorization": f"Bearer {token}"})
+        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"}, headers={"Authorization": f"Bearer {token}"})
         return provider_resp.json()["id"]
 
     def _setup_employee(self, client, token, company_id, provider_id):
@@ -589,7 +589,7 @@ class TestOfficeSSE:
         return token, company_id
 
     def _setup_provider(self, client, token):
-        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "http://localhost:8080"}, headers={"Authorization": f"Bearer {token}"})
+        provider_resp = client.post("/providers", json={"name": "Test Provider", "base_url": "https://provider.example.com/v1"}, headers={"Authorization": f"Bearer {token}"})
         return provider_resp.json()["id"]
 
     def _setup_employee(self, client, token, company_id, provider_id):

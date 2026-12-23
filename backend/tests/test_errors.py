@@ -45,7 +45,7 @@ class TestErrorResponse:
 
 class TestErrorHandler:
     def test_401_returns_error_envelope(self):
-        client = TestClient(app)
+        client = TestClient(app, base_url="http://127.0.0.1")
         response = client.get("/auth/me")
 
         assert response.status_code == 401
@@ -64,4 +64,4 @@ class TestErrorHandler:
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")

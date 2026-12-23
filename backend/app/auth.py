@@ -125,9 +125,13 @@ async def get_user_by_email(email: str) -> User | None:
         return result.scalar_one_or_none()
 
 
+_DUMMY_HASH = bcrypt.hashpw(b"nexus-dummy-password", bcrypt.gensalt(rounds=12)).decode()
+
+
 async def authenticate_user(email: str, password: str) -> User | None:
-    user = await get_user_by_email(email)
+    user = await get_user_by_email(email.strip().lower())
     if not user:
+        verify_password(password, _DUMMY_HASH)  # equalize timing, no enumeration
         return None
     if not verify_password(password, user.hashed_password):
         return None

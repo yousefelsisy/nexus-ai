@@ -6,7 +6,7 @@ const j = async (r:Response)=>{ if(!r.ok) throw new Error((await r.text()).slice
 export const listSkills=(cid:string)=>apiFetch(`/skills?company_id=${cid}`).then(j)
 export const createSkill=(b:any)=>apiFetch(`/skills`,{method:'POST',body:JSON.stringify(b)}).then(j)
 export const importSkill=(b:any)=>apiFetch(`/skills/import`,{method:'POST',body:JSON.stringify(b)}).then(j)
-export const importSkillZip=async(cid:string,file:File)=>{const f=new FormData();f.append('file',file);const t=localStorage.getItem('access_token');const base=import.meta.env.VITE_API_BASE??'http://127.0.0.1:8000';const r=await fetch(`${base}/skills/import-zip?company_id=${cid}`,{method:'POST',headers:{Authorization:`Bearer ${t}`},body:f});return j(r)}
+export const importSkillZip=async(cid:string,file:File)=>{const f=new FormData();f.append('file',file);const t=localStorage.getItem('access_token');const base=import.meta.env.VITE_API_BASE??'';const r=await fetch(`${base}/skills/import-zip?company_id=${cid}`,{method:'POST',headers:{Authorization:`Bearer ${t}`},body:f});return j(r)}
 export const patchSkill=(cid:string,id:string,b:any)=>apiFetch(`/skills/${id}?company_id=${cid}`,{method:'PATCH',body:JSON.stringify(b)}).then(j)
 export const deleteSkill=(cid:string,id:string)=>apiFetch(`/skills/${id}?company_id=${cid}`,{method:'DELETE'}).then(j)
 export const employeeSkills=(cid:string,eid:string)=>apiFetch(`/skills/employees/${eid}?company_id=${cid}`).then(j)

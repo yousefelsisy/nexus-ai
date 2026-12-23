@@ -148,3 +148,14 @@ settings.json
 
 # Blender backup files
 *.blend1
+
+# security audit 0.5.1
+*.zip
+.npmrc
+credentials.json
+id_rsa*
+*.p8
+backup.sql
+*.har
+auth.json
+*.tfstate

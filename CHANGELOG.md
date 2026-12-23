@@ -3,6 +3,45 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.5.1] - 2026-12-23
+
+### Security
+- Registration now closes after the first (instance-admin) account unless
+  the owner explicitly sets `OPEN_REGISTRATION=true`. Previously anyone
+  who could reach a LAN-exposed port could register, found a company and
+  reach host-level tools (stdio MCP / code execution).
+- Instance-admin gate for stdio MCP create/discover/change and for
+  `code.execute` grants; filesystem grants reject overly broad paths.
+- Provider base URLs validated: https required for public hosts, no
+  embedded credentials, private/local targets instance-admin only;
+  provider secret refs are now UUIDs.
+- SSRF guard uses `is_global` (blocks CGNAT etc.); redirects must stay
+  inside the grant's domains; all outbound fetches stream with byte caps.
+- Skill import authorizes before fetching; zip import caps entries and
+  uncompressed size; warning-flagged skills install disabled pending
+  admin review; vetting covers name/description and Arabic patterns.
+- Task runs discover only granted MCP servers (cached first), tool calls
+  capped per iteration, `max_retries` capped; audit log redacts
+  recursively and no longer stores result bodies.
+- Meetings (provider spend) require admin+; visual-memory quota and
+  nosniff/CSP-sandbox image serving; push endpoints reject private hosts.
+- Refresh-token reuse revokes the whole token family; emails are
+  case-insensitive; login timing equalized; auth rate-limit state pruned.
+- Sandbox output capped, temp dirs cleaned, Windows kill path fixed;
+  secret store writes are atomic 0600 in a 0700 directory.
+- `bcrypt` declared directly (was transitive via unused passlib, removed).
+- Electron: sandboxed renderer, navigation/window-open locked to the
+  local backend, auto-update feed must be https.
+- Agent actions require ADMIN+ (no member impersonation of privileged
+  employees); hiring requests are company-scoped with validated refs;
+  task PATCH requires MEMBER+; client cost estimates cannot undercut the
+  server estimate; providers attach only to the company owner's company;
+  only the owner can demote an admin.
+- Host-header guard against DNS rebinding (loopback/private-LAN hosts
+  only) and a Content-Security-Policy; frontend defaults to same-origin
+  API base; service worker caches only OK responses and push URLs are
+  same-origin only; desktop sidecar inherits an allowlisted env only.
+
 ## [0.5.0] - 2026-12-22
 
 ### Changed (clean spacious office — user-added decor, resizable floor)

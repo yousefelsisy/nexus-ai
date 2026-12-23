@@ -119,13 +119,25 @@ async def build_skill_context(session, employee_id, query, context="task", task_
 
 def extract_zip_skill(data: bytes):
     z = zipfile.ZipFile(io.BytesIO(data))
-    names = z.namelist()
+    infos = z.infolist()
+    if len(infos) > 200:
+        raise ValueError("Skill ZIP has too many entries (max 200)")
+    # Decompression-bomb guard: cap total uncompressed size up front.
+    if sum(i.file_size for i in infos) > 10_000_000:
+        raise ValueError("Skill ZIP uncompressed size too large (max 10MB)")
+    names = [i.filename for i in infos]
     md = [n for n in names if n.lower().endswith("skill.md")]
     if not md:
         raise ValueError("No SKILL.md in zip")
+    if z.getinfo(md[0]).file_size > 1_000_000:
+        raise ValueError("SKILL.md too large (max 1MB)")
     text = z.read(md[0]).decode("utf-8", "replace")
     extra = []
+    extra_total = 0
     for n in names:
         if n != md[0] and n.lower().endswith((".py", ".sh", ".js", ".md", ".txt")) and z.getinfo(n).file_size < 200000:
+            extra_total += z.getinfo(n).file_size
+            if extra_total > 2_000_000:
+                break
             extra.append(z.read(n).decode("utf-8", "replace"))
     return text, "\n".join(extra)

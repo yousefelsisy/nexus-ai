@@ -76,7 +76,7 @@ class EmployeeSkillPublic(BaseModel):
 
 
 async def _make(session, user, company_id, name, display, desc, instr, source, url=None, extra_text=""):
-    report = vet_skill((instr or "") + "\n" + extra_text)
+    report = vet_skill(" ".join([name or "", display or "", desc or "", instr or "", extra_text]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
     slug = slugify(name)
@@ -97,7 +97,9 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
         version="1.0.0",
         vetting_status=report["status"],
         vetting_report=json.dumps(report),
-        enabled=True,
+        # Warning-flagged imports stay disabled until an admin reviews
+        # the full text and explicitly enables them.
+        enabled=report["status"] == "ok",
         is_builtin=False,
     )
     session.add(s)
@@ -145,6 +147,9 @@ async def create_skill(body: SkillCreate, user: User = Depends(get_current_user)
 
 @router.post("/import", response_model=SkillPublic, status_code=status.HTTP_201_CREATED)
 async def import_skill(body: SkillImport, user: User = Depends(get_current_user)):
+    # Authorize BEFORE any outbound fetch.
+    async with db.async_session_factory() as _auth_session:
+        await require_company_role(_auth_session, body.company_id, user, CompanyRole.ADMIN)
     text = body.content or ""
     source = "markdown"
     if body.kind == "github":
@@ -154,11 +159,19 @@ async def import_skill(body: SkillImport, user: User = Depends(get_current_user)
         raw = url.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
         if not raw.lower().endswith("skill.md"):
             raw = raw.rstrip("/") + "/SKILL.md"
-        async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=True) as c:
-            r = await c.get(raw)
+        async with (
+            httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as c,
+            c.stream("GET", raw) as r,
+    ):
             if r.status_code != 200:
                 raise ValidationError(f"Could not fetch SKILL.md ({r.status_code})")
-            text = r.text
+            chunks, total = [], 0
+            async for chunk in r.aiter_bytes():
+                total += len(chunk)
+                if total > 1_000_000:
+                    raise ValidationError("SKILL.md too large (max 1MB)")
+                chunks.append(chunk)
+            text = b"".join(chunks).decode("utf-8", "replace")
             source = "github"
     slug, display, desc, instr = parse_skill_md(text)
     async with db.async_session_factory() as session:

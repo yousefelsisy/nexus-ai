@@ -103,14 +103,20 @@ def run_python_sandboxed(
             stdout, stderr = proc.communicate(timeout=timeout_s)
             exit_code = proc.returncode
         except subprocess.TimeoutExpired:
-            # Kill the entire process group
-            if start_new_session:
-                os.killpg(proc.pid, signal.SIGKILL)
+            if start_new_session and hasattr(os, "killpg"):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
             else:
                 proc.kill()
             stdout, stderr = proc.communicate()
             exit_code = -1
             timed_out = True
+        # Cap captured output (a print loop must not balloon memory/DB).
+        _cap = 200_000
+        stdout = (stdout or b"")[:_cap]
+        stderr = (stderr or b"")[:_cap]
 
     except Exception as e:
         return {
@@ -121,6 +127,10 @@ def run_python_sandboxed(
         }
 
     duration_ms = int((time.monotonic() - start_time) * 1000)
+    if workdir_path.name.startswith("nexus_sandbox_"):
+        import shutil as _shutil
+
+        _shutil.rmtree(workdir_path, ignore_errors=True)
 
     return {
         "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",

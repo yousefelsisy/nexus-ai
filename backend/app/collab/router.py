@@ -507,6 +507,12 @@ async def update_member_role(
         new_role = CompanyRole(member_update.role)
         old_role = CompanyRole(target_membership.role)
 
+        if (
+            old_role == CompanyRole.ADMIN
+            and new_role != CompanyRole.ADMIN
+            and not await can_manage_admins(session, company_id, user.id)
+        ):
+            raise PermissionDeniedError("Only company owner can demote an admin")
         # Admin can only set member/viewer
         if new_role in (CompanyRole.MEMBER, CompanyRole.VIEWER):
             # Check requester is at least admin

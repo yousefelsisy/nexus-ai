@@ -83,7 +83,7 @@ def client(test_session_factory, test_engine):
     app_db.engine = test_engine
 
     try:
-        test_client = TestClient(app, raise_server_exceptions=False)
+        test_client = TestClient(app, raise_server_exceptions=False, base_url="http://127.0.0.1")
         yield test_client
     finally:
         app_db.async_session_factory = original_async_session_factory_db

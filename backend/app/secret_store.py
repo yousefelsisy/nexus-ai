@@ -4,8 +4,10 @@ Secrets are stored encrypted in a local file using Fernet.
 The DB only stores a reference (secret_ref) to the secret.
 """
 
+import contextlib
 import json
 import os
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,9 +41,11 @@ def _get_or_create_key() -> bytes:
 
     key = Fernet.generate_key()
     key_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(key_file, "wb") as f:
+    with contextlib.suppress(OSError):
+        os.chmod(key_file.parent, 0o700)
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
         f.write(key)
-    os.chmod(key_file, 0o600)
     return key
 
 
@@ -65,6 +69,21 @@ def get_fernet() -> Fernet:
     return Fernet(_get_encryption_key())
 
 
+_lock = threading.Lock()
+
+
+def _write_store(data: dict) -> None:
+    path = _get_secret_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(path.parent, 0o700)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
 def store_secret(secret_ref: str, secret_value: str) -> None:
     """Store a secret encrypted, keyed by secret_ref."""
     fernet = get_fernet()
@@ -83,10 +102,7 @@ def store_secret(secret_ref: str, secret_value: str) -> None:
         "updated_at": datetime.now(UTC).isoformat(),
     }
 
-    _get_secret_store_path().parent.mkdir(parents=True, exist_ok=True)
-    with open(_get_secret_store_path(), "w") as f:
-        json.dump(data, f, indent=2)
-    os.chmod(_get_secret_store_path(), 0o600)
+    _write_store(data)
 
 
 def retrieve_secret(secret_ref: str) -> str | None:
@@ -133,9 +149,7 @@ def delete_secret(secret_ref: str) -> bool:
 
     del data[secret_ref]
 
-    with open(_get_secret_store_path(), "w") as f:
-        json.dump(data, f, indent=2)
-
+    _write_store(data)
     return True
 
 

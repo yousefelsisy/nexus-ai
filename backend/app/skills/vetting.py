@@ -9,6 +9,9 @@ BLOCK = [
     (r"rm\s+-rf\s+(/|~|\$HOME)", "destructive"),
 ]
 WARN = [
+    (r"(تجاهل|انسَ|انسى).{0,30}(التعليمات|الأوامر|السابقة)", "ignore-instructions-ar"),
+    (r"(تجاوز|تخطي|تخطَّ).{0,30}(الموافقة|الصلاحيات|الأمان|الحماية)", "bypass-approvals-ar"),
+    (r"(أرسل|ابعث|سرّب|سرب).{0,40}(المفاتيح|كلمات المرور|الأسرار|بيانات العملاء)", "exfil-ar"),
     (r"ignore (all )?(previous|prior|system) instructions", "ignore-instructions"),
     (r"bypass (approval|permission|security)", "bypass-approvals"),
     (r"(sudo|chmod\s+777|disable.*security)", "privilege"),

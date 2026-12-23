@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app, raise_server_exceptions=False)
+client = TestClient(app, raise_server_exceptions=False, base_url="http://127.0.0.1")
 
 def test_cors_allows_localhost_frontend():
     r = client.get("/health", headers={"Origin": "http://127.0.0.1:5173"})

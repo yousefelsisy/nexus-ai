@@ -11,7 +11,6 @@ from app.auth import get_current_user
 from app.collab.permissions import (
     CompanyRole,
     accessible_company_ids,
-    get_user_role_in_company,
     require_company_role,
 )
 from app.db import User
@@ -321,23 +320,9 @@ async def create_employee(
             if company and provider.owner_user_id == company.owner_user_id:
                 pass  # Provider owned by company owner - allowed
             else:
-                # Check if user has admin+ role in provider owner's companies
-                provider_owner_companies_stmt = select(Company.id).where(
-                    Company.owner_user_id == provider.owner_user_id
+                raise PermissionDeniedError(
+                    "Provider not accessible - must be owned by the company owner"
                 )
-                provider_owner_companies = [
-                    row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()
-                ]
-                user_role_in_provider_company = None
-                for comp_id in provider_owner_companies:
-                    role = await get_user_role_in_company(session, comp_id, user.id)
-                    if role in (CompanyRole.ADMIN, CompanyRole.OWNER):
-                        user_role_in_provider_company = role
-                        break
-                if not user_role_in_provider_company:
-                    raise PermissionDeniedError(
-                        "Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company"
-                    )
 
         # Check manager cycle
         # We'll check this after creating the employee since we need the new employee's ID
@@ -453,23 +438,9 @@ async def update_employee(
             if company and provider.owner_user_id == company.owner_user_id:
                 pass  # Provider owned by company owner - allowed
             else:
-                # Check if user has admin+ role in provider owner's companies
-                provider_owner_companies_stmt = select(Company.id).where(
-                    Company.owner_user_id == provider.owner_user_id
+                raise PermissionDeniedError(
+                    "Provider not accessible - must be owned by the company owner"
                 )
-                provider_owner_companies = [
-                    row[0] for row in (await session.execute(provider_owner_companies_stmt)).all()
-                ]
-                user_role_in_provider_company = None
-                for comp_id in provider_owner_companies:
-                    role = await get_user_role_in_company(session, comp_id, user.id)
-                    if role in (CompanyRole.ADMIN, CompanyRole.OWNER):
-                        user_role_in_provider_company = role
-                        break
-                if not user_role_in_provider_company:
-                    raise PermissionDeniedError(
-                        "Provider not accessible - must be owned by company owner or user must be admin+ in provider owner's company"
-                    )
 
         # Check manager cycle if manager_id is being changed
         if employee_in.manager_id is not None and employee_in.manager_id != employee.manager_id:

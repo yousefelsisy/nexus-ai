@@ -209,7 +209,7 @@ async def execute_action(
     elif action == "hire_employee":
         # Create hiring request in proposed state, then hire
         hire_data = payload.get("hire_data", {})
-        hr_stmt = select(HiringRequest).where(HiringRequest.id == hire_data.get("hiring_request_id"))
+        hr_stmt = select(HiringRequest).where(HiringRequest.id == hire_data.get("hiring_request_id"), HiringRequest.company_id == company_id)
         hr = (await session.execute(hr_stmt)).scalar_one_or_none()
 
         if not hr:
@@ -218,6 +218,17 @@ async def execute_action(
         if hr.status != HiringRequestStatus.PROPOSED.value:
             raise ValidationError("Hiring request must be in proposed status")
 
+        # Validate referenced ids belong to this company.
+        from app.models.department import Department as _Dept
+
+        for _ref_id, _model in (
+            (hire_data.get("department_id") or hr.department_id, _Dept),
+            (hire_data.get("manager_id"), Employee),
+        ):
+            if _ref_id:
+                _ref = await session.get(_model, _ref_id)
+                if not _ref or _ref.company_id != company_id:
+                    raise ValidationError("Referenced department/manager not in this company")
         # Create employee from proposal
         new_emp = Employee(
             company_id=company_id,
@@ -321,8 +332,9 @@ async def execute_agent_action(
         if not employee:
             raise NotFoundError("Employee not found")
 
-        # Verify actor has proper role
-        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        # Payload employee_id is untrusted: a member must not impersonate
+        # a privileged employee. Executing agent actions requires ADMIN+.
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
         actor = employee  # payload employee_id is the acting employee
 

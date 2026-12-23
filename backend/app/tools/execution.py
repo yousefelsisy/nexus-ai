@@ -17,16 +17,22 @@ from app.tools.registry import get_manifest
 MAX_RESULT_CHARS = 20000
 
 
-def _redact_args(args: dict) -> dict:
-    """Redact sensitive keys from args for logging."""
-    sensitive_keys = {"key", "secret", "token", "password", "api_key", "apikey", "auth"}
-    redacted = {}
-    for k, v in args.items():
-        if any(sk in k.lower() for sk in sensitive_keys):
-            redacted[k] = "***REDACTED***"
-        else:
-            redacted[k] = v
-    return redacted
+def _redact_args(args) -> dict:
+    """Recursively redact sensitive keys / long content for the audit log."""
+    sensitive_keys = {"key", "secret", "token", "password", "api_key", "apikey", "auth", "content", "code"}
+    if isinstance(args, dict):
+        out = {}
+        for k, v in args.items():
+            if any(sk in str(k).lower() for sk in sensitive_keys):
+                out[k] = "***REDACTED***"
+            else:
+                out[k] = _redact_args(v) if isinstance(v, (dict, list)) else (
+                    v[:500] + "..." if isinstance(v, str) and len(v) > 500 else v
+                )
+        return out
+    if isinstance(args, list):
+        return [_redact_args(v) for v in args[:50]]
+    return args
 
 
 def _truncate_result(result: dict) -> dict:
@@ -34,13 +40,16 @@ def _truncate_result(result: dict) -> dict:
     if not isinstance(result, dict):
         return result
 
-    truncated = {}
-    for k, v in result.items():
-        if isinstance(v, str) and len(v) > MAX_RESULT_CHARS:
-            truncated[k] = v[:MAX_RESULT_CHARS] + f"... [truncated {len(v) - MAX_RESULT_CHARS} chars]"
-        else:
-            truncated[k] = v
-    return truncated
+    def _cut(v, depth=0):
+        if isinstance(v, str):
+            return v[:MAX_RESULT_CHARS] + "... [truncated]" if len(v) > MAX_RESULT_CHARS else v
+        if isinstance(v, dict) and depth < 6:
+            return {k: _cut(val, depth + 1) for k, val in list(v.items())[:100]}
+        if isinstance(v, list) and depth < 6:
+            return [_cut(item, depth + 1) for item in v[:100]]
+        return v
+
+    return {k: _cut(v) for k, v in result.items()}
 
 
 async def _resolve_mcp_server(
@@ -338,7 +347,7 @@ async def _execute_mcp_tool(
         task_id=task_id,
         tool_name=tool_name,
         args_json=json.dumps(_redact_args(args)),
-        result_json=json.dumps(result),
+        result_json=json.dumps({"ok": result.get("ok"), "keys": sorted(result.keys())}),
         status=status,
         error=error,
         duration_ms=duration_ms,
@@ -403,7 +412,13 @@ async def _execute_builtin_tool(
         if tool_name == "code.execute":
             timeout_s = 10.0  # Shorter for code execution
 
-        result = await asyncio.wait_for(execute_builtin(tool_name, args), timeout=timeout_s)
+        exec_args = dict(args)
+        if tool_name == "web.fetch" and _grant is not None and _grant.constraints:
+            try:
+                exec_args["_allowed_domains"] = json.loads(_grant.constraints).get("domains", [])
+            except Exception:
+                exec_args["_allowed_domains"] = []
+        result = await asyncio.wait_for(execute_builtin(tool_name, exec_args), timeout=timeout_s)
         status = "success" if result.get("ok") else "error"
         error = None if result.get("ok") else result.get("error")
 
@@ -462,7 +477,7 @@ async def _execute_builtin_tool(
         task_id=task_id,
         tool_name=tool_name,
         args_json=json.dumps(_redact_args(args)),
-        result_json=json.dumps(result),
+        result_json=json.dumps({"ok": result.get("ok"), "keys": sorted(result.keys())}),
         status=status,
         error=error,
         duration_ms=duration_ms,

@@ -262,7 +262,8 @@ async def get_meeting(company_id: str, meeting_id: str, user: User = Depends(get
 @router.post("/companies/{company_id}/meetings/{meeting_id}/run")
 async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get_current_user)):
     async with db.async_session_factory() as session:
-        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        # Running a meeting spends provider quota per participant: admin+.
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         meeting = await _get_meeting(session, company_id, meeting_id)
         if meeting.status == "actions_approved":
             raise ConflictError("Meeting actions already approved; create a new meeting to re-run")
@@ -312,7 +313,7 @@ async def intervene_meeting(
     company_id: str, meeting_id: str, body: InterveneIn, user: User = Depends(get_current_user)
 ):
     async with db.async_session_factory() as session:
-        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         meeting = await _get_meeting(session, company_id, meeting_id)
         participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
         transcript = _loads(meeting.transcript, [])
@@ -432,7 +433,7 @@ def _template_dict(template: dict | str, fallback_title: str) -> dict:
         return {"title": fallback_title, "prompt": template}
     return {
         "title": str(template.get("title") or fallback_title)[:255],
-        "prompt": str(template.get("prompt") or template.get("title") or fallback_title),
+        "prompt": str(template.get("prompt") or template.get("title") or fallback_title)[:10000],
     }
 
 
@@ -798,16 +799,23 @@ async def marketplace_install_skill(
     if not raw.lower().endswith("skill.md"):
         raw = raw.rstrip("/") + "/SKILL.md"
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=True) as client:
-            response = await client.get(raw)
+        async with (
+            httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as client,
+            client.stream("GET", raw) as response,
+    ):
+            if response.status_code != 200:
+                raise ValidationError(f"Could not fetch SKILL.md ({response.status_code})")
+            chunks, total = [], 0
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > 1_000_000:
+                    raise ValidationError("SKILL.md too large (max 1MB)")
+                chunks.append(chunk)
+            fetched_text = b"".join(chunks).decode("utf-8", "replace")
     except httpx.HTTPError as exc:
         raise ValidationError(f"Could not fetch SKILL.md: {exc}") from None
-    if response.status_code != 200:
-        raise ValidationError(f"Could not fetch SKILL.md ({response.status_code})")
-    if len(response.content) > 1_000_000:
-        raise ValidationError("SKILL.md too large (max 1MB)")
-    slug, display, desc, instructions = parse_skill_md(response.text)
-    report = vet_skill(instructions)
+    slug, display, desc, instructions = parse_skill_md(fetched_text)
+    report = vet_skill(" ".join([display or "", desc or "", instructions or ""]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
     async with db.async_session_factory() as session:
@@ -831,7 +839,7 @@ async def marketplace_install_skill(
             version="1.0.0",
             vetting_status=report["status"],
             vetting_report=json.dumps(report),
-            enabled=True,
+            enabled=report["status"] == "ok",
             is_builtin=False,
         )
         session.add(skill)
@@ -965,6 +973,13 @@ async def create_visual_memory(
     content_type, ext = detected
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        _count = (
+            await session.execute(
+                select(func.count()).select_from(VisualMemory).where(VisualMemory.company_id == company_id)
+            )
+        ).scalar() or 0
+        if _count >= 500:
+            raise ValidationError("Visual memory quota reached for this company (500 images)")
         if body.employee_id:
             await _employees_in_company(session, company_id, [body.employee_id])
         if body.task_id:
@@ -1029,7 +1044,11 @@ async def get_visual_memory_image(company_id: str, memory_id: str, user: User = 
         return Response(
             content=target.read_bytes(),
             media_type=record.content_type,
-            headers={"Content-Disposition": f'inline; filename="{record.file_name}"'},
+            headers={
+                "Content-Disposition": f'inline; filename="{record.file_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox",
+            },
         )
 
 
@@ -1221,6 +1240,18 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
     endpoint = body.endpoint.strip()
     if not endpoint.startswith("https://"):
         raise ValidationError("Push endpoint must be an https URL")
+    from urllib.parse import urlparse as _up
+
+    _host = (_up(endpoint).hostname or "").lower()
+    if _host in ("localhost",) or _host.endswith((".local", ".internal")):
+        raise ValidationError("Push endpoint host not allowed")
+    try:
+        import ipaddress as _ipa
+
+        if not _ipa.ip_address(_host).is_global:
+            raise ValidationError("Push endpoint host not allowed")
+    except ValueError:
+        pass  # hostname, not an IP literal
     endpoint_hash = hashlib.sha256(endpoint.encode()).hexdigest()
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
@@ -1279,7 +1310,7 @@ _SAFE_WORDS = ("free", "مجاني", "organic", "عضوي", "test", "تجربة"
 class SimulationCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     title: str = Field(min_length=1, max_length=255)
-    scenario: str = ""
+    scenario: str = Field(default="", max_length=10000)
     options: list[Any] = Field(min_length=1, max_length=20)
 
 

@@ -7,7 +7,7 @@ import { t } from '../i18n'
 
 export type Rec = Record<string, unknown>
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
+const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function headers(json = true): Record<string, string> {
   const token = localStorage.getItem('access_token')

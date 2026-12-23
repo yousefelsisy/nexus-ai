@@ -85,7 +85,12 @@ function spawnBackend(dataDir, frontendDist) {
       const logStream = fs.createWriteStream(logFile, { flags: 'a' });
 
       backendProcess = spawn(sidecarPath, [], {
-        env: { ...process.env, ...env, TMPDIR: join(app.getPath('userData'), 'tmp'), TEMP: join(app.getPath('userData'), 'tmp'), TMP: join(app.getPath('userData'), 'tmp') },
+        env: {
+          // Allowlisted parent env only: shell secrets must not leak
+          // into the backend that AI tools run under.
+          PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+          SystemRoot: process.env.SystemRoot, LANG: process.env.LANG,
+          ...env, TMPDIR: join(app.getPath('userData'), 'tmp'), TEMP: join(app.getPath('userData'), 'tmp'), TMP: join(app.getPath('userData'), 'tmp') },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: false
       });
@@ -131,10 +136,18 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       preload: join(__dirname, 'preload.cjs')
     },
     show: false
   });
+
+  // The window may only ever show the local backend UI.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('http://127.0.0.1:')) event.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
@@ -196,7 +209,7 @@ function createTray() {
 }
 
 async function initAutoUpdater() {
-  if (!process.env.NEXUS_UPDATE_URL) {
+  if (!process.env.NEXUS_UPDATE_URL || !process.env.NEXUS_UPDATE_URL.startsWith('https://')) {
     console.log('Auto-updater disabled (NEXUS_UPDATE_URL not set)');
     return;
   }

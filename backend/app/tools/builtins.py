@@ -145,14 +145,12 @@ def _ssrf_blocked(url: str) -> str | None:
         infos = _socket.getaddrinfo(host, None)
         for info in infos:
             ip = _ipaddress.ip_address(info[4][0])
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_reserved
-                or ip.is_multicast
-                or ip.is_unspecified
-            ):
+            # is_global is the strict test: it also excludes CGNAT
+            # 100.64/10, documentation and benchmarking ranges that
+            # is_private misses. (Residual DNS-rebinding TOCTOU between
+            # this check and httpx's own resolution is documented in
+            # docs/SECURITY.md; grants should pin domains.)
+            if not ip.is_global:
                 return f"Blocked non-public address for host {host}"
     except Exception as e:
         return f"Cannot resolve host: {e}"
@@ -172,42 +170,46 @@ async def execute_web_fetch(args: dict) -> dict:
     blocked = _ssrf_blocked(url)
     if blocked:
         return {"ok": False, "error": blocked}
+    allowed_domains = args.get("_allowed_domains") or []
     try:
         async with httpx.AsyncClient(
             timeout=FETCH_TIMEOUT,
             trust_env=False,
             follow_redirects=False,
         ) as client:
-            response = await client.get(url)
-            # Follow redirects manually, re-checking each hop
             hops = 0
-            while response.is_redirect and hops < 5:
-                loc = response.headers.get("location")
-                if not loc:
-                    break
-                from urllib.parse import urljoin as _urljoin
+            while True:
+                async with client.stream("GET", url) as response:
+                    if response.is_redirect and hops < 5:
+                        loc = response.headers.get("location")
+                        if not loc:
+                            break
+                        from urllib.parse import urljoin as _urljoin
 
-                url = _urljoin(url, loc)
-                blocked = _ssrf_blocked(url)
-                if blocked:
-                    return {"ok": False, "error": blocked}
-                response = await client.get(url)
-                hops += 1
-            response.raise_for_status()
-
-            # Check content type - only allow text
-            content_type = response.headers.get("content-type", "")
-            if not content_type.startswith(("text/", "application/json", "application/xml")):
-                return {"ok": False, "error": f"Unsupported content type: {content_type}"}
-
-            # Limit response size
-            content = response.content
-            if len(content) > MAX_FETCH_SIZE:
-                return {"ok": False, "error": f"Response too large: {len(content)} bytes (max {MAX_FETCH_SIZE})"}
-
-            # Decode
-            text = content.decode("utf-8", errors="replace")
-            return {"ok": True, "content": text, "status_code": response.status_code, "content_type": content_type}
+                        url = _urljoin(url, loc)
+                        blocked = _ssrf_blocked(url)
+                        if blocked:
+                            return {"ok": False, "error": blocked}
+                        # Redirects must stay inside the grant's domains.
+                        if allowed_domains:
+                            host = _urlparse(url).hostname or ""
+                            if not any(host == d or host.endswith("." + d) for d in allowed_domains):
+                                return {"ok": False, "error": f"Redirect to '{host}' outside allowed domains"}
+                        hops += 1
+                        continue
+                    response.raise_for_status()
+                    content_type = response.headers.get("content-type", "")
+                    if not content_type.startswith(("text/", "application/json", "application/xml")):
+                        return {"ok": False, "error": f"Unsupported content type: {content_type}"}
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_FETCH_SIZE:
+                            return {"ok": False, "error": f"Response too large (max {MAX_FETCH_SIZE} bytes)"}
+                        chunks.append(chunk)
+                    text = b"".join(chunks).decode("utf-8", errors="replace")
+                    return {"ok": True, "content": text, "status_code": response.status_code, "content_type": content_type}
 
     except httpx.TimeoutException:
         return {"ok": False, "error": f"Request timeout after {FETCH_TIMEOUT}s"}
@@ -233,10 +235,16 @@ async def execute_web_search(args: dict) -> dict:
             trust_env=False,
             follow_redirects=True,
         ) as client:
-            response = await client.post(url, data=params)
-            response.raise_for_status()
-
-            html = response.text
+            async with client.stream("POST", url, data=params) as response:
+                response.raise_for_status()
+                chunks = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > 1024 * 1024:
+                        return {"ok": False, "error": "Search response too large"}
+                    chunks.append(chunk)
+                html = b"".join(chunks).decode("utf-8", errors="replace")
 
             # Simple parsing for result titles and links
             # DuckDuckGo results are in <a class="result__snippet"> or similar
@@ -290,7 +298,9 @@ async def execute_code_execute(args: dict) -> dict:
         return {"ok": False, "error": f"Unsupported language: {language}"}
 
     # Run in sandbox
-    result = run_python_sandboxed(code)
+    import asyncio as _asyncio
+
+    result = await _asyncio.to_thread(run_python_sandboxed, code)
 
     if result["timed_out"]:
         return {"ok": False, "error": "Execution timed out", "stdout": result["stdout"], "stderr": result["stderr"]}

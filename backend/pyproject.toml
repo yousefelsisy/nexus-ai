@@ -1,6 +1,6 @@
 [project]
 name = "nexus-ai-backend"
-version = "0.5.0"
+version = "0.5.1"
 description = "NEXUS AI Backend - Local-first platform for virtual companies"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -12,7 +12,7 @@ dependencies = [
     "pydantic>=2.14.0",
     "SQLAlchemy[asyncio]>=2.1.0",
     "alembic>=1.20.0",
-    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=5.1.0",
     "PyJWT>=2.10.0",
     "structlog>=26.1.0",
     "httpx>=0.29.0",

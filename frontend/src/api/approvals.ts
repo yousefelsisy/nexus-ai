@@ -9,7 +9,7 @@ export interface ApprovalRequest {
   reviewed_at: string | null
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
+const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function getHeaders(): Record<string, string> {
   const token = localStorage.getItem('access_token')

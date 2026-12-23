@@ -138,6 +138,14 @@ Design and specification documents live in [`docs/`](docs/), including
 [desktop packaging](docs/DESKTOP.md), and the
 [roadmap](docs/ROADMAP.md).
 
+## Paid services
+
+NEXUS AI is free and open source. Paid services around it — client setup,
+ready-made company templates, monthly maintenance, and training — are
+offered locally in Egypt with payment by Vodafone Cash (no Visa or
+international payment method needed). See
+[docs/MONETIZATION.md](docs/MONETIZATION.md).
+
 ## Contributing
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the

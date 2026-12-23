@@ -71,11 +71,18 @@ def client(test_session_factory, test_engine):
     app_db.async_session_factory = test_session_factory
     app_db.engine = test_engine
 
+    # Tests register several users per DB; production default closes
+    # registration after the first account (see config.OPEN_REGISTRATION).
+    from app.config import settings as _settings
+
+    _orig_open_reg = _settings.OPEN_REGISTRATION
+    _settings.OPEN_REGISTRATION = True
     # Create the test client
     try:
-        test_client = TestClient(app, raise_server_exceptions=False)
+        test_client = TestClient(app, raise_server_exceptions=False, base_url="http://127.0.0.1")
         yield test_client
     finally:
         # Restore original values
         app_db.async_session_factory = original_async_session_factory_db
         app_db.engine = original_engine_db
+        _settings.OPEN_REGISTRATION = _orig_open_reg

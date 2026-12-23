@@ -288,7 +288,7 @@ function App() {
   useEffect(() => {
     const checkHealth = async () => {
       try {
-        const response = await fetch(`${import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'}/health`)
+        const response = await fetch(`${import.meta.env.VITE_API_BASE ?? ''}/health`)
         if (response.ok) {
           setHealthStatus('connected')
         } else {

@@ -20,7 +20,7 @@ a = Analysis(
         "uvicorn.lifespan.on",
         "aiosqlite",
         "sqlalchemy.dialects.sqlite.aiosqlite",
-        "passlib.handlers.bcrypt",
+        "bcrypt",
         "cryptography.fernet",
         "email_validator",
         "multipart",

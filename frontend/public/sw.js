@@ -1,7 +1,7 @@
 /* NEXUS AI service worker: offline shell fallback + Web Push notifications.
    API traffic is never cached: private company data must not sit in a
    browser cache shared with other origins/users of this machine. */
-const CACHE = 'nexus-shell-v1'
+const CACHE = 'nexus-shell-v051'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', (event) => {
@@ -30,8 +30,10 @@ self.addEventListener('fetch', (event) => {
   } else if (isAsset) {
     event.respondWith(
       caches.match(request).then((hit) => hit || fetch(request).then((res) => {
-        const copy = res.clone()
-        caches.open(CACHE).then((c) => c.put(request, copy))
+        if (res.ok) {
+          const copy = res.clone()
+          caches.open(CACHE).then((c) => c.put(request, copy))
+        }
         return res
       })),
     )
@@ -46,7 +48,7 @@ self.addEventListener('push', (event) => {
     body: data.body || data.message || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    data: { url: data.url || '/' },
+    data: { url: (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) ? data.url : '/' },
   }))
 })
 

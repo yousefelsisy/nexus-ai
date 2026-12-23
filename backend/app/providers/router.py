@@ -1,4 +1,8 @@
+import contextlib
+import ipaddress
+import uuid
 from datetime import datetime
+from urllib.parse import urlparse
 
 import structlog
 from fastapi import APIRouter, Depends, status
@@ -110,15 +114,38 @@ async def get_provider_in_accessible_companies(provider_id: str, user: User) -> 
         return None
 
 
+
+def validate_provider_url(url: str, user: User) -> str:
+    """Reject key-leak / SSRF shapes. Private/local targets (Ollama,
+    FreeLLMAPI) stay possible for the instance admin only; public targets
+    must be https so the API key is never sent in plaintext."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValidationError("Base URL must be an http(s) URL with a host")
+    if parsed.username or parsed.password:
+        raise ValidationError("Base URL must not contain embedded credentials")
+    host = parsed.hostname.lower()
+    is_local_name = host in ("localhost",) or host.endswith((".local", ".internal"))
+    is_private_ip = False
+    with contextlib.suppress(ValueError):
+        is_private_ip = not ipaddress.ip_address(host).is_global
+    if is_local_name or is_private_ip:
+        if not getattr(user, "is_admin", False):
+            raise ValidationError("Local/private provider URLs require the instance admin")
+    elif parsed.scheme != "https":
+        raise ValidationError("Public provider URLs must use https")
+    return url.strip()
+
 @router.post("", response_model=ProviderPublic, status_code=status.HTTP_201_CREATED)
 async def create_provider(
     provider_in: ProviderCreate,
     user: User = Depends(get_current_user),
 ):
     """Create a provider. Owner-managed only."""
+    provider_in.base_url = validate_provider_url(provider_in.base_url, user)
     secret_ref = None
     if provider_in.secret:
-        secret_ref = f"provider-{provider_in.name.lower().replace(' ', '-')}-{hash(provider_in.secret)}"
+        secret_ref = f"provider-{uuid.uuid4()}"
 
     async with db.async_session_factory() as session:
         provider = ProviderConnection(
@@ -193,12 +220,12 @@ async def update_provider(
         if provider_in.name is not None:
             provider.name = provider_in.name
         if provider_in.base_url is not None:
-            provider.base_url = provider_in.base_url
+            provider.base_url = validate_provider_url(provider_in.base_url, user)
         if provider_in.secret is not None:
             old_ref = provider.secret_ref
             if old_ref:
                 delete_secret(old_ref)
-            new_ref = f"provider-{provider.name.lower().replace(' ', '-')}-{hash(provider_in.secret)}"
+            new_ref = f"provider-{uuid.uuid4()}"
             provider.secret_ref = new_ref
             store_secret(new_ref, provider_in.secret)
         if provider_in.status is not None:

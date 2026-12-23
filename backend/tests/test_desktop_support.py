@@ -114,7 +114,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             response = client.get("assets/app.js")
             assert response.status_code == 200
@@ -130,7 +130,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             response = client.get("/")
             assert response.status_code == 200
@@ -146,7 +146,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             # These should all return index.html
             for path in ["dashboard", "settings", "company/123", "team/456"]:
@@ -164,7 +164,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             # Known API routes should work (or return proper auth errors)
             response = client.get("/health")
@@ -190,7 +190,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             response = client.get("/health")
             assert response.status_code == 200
@@ -205,7 +205,7 @@ class TestFrontendServing:
         import app.main as main_module
         importlib.reload(main_module)
 
-        client = TestClient(main_module.app)
+        client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
         response = client.get("/health")
         assert response.status_code == 200
@@ -223,7 +223,7 @@ class TestFrontendServing:
         import app.main as main_module
         importlib.reload(main_module)
 
-        client = TestClient(main_module.app)
+        client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
         response = client.get("/health")
         assert response.status_code == 200
@@ -243,7 +243,7 @@ class TestFrontendServing:
             import app.main as main_module
             importlib.reload(main_module)
 
-            client = TestClient(main_module.app)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
 
             response = client.get("/")
             assert response.status_code == 200

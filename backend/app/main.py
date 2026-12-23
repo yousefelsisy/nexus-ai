@@ -67,6 +67,10 @@ _auth_attempts: dict[str, list[float]] = {}
 def _auth_rate_check(key: str) -> None:
     now = _time.time()
     window = settings.LOCKOUT_DURATION_MINUTES * 60
+    # Prune globally so attacker-chosen keys cannot grow the dict unbounded.
+    if len(_auth_attempts) > 10000:
+        for stale in [k for k, v in _auth_attempts.items() if not v or now - v[-1] >= window]:
+            del _auth_attempts[stale]
     hits = [t for t in _auth_attempts.get(key, []) if now - t < window]
     _auth_attempts[key] = hits
     if len(hits) >= settings.MAX_LOGIN_ATTEMPTS:
@@ -103,10 +107,28 @@ app.add_middleware(CorrelationIdMiddleware)
 
 @app.middleware("http")
 async def _security_headers(request, call_next):
+    # DNS-rebinding guard: only loopback / private-LAN Host values (or
+    # localhost) may talk to this local-first API. A public hostname that
+    # rebinds to 127.0.0.1 is rejected before routing.
+    import ipaddress as _ipa
+
+    host = (request.url.hostname or "").lower()
+    if host not in ("localhost",):
+        try:
+            if _ipa.ip_address(host).is_global:
+                return JSONResponse(status_code=400, content={"detail": "Invalid host"})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid host"})
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; "
+        "worker-src 'self'; frame-ancestors 'none'",
+    )
     return response
 
 
@@ -244,15 +266,21 @@ async def health_check():
 
 @app.post("/auth/register", response_model=TokensResponse)
 async def register(user_in: UserCreate, request: Request):
-    _auth_rate_check(f"register:{request.client.host if request.client else '?'}:{user_in.email}")
-    _auth_rate_record(f"register:{request.client.host if request.client else '?'}:{user_in.email}")
-    if not settings.OPEN_REGISTRATION:
+    email = user_in.email.strip().lower()
+    _auth_rate_check(f"register:{request.client.host if request.client else '?'}:{email}")
+    _auth_rate_record(f"register:{request.client.host if request.client else '?'}:{email}")
+    async with db.async_session_factory() as _count_session:
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _sel
+
+        _existing_count = (await _count_session.execute(_sel(_func.count()).select_from(User))).scalar() or 0
+    if _existing_count > 0 and not settings.OPEN_REGISTRATION:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Registration is closed",
         )
 
-    existing_user = await get_user_by_email(user_in.email)
+    existing_user = await get_user_by_email(email)
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -268,7 +296,7 @@ async def register(user_in: UserCreate, request: Request):
 
         _user_count = (await _s.execute(_select(func.count()).select_from(User))).scalar() or 0
     user = User(
-        email=user_in.email,
+        email=email,
         hashed_password=hashed_password,
         is_admin=(_user_count == 0),  # only first (owner) account is admin
     )
@@ -291,16 +319,16 @@ async def register(user_in: UserCreate, request: Request):
         session.add(rt)
         await session.commit()
 
-    logger.info("user_registered", user_id=str(user.id), email=user_in.email)
+    logger.info("user_registered", user_id=str(user.id))
 
     return TokensResponse(access_token=access_token, refresh_token=refresh_token)
 
 
 @app.post("/auth/login", response_model=TokensResponse)
 async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
-    _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username}"
+    _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username.strip().lower()}"
     _auth_rate_check(_rate_key)
-    user = await authenticate_user(form_data.username, form_data.password)
+    user = await authenticate_user(form_data.username.strip().lower(), form_data.password)
     if not user:
         _auth_rate_record(_rate_key)
         raise HTTPException(
@@ -360,7 +388,17 @@ async def refresh_token(request: RefreshRequest):
         result = await session.execute(stmt)
         stored_token = result.scalar_one_or_none()
 
-        if not stored_token or stored_token.is_revoked:
+        if not stored_token:
+            raise UnauthenticatedError("Refresh token revoked")
+        if stored_token.is_revoked:
+            # Reuse of a rotated/revoked refresh token = possible theft:
+            # revoke every refresh token for the user (force re-login).
+            from sqlalchemy import update as _update
+
+            await session.execute(
+                _update(RefreshToken).where(RefreshToken.user_id == str(user.id)).values(is_revoked=True)
+            )
+            await session.commit()
             raise UnauthenticatedError("Refresh token revoked")
 
         # SQLite returns naive datetime, compare with naive UTC

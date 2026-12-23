@@ -314,6 +314,8 @@ async def discover_mcp_tools(
         if not server:
             raise NotFoundError("MCP server not found")
 
+        if server.transport == "stdio" and not getattr(user, "is_admin", False):
+            raise ValidationError("stdio MCP discovery requires the instance admin")
         if not server.enabled:
             raise ValidationError("Cannot discover tools from disabled MCP server")
 
@@ -387,6 +389,15 @@ async def create_grant(
         employee = await get_employee_in_company(grant_in.employee_id, company_id)
         if not employee:
             raise NotFoundError("Employee not found")
+        if grant_in.tool_name == "code.execute" and not getattr(user, "is_admin", False):
+            raise ValidationError("code.execute grants require the instance admin")
+        if grant_in.tool_name.startswith("filesystem."):
+            from pathlib import Path as _P
+
+            for _path in (grant_in.constraints or {}).get("paths", []):
+                _resolved = _P(_path).expanduser().resolve()
+                if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows"):
+                    raise ValidationError("Filesystem grant path is too broad; choose a specific folder")
 
         # Check if grant already exists
         stmt = select(ToolGrant).where(
@@ -560,6 +571,8 @@ async def create_mcp_server(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
+        if server_in.transport == "stdio" and not getattr(user, "is_admin", False):
+            raise ValidationError("stdio MCP servers require the instance admin")
         # Validate transport-specific fields
         if server_in.transport == "stdio" and not server_in.command:
             raise ValidationError("stdio transport requires 'command'")
@@ -570,7 +583,7 @@ async def create_mcp_server(
             emp = await session.get(Employee, server_in.employee_id)
             if not emp or emp.company_id != company_id:
                 raise NotFoundError("Employee not found")
-        secret_ref = server_in.secret_ref
+        secret_ref = None  # never accept a client-supplied secret_ref
         if server_in.secret_value:
             import uuid as _uuid
 
@@ -663,6 +676,14 @@ async def update_mcp_server(
         if not server:
             raise NotFoundError("MCP server not found")
 
+        if (server_in.transport == "stdio" or server.transport == "stdio") and (
+            server_in.command is not None or server_in.args is not None or server_in.transport is not None
+        ) and not getattr(user, "is_admin", False):
+            raise ValidationError("stdio MCP changes require the instance admin")
+        if server_in.employee_id:
+            _emp = await session.get(Employee, server_in.employee_id)
+            if not _emp or _emp.company_id != company_id:
+                raise NotFoundError("Employee not found")
         # Update fields
         if server_in.name is not None:
             server.name = server_in.name
@@ -674,8 +695,6 @@ async def update_mcp_server(
             server.args = json.dumps(server_in.args)
         if server_in.url is not None:
             server.url = server_in.url
-        if server_in.secret_ref is not None:
-            server.secret_ref = server_in.secret_ref
         if server_in.secret_value:
             import uuid as _uuid
 

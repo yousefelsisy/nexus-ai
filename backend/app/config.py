@@ -38,8 +38,13 @@ class Settings(BaseSettings):
     MAX_LOGIN_ATTEMPTS: int = 5
     LOCKOUT_DURATION_MINUTES: int = 15
 
-    # Registration
-    OPEN_REGISTRATION: bool = True
+    # Registration: the FIRST account may always register (it becomes the
+    # instance admin). After that registration is closed unless the owner
+    # explicitly sets OPEN_REGISTRATION=true (e.g. temporarily, to let an
+    # invited teammate create an account on LAN). Open registration on a
+    # LAN-reachable port would let any device create an account, found its
+    # own company and reach host-level tools (MCP stdio / code.execute).
+    OPEN_REGISTRATION: bool = False
 
     # Task queue (Phase 2): low default for modest hardware
     TASK_CONCURRENCY: int = 2

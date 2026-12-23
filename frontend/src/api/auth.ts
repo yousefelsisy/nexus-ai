@@ -19,7 +19,7 @@ export interface AuthResponse {
   token_type: string
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
+const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 export async function login(email: string, password: string): Promise<AuthResponse> {
   const params = new URLSearchParams()
