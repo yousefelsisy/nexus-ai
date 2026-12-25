@@ -1,4 +1,4 @@
-import { brightenTheme, officeSizeOf, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme, type DecorKind } from '../../api/office'
+import { brightenTheme, DEFAULT_THEME, officeSizeOf, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme, type DecorKind } from '../../api/office'
 import { detectRooms } from './rooms'
 export type { OfficeLayoutData }
 
@@ -33,15 +33,22 @@ export interface QualitySettings {
   shadows: boolean
   labelDistance: number
   antialias: boolean
-  /** Render-loop cap: animations are delta-timed, so capping saves
-   *  GPU/battery on modest hardware without slowing motion. */
-  fpsCap: number
 }
 
+/**
+ * Graphics quality is fixed at the highest preset automatically; there
+ * is no quality selector and no FPS cap. (The old per-quality FPS caps
+ * — 24/40/60 — made FPS *rise* with quality, the inverse of the real
+ * GPU cost; rendering now runs at the display refresh rate and the
+ * FPS meter reports the true cost of the highest settings.)
+ * low/medium remain only as scene-builder variants for tests.
+ */
+export const FIXED_QUALITY: QualityPreset = 'high'
+
 export const QUALITY_PRESETS: Record<QualityPreset, QualitySettings> = {
-  low: { pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false, fpsCap: 24 },
-  medium: { pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false, fpsCap: 40 },
-  high: { pixelRatioCap: 1.75, shadows: true, labelDistance: 34, antialias: true, fpsCap: 60 },
+  low: { pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false },
+  medium: { pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false },
+  high: { pixelRatioCap: 2, shadows: true, labelDistance: 34, antialias: true },
 }
 
 export function gridRectToWorld(rect: { x: number; y: number; w: number; h: number }): WorldRect {
@@ -155,15 +162,6 @@ export function estimateTriangles(layout: OfficeLayoutData, employeeCount: numbe
   return roomTris + deskTris + zoneTris + avatarTris
 }
 
-export function nextQuality(current: QualityPreset, fps: number): QualityPreset {
-  if (fps < 24) {
-    if (current === 'high') return 'medium'
-    if (current === 'medium') return 'low'
-    return 'low'
-  }
-  return current
-}
-
 export interface SceneRoom {
   id: string
   name: string
@@ -228,7 +226,22 @@ export interface SceneState {
   decor?: SceneDecor[]
 }
 
-export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<string, PresenceItem>): SceneState {
+/** Office palette for the app theme: default (bright daylight) colours
+ *  become a night-office palette in dark mode; user-picked colours are
+ *  respected in both themes. */
+export function officeThemeFor(layout: OfficeLayoutData, dark: boolean): OfficeTheme {
+  const theme = brightenTheme(layout.theme)
+  if (!dark) return theme
+  return {
+    floor_color: theme.floor_color === DEFAULT_THEME.floor_color ? '#22314a' : theme.floor_color,
+    wall_color: theme.wall_color === DEFAULT_THEME.wall_color ? '#33465f' : theme.wall_color,
+    desk_color: theme.desk_color === DEFAULT_THEME.desk_color ? '#2b3d59' : theme.desk_color,
+  }
+}
+
+export function buildSceneState(
+  layout: OfficeLayoutData, presenceMap: Map<string, PresenceItem>, dark = false,
+): SceneState {
   const size = officeSizeOf(layout)
   const sourceRooms = layout.rooms.length
     ? layout.rooms.map((room) => (room.id === 'room_main' || (room.x === 0 && room.y === 0)
@@ -309,7 +322,7 @@ export function buildSceneState(layout: OfficeLayoutData, presenceMap: Map<strin
   }
   return {
     rooms, zones, desks, avatars,
-    theme: brightenTheme(layout.theme),
+    theme: officeThemeFor(layout, dark),
     walls: (layout.walls ?? []).map(seg),
     doors: (layout.doors ?? []).map(seg),
     decor: (layout.decor ?? []).map((d) => ({ ...seg(d), kind: d.kind, color: d.color })),

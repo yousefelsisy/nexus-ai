@@ -58,9 +58,9 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
       >
         <span aria-hidden="true">🌐</span>
         {!collapsed && <span>{t('اللغة')}</span>}
-        <span className="language-current" aria-label={`${t('اللغة الحالية')}: ${LANGUAGES.find(l => l.code === current)?.nativeName}`}>
+        {!collapsed && <span className="language-current" aria-label={`${t('اللغة الحالية')}: ${LANGUAGES.find(l => l.code === current)?.nativeName}`}>
           {LANGUAGES.find(l => l.code === current)?.nativeName}
-        </span>
+        </span>}
       </button>
 
       {open && (

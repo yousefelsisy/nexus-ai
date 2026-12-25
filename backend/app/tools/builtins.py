@@ -219,6 +219,49 @@ async def execute_web_fetch(args: dict) -> dict:
         return {"ok": False, "error": f"Request failed: {e}"}
 
 
+def _parse_ddg_html(html: str, limit: int = 10) -> list[dict]:
+    """Parse DuckDuckGo HTML results.
+
+    Real markup: the title link is <a class="result__a">, the snippet is
+    <a class="result__snippet">, and both hrefs are redirect wrappers
+    (//duckduckgo.com/l/?uddg=<urlencoded target>). The previous parser
+    required class exactly "result" on the container and used the snippet
+    anchor for title+url, so it returned [] on real pages (2026-12-25).
+    """
+    import html as _html
+    import re
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    def _clean(fragment: str) -> str:
+        return _html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+    def _target(href: str) -> str:
+        href = _html.unescape(href)
+        if href.startswith("//"):
+            href = "https:" + href
+        qs = parse_qs(urlparse(href).query)
+        if qs.get("uddg"):
+            return unquote(qs["uddg"][0])
+        return href
+
+    titles = re.findall(
+        r'<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', html, re.DOTALL
+    )
+    snippets = re.findall(
+        r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL
+    )
+    results = []
+    for i, (href, title_html) in enumerate(titles[:limit]):
+        results.append(
+            {
+                "title": _clean(title_html),
+                "url": _target(href),
+                "snippet": _clean(snippets[i])[:300] if i < len(snippets) else "",
+            }
+        )
+    return results
+
+
 async def execute_web_search(args: dict) -> dict:
     """Search the web using DuckDuckGo HTML endpoint."""
     query = args.get("query")
@@ -234,6 +277,14 @@ async def execute_web_search(args: dict) -> dict:
             timeout=FETCH_TIMEOUT,
             trust_env=False,
             follow_redirects=True,
+            # DuckDuckGo serves an anomaly/captcha page (or 403) to the
+            # default python-httpx user agent.
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+                )
+            },
         ) as client:
             async with client.stream("POST", url, data=params) as response:
                 response.raise_for_status()
@@ -246,35 +297,12 @@ async def execute_web_search(args: dict) -> dict:
                     chunks.append(chunk)
                 html = b"".join(chunks).decode("utf-8", errors="replace")
 
-            # Simple parsing for result titles and links
-            # DuckDuckGo results are in <a class="result__snippet"> or similar
-            results = []
-            # Pattern for result links
-
-            # Simpler approach: find all result snippets
-            import re
-
-            # Find result containers
-            result_divs = re.findall(r'<div[^>]*class="result"[^>]*>.*?</div>', html, re.DOTALL)
-
-            for div in result_divs[:10]:  # Limit to 10 results
-                # Extract title/link
-                link_match = re.search(r'<a[^>]*class="result__snippet"[^>]*href="([^"]*)"', div)
-                title_match = re.search(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', div)
-                snippet_match = re.search(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', div)
-
-                if link_match and title_match:
-                    link = link_match.group(1)
-                    title = re.sub(r"<[^>]+>", "", title_match.group(1)).strip()
-                    snippet = re.sub(r"<[^>]+>", "", snippet_match.group(1)).strip() if snippet_match else ""
-                    results.append(
-                        {
-                            "title": title,
-                            "url": link,
-                            "snippet": snippet[:200],
-                        }
-                    )
-
+            results = _parse_ddg_html(html)
+            if not results and ("anomaly" in html.lower() or "captcha" in html.lower()):
+                return {
+                    "ok": False,
+                    "error": "DuckDuckGo returned a captcha/anomaly page; search is rate-limited from this IP",
+                }
             return {"ok": True, "results": results, "query": query}
 
     except httpx.TimeoutException:

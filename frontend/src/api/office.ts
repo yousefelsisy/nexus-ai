@@ -49,10 +49,13 @@ export interface DecorItem {
 /** User-chosen office floor size in grid cells (persisted in the layout). */
 export interface OfficeSize { width: number; depth: number }
 export const DEFAULT_OFFICE_SIZE: OfficeSize = { width: 32, depth: 20 }
-export const OFFICE_MIN_WIDTH = 16
-export const OFFICE_MAX_WIDTH = 80
-export const OFFICE_MIN_DEPTH = 12
-export const OFFICE_MAX_DEPTH = 60
+/** Editing is unrestricted: any office size from 1 cell up. The 512 cap
+ *  is only a sane safety bound (rendering / room detection), far beyond
+ *  any real layout; it never blocks normal placement or resizing. */
+export const OFFICE_MIN_WIDTH = 1
+export const OFFICE_MAX_WIDTH = 512
+export const OFFICE_MIN_DEPTH = 1
+export const OFFICE_MAX_DEPTH = 512
 
 export interface WallItem { id: string; x: number; y: number; w: number; h: number }
 export interface DoorItem { id: string; x: number; y: number; w: number; h: number }

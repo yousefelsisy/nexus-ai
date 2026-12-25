@@ -9,8 +9,9 @@ import {
   labelVisible,
   labelsToShow,
   estimateTriangles,
-  nextQuality,
+  FIXED_QUALITY,
   buildSceneState,
+  officeThemeFor,
   type QualityPreset,
   type OfficeLayoutData,
 } from './layoutBridge'
@@ -95,13 +96,13 @@ describe('layoutBridge', () => {
 
   describe('QUALITY_PRESETS', () => {
     it('has correct low preset', () => {
-      expect(QUALITY_PRESETS.low).toEqual({ pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false, fpsCap: 24 })
+      expect(QUALITY_PRESETS.low).toEqual({ pixelRatioCap: 0.85, shadows: false, labelDistance: 20, antialias: false })
     })
     it('has correct medium preset', () => {
-      expect(QUALITY_PRESETS.medium).toEqual({ pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false, fpsCap: 40 })
+      expect(QUALITY_PRESETS.medium).toEqual({ pixelRatioCap: 1.25, shadows: true, labelDistance: 26, antialias: false })
     })
     it('has correct high preset', () => {
-      expect(QUALITY_PRESETS.high).toEqual({ pixelRatioCap: 1.75, shadows: true, labelDistance: 34, antialias: true, fpsCap: 60 })
+      expect(QUALITY_PRESETS.high).toEqual({ pixelRatioCap: 2, shadows: true, labelDistance: 34, antialias: true })
     })
   })
 
@@ -182,23 +183,12 @@ describe('layoutBridge', () => {
     })
   })
 
-  describe('nextQuality', () => {
-    it('degrades high -> medium when fps < 24', () => {
-      expect(nextQuality('high', 20)).toBe('medium')
-    })
-    it('degrades medium -> low when fps < 24', () => {
-      expect(nextQuality('medium', 20)).toBe('low')
-    })
-    it('stays at low when fps < 24', () => {
-      expect(nextQuality('low', 20)).toBe('low')
-    })
-    it('never auto-upgrades', () => {
-      expect(nextQuality('low', 60)).toBe('low')
-      expect(nextQuality('medium', 60)).toBe('medium')
-      expect(nextQuality('high', 60)).toBe('high')
-    })
-    it('stays at high when fps >= 24', () => {
-      expect(nextQuality('high', 30)).toBe('high')
+  describe('fixed quality', () => {
+    it('is always the highest preset, with no FPS cap in any preset', () => {
+      expect(FIXED_QUALITY).toBe('high')
+      for (const preset of Object.values(QUALITY_PRESETS)) {
+        expect(preset).not.toHaveProperty('fpsCap')
+      }
     })
   })
 
@@ -275,5 +265,17 @@ describe('layoutBridge', () => {
       expect(avatar.x).toBeCloseTo(2.5 * 0.42)
       expect(avatar.z).toBeCloseTo(3 * 0.42 + 0.32)
     })
+  })
+
+  it('officeThemeFor: dark palette for defaults, custom colours respected', () => {
+    const layout = makeLayout()
+    expect(officeThemeFor(layout, false).desk_color).toBe('#ffffff')
+    const dark = officeThemeFor(layout, true)
+    expect(dark.desk_color).not.toBe('#ffffff')
+    expect(dark.floor_color).not.toBe('#ecd9b8')
+    const custom = makeLayout({ theme: { floor_color: '#123456', wall_color: '#654321', desk_color: '#abcdef' } })
+    expect(officeThemeFor(custom, true)).toEqual(
+      { floor_color: '#123456', wall_color: '#654321', desk_color: '#abcdef' })
+    expect(buildSceneState(layout, new Map(), true).theme?.desk_color).toBe(dark.desk_color)
   })
 })

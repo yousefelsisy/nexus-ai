@@ -393,7 +393,7 @@ async def get_office_presence(
             task_status = active_task.status if active_task else None
 
             if task_status is None and emp.status not in ("archived", "inactive"):
-                presence_status, status_text = "idle", "متاح"
+                presence_status, status_text = "idle", "Available"
             else:
                 presence_status, status_text = get_presence_status_from_task(
                     task_status or TaskStatus.DRAFT.value, emp.status
@@ -402,7 +402,7 @@ async def get_office_presence(
                     # Stale task state with no pending approval record: the
                     # dashboard counts approvals, so presence must not claim
                     # "waiting on you" either (single source of truth).
-                    presence_status, status_text = "idle", "متاح"
+                    presence_status, status_text = "idle", "Available"
 
             current_task_info = None
             if active_task and task_status not in ("idle", "completed", "failed", "cancelled"):
@@ -509,7 +509,7 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
             task_status = active_task.status if active_task else None
 
             if task_status is None and emp.status not in ("archived", "inactive"):
-                presence_status, status_text = "idle", "متاح"
+                presence_status, status_text = "idle", "Available"
             else:
                 presence_status, status_text = get_presence_status_from_task(
                     task_status or TaskStatus.DRAFT.value, emp.status
@@ -518,7 +518,7 @@ async def build_presence_snapshot(company_id: str, user: User) -> dict:
                     # Stale task state with no pending approval record: the
                     # dashboard counts approvals, so presence must not claim
                     # "waiting on you" either (single source of truth).
-                    presence_status, status_text = "idle", "متاح"
+                    presence_status, status_text = "idle", "Available"
 
             current_task = None
             if active_task and task_status not in ("idle", "completed", "failed", "cancelled"):

@@ -27,6 +27,19 @@ for f in sorted(glob.glob('src/**/*.ts*', recursive=True)):
             problems.append(f'{f}:{i}: {line.strip()[:100]}')
 
 catalog = json.load(open('src/i18n/locales/ar.json', encoding='utf8'))
+english = json.load(open('src/i18n/locales/en.json', encoding='utf8'))
+# Every t("...")/t('...') key used in code (including the i18n folder
+# itself, e.g. the language switcher) must exist in the catalog, and
+# the English default must never render Arabic.
+for f in sorted(glob.glob('src/**/*.ts*', recursive=True)):
+    if '.test.' in f:
+        continue
+    for key in re.findall(r"""\bt\(\s*["']([^"']*[\u0600-\u06FF][^"']*)["']""", open(f, encoding='utf8').read()):
+        if '\\' not in key and key not in catalog:
+            problems.append(f'{f}: t() key missing from catalog: {key}')
+for key, value in english.items():
+    if AR.search(value):
+        problems.append(f'en.json: Arabic value for {key}: {value}')
 for path in sorted(glob.glob('src/i18n/locales/*.json')):
     dict_ = json.load(open(path, encoding='utf8'))
     missing = [k for k in catalog if k not in dict_]

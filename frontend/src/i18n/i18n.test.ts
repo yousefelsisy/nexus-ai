@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { DEFAULT_LOCALE, detectLocale, initI18n, t } from './index'
 import { LANGUAGES, RTL_CODES } from './languages'
 import ar from './locales/ar.json'
 
@@ -40,6 +41,42 @@ describe('locale parity', () => {
         const got = (value.match(/\{\d+\}/g) ?? []).sort()
         expect(got, `${lang.code}: placeholders for ${key}`).toEqual(want)
       }
+    }
+  })
+})
+
+describe('English-first default', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    window.history.replaceState(null, '', '/')
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('ar-EG')
+  })
+
+  it('defaults to English on a fresh install even on an Arabic system', () => {
+    expect(DEFAULT_LOCALE).toBe('en')
+    expect(detectLocale()).toBe('en')
+  })
+
+  it('keeps an explicit saved choice fixed across restarts', () => {
+    localStorage.setItem('nexus-language', 'ar')
+    expect(detectLocale()).toBe('ar')
+    localStorage.setItem('nexus-language', 'de')
+    expect(detectLocale()).toBe('de')
+  })
+
+  it('saved choice wins over a ?lang= link', () => {
+    localStorage.setItem('nexus-language', 'en')
+    window.history.replaceState(null, '', '/?lang=ar')
+    expect(detectLocale()).toBe('en')
+  })
+
+  it('renders English with no Arabic after fresh init', async () => {
+    await initI18n()
+    expect(document.documentElement.lang).toBe('en')
+    expect(document.documentElement.dir).toBe('ltr')
+    expect(document.title).toBe('NEXUS AI')
+    for (const key of ['الشركات', 'المكتب', 'تبديل اللغة', 'اللغة الحالية']) {
+      expect(t(key)).not.toMatch(/[\u0600-\u06FF]/)
     }
   })
 })

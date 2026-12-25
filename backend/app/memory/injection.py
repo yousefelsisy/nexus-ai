@@ -118,10 +118,7 @@ def format_memory_block(memories: list[Memory], char_budget: int, prompt: str = 
 
     # Header
     header = (
-        "=== ذاكرة الشركة والموظف (حقائق مؤكدة) ===\n"
-        "الحقائق التالية من ذاكرة الشركة/الموظف وهي المرجع الرسمي. "
-        "استخدم الأرقام والأسعار والسياسات الواردة فيها حرفيًا كما هي، "
-        "ولا تخمّن أو تستبدلها بأرقام أخرى.\n"
+        "=== Company and employee memory (confirmed facts) ===\n"
         "The following memories are authoritative facts. Use their exact "
         "numbers, prices and policies verbatim; never guess or substitute.\n"
     )
@@ -150,7 +147,7 @@ def format_memory_block(memories: list[Memory], char_budget: int, prompt: str = 
         current_chars += memory_chars
 
     # Add footer
-    footer = "=== نهاية الذاكرة ===\n"
+    footer = "=== End of memory ===\n"
     if current_chars + len(footer) <= char_budget:
         blocks.append(footer)
 

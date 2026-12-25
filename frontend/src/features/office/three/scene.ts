@@ -93,10 +93,10 @@ function createLabelTexture(
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
   const lines = [
-    { text: name, font: '700 30px system-ui, sans-serif', color: '#1e293b' },
-    ...(role ? [{ text: role, font: '500 23px system-ui, sans-serif', color: '#64748b' }] : []),
+    { text: name, font: '700 30px Inter, "IBM Plex Sans Arabic", system-ui, sans-serif', color: '#1e293b' },
+    ...(role ? [{ text: role, font: '500 23px Inter, "IBM Plex Sans Arabic", system-ui, sans-serif', color: '#64748b' }] : []),
     ...(statusText && statusText !== role
-      ? [{ text: statusText, font: '600 21px system-ui, sans-serif', color: statusColor }] : []),
+      ? [{ text: statusText, font: '600 21px Inter, "IBM Plex Sans Arabic", system-ui, sans-serif', color: statusColor }] : []),
   ]
   let textWidth = 0
   for (const line of lines) {

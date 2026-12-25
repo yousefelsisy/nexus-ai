@@ -101,6 +101,8 @@ class TestFrontendServing:
         (assets / "app.js").write_text("console.log('test');")
         (assets / "style.css").write_text("body {}")
         (dist / "index.html").write_text("<html><body>Test App</body></html>")
+        (dist / "sw.js").write_text("self.addEventListener('fetch', () => {})")
+        (dist / "manifest.webmanifest").write_text('{"name": "NEXUS AI", "lang": "en"}')
         return dist
 
     def test_static_assets_served(self, monkeypatch):
@@ -153,6 +155,24 @@ class TestFrontendServing:
                 response = client.get(path)
                 assert response.status_code == 200, f"Failed for {path}"
                 assert "Test App" in response.text
+
+    def test_root_files_served_as_themselves(self, monkeypatch):
+        """sw.js/manifest must not fall back to index.html (PWA broke)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dist = self.create_test_dist(Path(tmpdir))
+            monkeypatch.setenv("NEXUS_FRONTEND_DIST", str(dist))
+            import importlib
+            import app.main as main_module
+            importlib.reload(main_module)
+            client = TestClient(main_module.app, base_url="http://127.0.0.1")
+            r = client.get("/sw.js")
+            assert r.status_code == 200 and "addEventListener" in r.text
+            assert "javascript" in r.headers["content-type"]
+            r = client.get("/manifest.webmanifest")
+            assert r.status_code == 200 and r.json()["lang"] == "en"
+            # Traversal outside dist never serves files
+            r = client.get("/../pyproject.toml")
+            assert "nexus" not in r.text.lower() or "Test App" in r.text
 
     def test_api_routes_still_work(self, monkeypatch):
         """Test that API routes have priority and return 404 for unknown."""

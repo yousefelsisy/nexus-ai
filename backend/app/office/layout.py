@@ -8,10 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # Office floor size limits (grid cells). The user resizes the office from
 # the build toolbar (presets or custom width/depth); the size persists in
 # the layout and drives both the 2D canvas and the 3D floor/camera.
-OFFICE_MIN_WIDTH = 16
-OFFICE_MAX_WIDTH = 80
-OFFICE_MIN_DEPTH = 12
-OFFICE_MAX_DEPTH = 60
+# Editing is unrestricted: any size from 1 cell up. 512 is only a sane
+# safety bound (rendering / room detection), never a placement limit.
+OFFICE_MIN_WIDTH = 1
+OFFICE_MAX_WIDTH = 512
+OFFICE_MIN_DEPTH = 1
+OFFICE_MAX_DEPTH = 512
+# Same safety bound for item coordinates/sizes.
+ITEM_MAX_COORD = 512
+ITEM_MAX_SIZE = 512
 DEFAULT_OFFICE_WIDTH = 32
 DEFAULT_OFFICE_DEPTH = 20
 
@@ -25,8 +30,8 @@ class RoomItem(BaseModel):
     name: str
     x: int
     y: int
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = None
 
     @model_validator(mode="after")
@@ -35,6 +40,8 @@ class RoomItem(BaseModel):
             raise ValueError(f"Room x must be >= 0, got {self.x}")
         if self.y < 0:
             raise ValueError(f"Room y must be >= 0, got {self.y}")
+        if self.x > ITEM_MAX_COORD or self.y > ITEM_MAX_COORD:
+            raise ValueError(f"Room coords must be <= {ITEM_MAX_COORD}")
         return self
 
 
@@ -43,10 +50,10 @@ class DeskItem(BaseModel):
 
     id: str
     label: str
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
     room_id: str | None = None
     employee_id: str | None = None
 
@@ -56,10 +63,10 @@ class ZoneItem(BaseModel):
 
     id: str
     name: str
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = None
 
     @model_validator(mode="after")
@@ -81,19 +88,19 @@ class OfficeTheme(BaseModel):
 class WallItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
 
 
 class DoorItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
 
 
 class DetectedRoomMeta(BaseModel):
@@ -102,10 +109,10 @@ class DetectedRoomMeta(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str
     name: str = ""
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
     head_employee_id: str | None = None
 
 
@@ -125,10 +132,10 @@ class DecorItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str
     kind: DecorKind
-    x: int = Field(ge=0)
-    y: int = Field(ge=0)
-    w: int = Field(ge=1)
-    h: int = Field(ge=1)
+    x: int = Field(ge=0, le=ITEM_MAX_COORD)
+    y: int = Field(ge=0, le=ITEM_MAX_COORD)
+    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = None
 
 
@@ -172,18 +179,9 @@ class OfficeLayoutData(BaseModel):
                 raise ValueError(f"Duplicate decor id: {d.id}")
             decor_ids.add(d.id)
 
-        # When the user explicitly set an office size, everything must fit
-        # inside it (the UI clamps shrinking to the content bounds, this is
-        # the server-side guard). Legacy layouts without office_size keep
-        # loading untouched.
-        if "office_size" in self.model_fields_set:
-            w, h = self.office_size.width, self.office_size.depth
-            items = [*self.desks, *self.zones, *self.walls, *self.doors, *self.decor]
-            for item in items:
-                if item.x + item.w > w or item.y + item.h > h:
-                    raise ValueError(
-                        f"Item {item.id} does not fit in office {w}x{h}"
-                    )
+        # No fit-inside-office rejection: editing is unrestricted and
+        # items may sit beyond the current floor size (the UI grows the
+        # floor to fit, and shrinking the floor never deletes content).
 
         return self
 
@@ -195,15 +193,15 @@ DEFAULT_STARTER_LAYOUT = {
     # desks well separated. The user adds furniture/decor themselves from
     # the build catalog and resizes the office (presets or custom size).
     "office_size": {"width": 32, "depth": 20},
-    "rooms": [{"id": "room_main", "name": "المكتب الرئيسي", "x": 0, "y": 0, "w": 32, "h": 20, "color": "#e0e0e0"}],
+    "rooms": [{"id": "room_main", "name": "Main Office", "x": 0, "y": 0, "w": 32, "h": 20, "color": "#e0e0e0"}],
     "desks": [
-        {"id": "desk_1", "label": "مكتب 1", "x": 3, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_2", "label": "مكتب 2", "x": 10, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_3", "label": "مكتب 3", "x": 17, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_4", "label": "مكتب 4", "x": 24, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_5", "label": "مكتب 5", "x": 3, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_6", "label": "مكتب 6", "x": 10, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
-        {"id": "desk_7", "label": "مكتب 7", "x": 17, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_1", "label": "Desk 1", "x": 3, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_2", "label": "Desk 2", "x": 10, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_3", "label": "Desk 3", "x": 17, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_4", "label": "Desk 4", "x": 24, "y": 3, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_5", "label": "Desk 5", "x": 3, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_6", "label": "Desk 6", "x": 10, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
+        {"id": "desk_7", "label": "Desk 7", "x": 17, "y": 11, "w": 3, "h": 2, "room_id": "room_main"},
     ],
     "zones": [],
     "walls": [],

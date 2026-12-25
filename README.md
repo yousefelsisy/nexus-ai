@@ -19,7 +19,7 @@ office is one interface onto it. Everything is user-defined — no fixed
 company type, department list, employee count, or set of job titles. Your
 data, company memory, and provider keys stay on your own machine.
 
-> Status: early development (v0.5.1). Phases 0–8 are implemented:
+> Status: early development (v0.6.0). Phases 0–8 are implemented:
 > foundation, companies/employees/tasks, approvals & budgets, tools/MCP/
 > sandbox, memory, 2D office, collaboration/LAN, 3D office, and desktop
 > packaging — plus live meetings, autonomous workday schedules with a
@@ -64,7 +64,7 @@ automatically.
   invite codes, and opt-in LAN hosting for your local network.
 - **Desktop app** — Electron shell with the backend bundled as a sidecar;
   Linux AppImage/.deb and a Windows installer built by GitHub Actions.
-- **Multi-language UI** — 57 languages, 816 UI strings with full key
+- **Multi-language UI** — 57 languages, 846 UI strings with full key
   parity (Arabic RTL original; English, Spanish, French, German, Japanese,
   Korean, Chinese, Hebrew, Persian, Urdu and many more), automatic
   RTL/LTR, language switcher in the sidebar and on the login page.

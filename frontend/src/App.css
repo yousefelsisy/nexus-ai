@@ -14,7 +14,7 @@
   --spacing-md: 1.5rem;
   --spacing-lg: 2rem;
   --spacing-xl: 3rem;
-  --font-family: 'System_UI', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-family: 'Inter', 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', Roboto, Tahoma, sans-serif;
   --border-radius: 8px;
   --transition: 150ms ease-in-out;
 }
@@ -84,10 +84,12 @@ body {
    presence cyan. Arabic RTL, generous spacing, no overlap.
    ============================================================ */
 
-@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-400.ttf') format('truetype'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-500.ttf') format('truetype'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-600.ttf') format('truetype'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-latin.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-latin-ext.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-400.ttf') format('truetype'); font-weight: 400; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+08A0-08FF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-500.ttf') format('truetype'); font-weight: 500; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+08A0-08FF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-600.ttf') format('truetype'); font-weight: 600; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+08A0-08FF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('/fonts/plex-arabic-700.ttf') format('truetype'); font-weight: 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+08A0-08FF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFF; }
 
 :root {
   --ink: #0b1420;
@@ -104,7 +106,7 @@ body {
   --color-success: #1d9d63;
   --color-error: #d64545;
   --color-warning: #d98a16;
-  --font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  --font-family: 'Inter', 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', Roboto, Tahoma, sans-serif;
   --border-radius: 14px;
   --shadow-card: 0 1px 2px rgba(11,20,32,.05), 0 8px 24px -18px rgba(11,20,32,.25);
 }
@@ -968,10 +970,10 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* ============================================================
-   TYPOGRAPHY HIERARCHY - IBM Plex Sans Arabic
+   TYPOGRAPHY HIERARCHY - Inter (Latin) + IBM Plex Sans Arabic
    ============================================================ */
 :root {
-  --font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  --font-family: 'Inter', 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', Roboto, Tahoma, sans-serif;
   --text-display: clamp(2rem, 4vw, 2.5rem);
   --text-h1: clamp(1.75rem, 3.5vw, 2rem);
   --text-h2: clamp(1.5rem, 3vw, 1.75rem);
@@ -1821,3 +1823,226 @@ button.presence-summary{cursor:pointer;font-family:inherit}
 .office-size-custom input{width:76px;padding:8px;border-radius:8px;border:1px solid var(--color-border);
   background:var(--color-bg-primary);color:var(--color-text-primary)}
 @media (max-width:640px){.office-size-controls .btn{flex:1 1 42%}}
+
+/* ============================================================
+   Round 2026-12-25: spacing/unslop, theme-true sidebar/tables,
+   collapsed rail, notification panel, memory, projects
+   ============================================================ */
+:root{
+  --sidebar-bg:linear-gradient(180deg,#f7f9fc 0%,#e9eff6 100%);
+  --sidebar-text:#24344a; --sidebar-muted:#64748b; --sidebar-hover:rgba(22,32,46,.06);
+  --sidebar-border:#d7e0ec; --surface-raised:var(--color-bg-primary);
+  --space-2:.5rem;--space-3:.75rem;--space-4:1rem;--space-5:1.25rem;--space-6:1.5rem;--space-8:2rem;--space-10:2.5rem;
+}
+:root[data-theme="dark"]{
+  --sidebar-bg:linear-gradient(180deg,#0b1420 0%,#122033 100%);
+  --sidebar-text:#e8eef5; --sidebar-muted:#9fb0c3; --sidebar-hover:rgba(255,255,255,.07);
+  --sidebar-border:rgba(255,255,255,.12);
+}
+.app-header{background:var(--sidebar-bg);color:var(--sidebar-text);border-inline-end:1px solid var(--sidebar-border)}
+.app-title{color:var(--sidebar-text)} .app-description{color:var(--sidebar-muted)}
+.brand-mark{background:var(--color-bg-primary)}
+.nav_button{color:var(--sidebar-text)} .nav_button:hover{background:var(--sidebar-hover);color:var(--sidebar-text);transform:none}
+.nav_button:disabled:hover{color:var(--sidebar-muted)}
+.nav-group-label,.nav-group-header{color:var(--sidebar-muted)}
+.nav-group-header:hover{color:var(--sidebar-text);background:var(--sidebar-hover)}
+.nav_icon{color:inherit}
+.search-trigger,.theme-toggle{border-color:var(--sidebar-border);color:var(--sidebar-text);background:transparent}
+.theme-toggle:hover{background:var(--sidebar-hover)}
+.nav_logout{color:var(--sidebar-text)!important;border-color:var(--sidebar-border)!important}
+.nav_logout:hover{color:var(--sidebar-text)!important;background:var(--sidebar-hover)!important;transform:none}
+.sidebar_toggle{background:transparent;border-color:var(--sidebar-border);color:var(--sidebar-muted)}
+.sidebar_toggle:hover{background:var(--sidebar-hover);color:var(--sidebar-text);border-color:var(--sidebar-border)}
+.language-btn,.language-switcher{color:var(--sidebar-text)}
+.kbd{border-color:var(--sidebar-border)}
+/* Collapsed rail: centered icons, no clipped labels/badges/tools */
+.app.sidebar-collapsed{grid-template-columns:80px minmax(0,1fr)}
+.app.sidebar-collapsed .app-header{padding:20px 12px;align-items:center}
+.app.sidebar-collapsed .brand-block{align-items:center;width:100%}
+.app.sidebar-collapsed .health-pill{justify-content:center;padding:6px!important}
+.app.sidebar-collapsed .health-pill span:last-child{display:none}
+.app.sidebar-collapsed .nav_tabs{width:100%}
+.app.sidebar-collapsed .nav-group{margin-bottom:14px}
+.app.sidebar-collapsed .nav_button{justify-content:center;padding:12px 8px;gap:0;min-height:48px}
+.app.sidebar-collapsed .nav_icon{width:22px;height:22px}
+.app.sidebar-collapsed .nav_badge{position:absolute;top:4px;inset-inline-end:4px;min-width:18px;text-align:center;padding:1px 5px}
+.app.sidebar-collapsed .sidebar-tools{flex-direction:column;gap:10px;align-items:center}
+.app.sidebar-collapsed .nav_logout{justify-content:center;padding:12px 8px}
+.app.sidebar-collapsed .search-trigger{justify-content:center}
+/* Generous spacing everywhere */
+.app-content{padding:40px 44px 32px}
+.section-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}
+.section>h2{margin-bottom:24px}
+.card,.company-card,.provider-card,.employee-card,.task-card,.tool-card{padding:26px}
+.companies-list,.providers-list,.employees-list,.tasks-list,.approvals-list,.skills-list,.tools-list,.memory-list,.boards-list,.card-grid{gap:22px}
+[class*="-actions"],.modal-actions,.header-actions,.toolbar-group,.chip-row,.board-tabs,.office-header-actions{
+  display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.company-actions,.provider-actions,.employee-actions,.task-actions{margin-top:18px}
+.btn{min-height:44px;padding:11px 20px;gap:10px;line-height:1.45}
+.btn:hover{transform:none}
+form.card{display:grid;gap:18px;align-content:start}
+form.card h3{margin-bottom:2px}
+.form{display:grid;gap:20px}
+.form-group{display:grid;gap:9px}
+fieldset.form-group{gap:12px}
+fieldset.form-group label{display:flex;gap:10px;align-items:center;line-height:1.7}
+input[type="checkbox"],input[type="radio"]{width:18px;height:18px;min-height:18px;flex:none;accent-color:var(--amber-dark)}
+.summary-strip{gap:12px;margin-bottom:24px}
+.presence-strip{padding:16px 20px;margin-bottom:28px}
+.presence-list{gap:14px;padding-top:14px}
+.stat-grid{gap:20px}
+.activity-feed{gap:14px}.activity-feed li{padding:16px 18px;gap:14px}
+.onboarding{padding:28px;margin-bottom:28px}
+.drawer{padding:30px}.detail-list{gap:16px;margin:24px 0}
+.modal-card{padding:34px}.modal-actions{margin-top:28px}
+.empty-state{padding:52px 28px;background:var(--color-bg-primary);border-color:var(--color-border)}
+/* Theme-true surfaces (team members table, inputs, palette, office chrome) */
+.members-table,table{background:var(--color-bg-primary);color:var(--color-text-primary)}
+.members-table th,table th{background:var(--color-bg-secondary);color:var(--color-text-secondary);text-align:start!important}
+.members-table td,table td{text-align:start!important;padding:16px 18px}
+.form-group input,.form-group textarea,.form-group select,
+input[type="text"],input[type="email"],input[type="password"],input[type="number"],input[type="time"],input[type="url"],select,textarea{
+  background:var(--color-bg-primary);color:var(--color-text-primary)}
+.palette{background:var(--color-bg-primary);color:var(--color-text-primary)}
+.palette input{background:var(--color-bg-primary);color:var(--color-text-primary);border-bottom-color:var(--color-border)}
+.palette-item{color:var(--color-text-primary);padding:13px 14px;gap:12px}
+.palette-item.active{background:var(--color-bg-secondary)}
+.palette-footer{border-top-color:var(--color-border);color:var(--color-text-secondary)}
+.office-toolbar,.sidebar-section{background:var(--color-bg-primary);color:var(--color-text-primary)}
+.invite-card{background:var(--color-bg-secondary)!important;border-color:var(--color-border)!important;color:var(--color-text-primary)}
+:root[data-theme="dark"] .btn.btn-secondary:hover{background:#22344d}
+:root[data-theme="dark"] .status-completed,:root[data-theme="dark"] .status-healthy{background:rgba(29,157,99,.18);color:#6ee7a8}
+:root[data-theme="dark"] .status-failed,:root[data-theme="dark"] .status-error{background:rgba(214,69,69,.18);color:#fca5a5}
+:root[data-theme="dark"] .status-queued,:root[data-theme="dark"] .status-warning,:root[data-theme="dark"] .status-created{background:rgba(217,138,22,.18);color:#f5c66b}
+:root[data-theme="dark"] .status-running,:root[data-theme="dark"] .status-loading,:root[data-theme="dark"] .status-admin{background:rgba(34,211,238,.16);color:#67e8f9}
+:root[data-theme="dark"] .error-message{background:rgba(214,69,69,.12);border-color:rgba(214,69,69,.4)}
+/* Notifications: fixed panel escapes clipped sidebar, text wraps fully */
+.notif-panel{position:fixed;top:118px;inset-inline-start:272px;width:min(380px,calc(100vw - 32px));max-width:none;
+  padding:22px;z-index:400;max-height:min(70vh,560px);overflow:auto}
+.app.sidebar-collapsed .notif-panel{inset-inline-start:96px}
+.notif-panel h4{margin-bottom:14px;font-size:1.05rem}
+.notif-panel ul{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:12px;line-height:1.75}
+.notif-panel li{background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:12px;
+  padding:14px 16px;overflow-wrap:anywhere;white-space:normal}
+.notif-panel .btn{width:100%}
+/* Memory page: same system as every other section */
+.memory-toolbar{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:24px}
+.memory-toolbar>input{flex:1 1 260px;width:auto}
+.memory-toolbar>select{flex:0 1 220px;width:auto}
+.memory-check{display:flex;gap:10px;align-items:center;line-height:1.6}
+.memory-form{margin-bottom:28px}
+.memory-form-grid{display:grid;gap:16px}
+.memory-form-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.memory-form-row>select{flex:0 1 220px;width:auto}
+.memory-grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.memory-card{display:grid;gap:14px;align-content:start}
+.memory-card-head{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.memory-card-head strong{font-size:1.05rem;margin-inline-end:auto}
+.memory-card p{line-height:1.85;overflow-wrap:anywhere}
+.memory-card-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:4px}
+.status-badge{background:var(--color-bg-secondary);color:var(--color-text-secondary);border:1px solid var(--color-border)}
+/* Projects */
+.projects-toolbar{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:24px}
+.projects-toolbar>input{flex:1 1 260px;width:auto}
+.projects-toolbar>select{flex:0 1 220px;width:auto}
+.project-form{margin-bottom:28px}
+.project-grid{display:grid;gap:22px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.project-card{display:grid;gap:14px;align-content:start}
+.project-card-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.project-folder{font-family:ui-monospace,monospace;font-size:.85rem;background:var(--color-bg-secondary);
+  border:1px solid var(--color-border);border-radius:10px;padding:10px 14px;overflow-wrap:anywhere;direction:ltr;text-align:left}
+.project-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+@media (max-width:860px){
+  .app-content{padding:24px 16px}
+  .notif-panel{inset-inline:12px;top:76px;width:auto}
+  .memory-grid,.project-grid{grid-template-columns:1fr}
+  .card{padding:22px}
+}
+:root{--spacing-xs:.75rem;--spacing-sm:1.125rem;--spacing-md:1.75rem;--spacing-lg:2.25rem}
+
+/* ============================================================
+   OFFICE ONLY (2026-12-25): theme-aware surfaces + toolbar spacing.
+   Everything below is scoped to the office page. The 2D floorplan
+   palette lives in --office-* variables so the canvas, walls, desks
+   and window band follow the app theme instead of staying bright
+   daylight white in dark mode. User-picked floor/wall/desk colours
+   still override these defaults (handled in OfficeSection).
+   ============================================================ */
+.office-section{
+  --office-floor:#ecd9b8; --office-floor-alt:#e6d0a9; --office-floor-line:#c9a876;
+  --office-grid:#b99b6b; --office-room:#ffffff; --office-wall:#c3d0de;
+  --office-wall-edge:#64748b; --office-wall-highlight:#ffffff;
+  --office-desk:#ffffff; --office-desk-edge:#d6c3a3; --office-pill:#ffffff;
+  --office-surface:#ffffff; --office-zone-inner:#ffffff;
+  --office-sky-1:#7dd3fc; --office-sky-2:#bae6fd; --office-sky-3:#fef9c3;
+  --office-window-frame:#ffffff; --office-building:#bcd7f2; --office-sun:#fde68a;
+  color:var(--color-text-primary);
+}
+:root[data-theme="dark"] .office-section{
+  --office-floor:#22314a; --office-floor-alt:#1d2a40; --office-floor-line:#31445f;
+  --office-grid:#3b5170; --office-room:#2a3a52; --office-wall:#41597a;
+  --office-wall-edge:#7d97b8; --office-wall-highlight:#5b7699;
+  --office-desk:#2b3d59; --office-desk-edge:#46597a; --office-pill:#1b2a3f;
+  --office-surface:#24344d; --office-zone-inner:#9db8d8;
+  --office-sky-1:#0b1e3a; --office-sky-2:#14304f; --office-sky-3:#1d3a52;
+  --office-window-frame:#33465f; --office-building:#1c3049; --office-sun:#e8eef6;
+}
+/* Chrome surfaces follow the theme (were hardcoded white) */
+.office-section .office-toolbar,
+.office-section .sidebar-section{
+  background:var(--color-bg-primary); color:var(--color-text-primary);
+  border:1px solid var(--color-border);
+}
+.office-section .office-canvas-container{
+  background:linear-gradient(180deg,var(--office-sky-2) 0,var(--office-sky-3) 90px,var(--office-floor) 240px,var(--office-floor-alt) 100%);
+  border:1px solid var(--color-border);
+  box-shadow:var(--shadow-card);
+}
+.office-section .office-3d-container{
+  background:linear-gradient(180deg,var(--office-sky-2) 0%,var(--office-sky-3) 55%,var(--office-floor) 100%);
+  border:1px solid var(--color-border);
+}
+.office-section .office-3d-overlay{
+  background:var(--color-bg-primary); color:var(--color-text-primary);
+  border:1px solid var(--color-border);
+}
+.office-section .office-legend-chip{
+  background:var(--color-bg-primary); color:var(--color-text-primary);
+  border:1px solid var(--color-border);
+}
+.office-section .empty-state,
+.office-section .unassigned-item,
+.office-section .detected-room-card{
+  background:var(--color-bg-secondary); color:var(--color-text-primary);
+  border-color:var(--color-border);
+}
+.office-section .office-build-rooms,
+.office-section .saved-indicator{color:var(--color-success)}
+/* Toolbar button spacing: roomy gaps inside groups, clear separation
+   between groups, buttons wrap instead of crowding/overflowing. */
+.office-section .office-toolbar{gap:18px 24px;align-items:flex-start}
+.office-section .office-header-actions{gap:12px}
+.office-section .toolbar-group{
+  display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-width:0;
+}
+.office-section .office-tools{gap:10px 12px}
+.office-section .office-tools-label{margin-inline-end:6px}
+.office-section .office-toolbar .btn{
+  min-height:44px;padding:10px 16px;white-space:nowrap;
+}
+.office-section .office-size-controls{gap:10px 12px}
+.office-section .office-theme-controls{gap:10px 16px}
+.office-section .zoom-display{min-width:52px;text-align:center}
+@media (max-width:640px){
+  .office-section .office-toolbar{gap:14px}
+  .office-section .office-toolbar .btn{padding:10px 12px}
+}
+.app-header{position:sticky;z-index:60}
+.notif-panel{z-index:1000}
+.app.sidebar-collapsed .language-btn{width:44px;height:44px;padding:0;justify-content:center}
+.app.sidebar-collapsed .health-pill{width:44px}
+
+/* Audit 2026-12-25: global-search label must not truncate in sidebar */
+.search-trigger{gap:8px}
+.search-trigger .nav_label{flex:1 1 auto;min-width:0}
+.search-trigger .kbd{flex:none;font-size:.68rem;padding:2px 5px}

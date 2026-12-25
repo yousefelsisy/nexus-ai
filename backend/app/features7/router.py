@@ -47,7 +47,7 @@ from app.models.employee import Employee
 from app.models.membership import CompanyMembership
 from app.models.skill import Skill
 from app.models.task import Task, TaskStatus
-from app.skills.service import parse_skill_md, slugify
+from app.skills.service import github_raw_candidates, parse_skill_md, slugify
 from app.skills.vetting import vet_skill
 
 logger = structlog.get_logger()
@@ -151,30 +151,30 @@ def _deterministic_turn(employee: Employee, meeting: Meeting) -> str:
     agenda = (meeting.agenda or meeting.title).strip()
     if any(k in role for k in ("market", "تسويق", "content", "محتوى")):
         angle = (
-            "من ناحية التسويق: الأولوية لرسالة واحدة واضحة للعميل مع السعر والشحن والدفع عند الاستلام، "
-            "ونقيس النتيجة بعدد الرسائل والطلبات المؤكدة لا بالمشاهدات فقط"
+            "From a marketing view: the priority is one clear customer message with price, shipping and cash on delivery stated, "
+            "and we measure results by messages and confirmed orders, not views alone"
         )
     elif any(k in role for k in ("sales", "مبيعات", "support", "دعم", "customer", "عملاء")):
         angle = (
-            "من ناحية المبيعات والدعم: لازم نجمع اسم العميل وعنوانه ورقمه والمقاس قبل تأكيد أي طلب، "
-            "ونرد بسرعة وبأدب حتى مع العميل الصعب، من غير وعود بخصم غير معتمد"
+            "From a sales and support view: collect the customer name, address, phone and size before confirming any order, "
+            "reply quickly and politely even to difficult customers, and never promise an unapproved discount"
         )
     elif any(k in role for k in ("financ", "budget", "مال", "حساب")):
         angle = (
-            "من ناحية التكلفة: أي خطوة لازم يكون لها سقف صرف واضح ونراجع العائد قبل ما نكررها، "
-            "والبدائل المجانية تتجرب الأول"
+            "From a cost view: every step needs a clear spending cap, we review the return before repeating it, "
+            "and free alternatives get tried first"
         )
     elif any(k in role for k in ("ceo", "manager", "lead", "مدير", "رئيس")):
         angle = (
-            "كمسؤول عن القرار: هنختار خطوة واحدة قابلة للقياس هذا الأسبوع، "
-            "وكل مهمة لها صاحب وموعد مراجعة، وأي صرف أو توظيف يحتاج موافقة صريحة"
+            "As the decision owner: we pick one measurable step this week, "
+            "every task gets an owner and a review date, and any spending or hiring needs explicit approval"
         )
     else:
         angle = (
-            "من ناحية التنفيذ: نقسم الموضوع لخطوات صغيرة قابلة للتحقق، "
-            "ونوثق ما تم فعلا بدل الافتراضات، ونرفع أي عائق فورا"
+            "From an execution view: split the work into small verifiable steps, "
+            "document what actually happened instead of assumptions, and raise blockers immediately"
         )
-    return f"بخصوص «{agenda}»: {angle}. أقترح أن نبدأ بأصغر خطوة تثبت النتيجة ثم نوسع بناء على الأرقام."
+    return f"On {agenda}: {angle}. I suggest starting with the smallest step that proves the result, then scaling based on the numbers."
 
 
 async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: list[dict]) -> str | None:
@@ -197,10 +197,10 @@ async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: l
         adapter = OpenAIAdapter(OpenAIConfig(base_url=provider.base_url, secret_ref=None, timeout=30.0))
         context = "\n".join(f"{t.get('speaker_name', '?')}: {t.get('content', '')}" for t in prior[-6:])
         prompt = (
-            "اجتماع: " + meeting.title + "\n" + "الأجندة: " + meeting.agenda + "\n"
-            + (("ما قيل حتى الآن:\n" + context) if context else "") + "\n"
-            "شارك برأي عملي محدد في فقرة قصيرة واحدة من منظور دورك، مع اقتراح خطوة قابلة للتنفيذ. "
-            "لا تدّعِ أنك نفذت شيئا خارج الاجتماع."
+            "Meeting: " + meeting.title + "\n" + "Agenda: " + meeting.agenda + "\n"
+            + (("Said so far:\n" + context) if context else "") + "\n"
+            "Share one specific, practical opinion in a short paragraph from your role perspective, with an actionable step. "
+            "Do not claim you executed anything outside the meeting."
         )
         completion = await asyncio.wait_for(
             adapter.chat_completion(
@@ -284,15 +284,15 @@ async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get
             )
         agenda = (meeting.agenda or meeting.title).strip()
         decisions = [
-            f"البدء بخطوة صغيرة قابلة للقياس بخصوص «{agenda}» ومراجعة نتيجتها قبل التوسع.",
-            "لا صرف ولا توظيف ولا إرسال خارجي إلا بموافقة صريحة من صاحب الشركة.",
+            f"Start with a small measurable step on {agenda} and review its result before scaling.",
+            "No spending, hiring or external sending without explicit approval from the company owner.",
         ]
         action_items = [
             {
-                "title": f"[{meeting.title}] خطوة {employee.role}: {agenda}"[:255],
+                "title": f"[{meeting.title}] {employee.role} step: {agenda}"[:255],
                 "prompt": (
-                    f"نفّذ الخطوة المتفق عليها في اجتماع «{meeting.title}» بخصوص: {agenda}. "
-                    f"من منظور دورك ({employee.role}) قدّم نتيجة عملية موثقة، واذكر أي عائق أو تكلفة قبل أي صرف."
+                    f"Execute the step agreed in the {meeting.title} meeting about: {agenda}. "
+                    f"From your role ({employee.role}), deliver a documented practical result and name any blocker or cost before any spending."
                 ),
                 "employee_id": employee.id,
                 "status": "proposed",
@@ -334,9 +334,9 @@ async def intervene_meeting(
             source = "provider" if text else "deterministic"
             if not text:
                 text = (
-                    f"وصلت ملاحظتك: «{body.message.strip()}». "
+                    f"Got your note: {body.message.strip()}. "
                     + _deterministic_turn(responder, meeting)
-                    + " هنعدّل الخطة على هذا الأساس ونعرض النتيجة قبل أي تنفيذ خارجي."
+                    + " We will adjust the plan on this basis and show the result before any external execution."
                 )
             transcript.append(
                 {
@@ -655,9 +655,9 @@ async def morning_report(company_id: str, user: User = Depends(get_current_user)
             )
         ).scalar() or 0
         summary = (
-            f"آخر ٢٤ ساعة: {len(done)} مهمة اكتملت من أصل {len(tasks)}، "
-            f"{pending_approvals} موافقة معلقة، التكلفة ${cost:.4f}، "
-            f"{len(active_employee_ids)} موظف اشتغل على مهام ({employees_active} موظف نشط إجمالا)."
+            f"Last 24 hours: {len(done)} of {len(tasks)} tasks completed, "
+            f"{pending_approvals} pending approvals, cost ${cost:.4f}, "
+            f"{len(active_employee_ids)} employees worked on tasks ({employees_active} active employees total)."
         )
         return {
             "company_id": company_id,
@@ -708,42 +708,42 @@ SKILL_CATALOG = [
 EMPLOYEE_TEMPLATES = [
     {
         "id": "marketing-copywriter",
-        "name": "مسوّق محتوى",
+        "name": "Marketing Copywriter",
         "role": "Marketing Copywriter",
         "rank": "member",
-        "system_prompt": "اكتب محتوى تسويقيا واضحا وصادقا: السعر والشحن والدفع عند الاستلام مذكورون بوضوح، بدون مبالغة أو وعود غير مؤكدة. أي نشر أو صرف يحتاج موافقة صريحة.",
-        "description": "Arabic marketing copy with clear price/shipping/COD.",
+        "system_prompt": "Write clear, honest marketing copy: state price, shipping and cash on delivery clearly, with no exaggeration or unconfirmed promises. Any publishing or spending needs explicit approval.",
+        "description": "Marketing copy with clear price/shipping/COD.",
     },
     {
         "id": "sales-support",
-        "name": "مبيعات ودعم عملاء",
+        "name": "Sales & Customer Support",
         "role": "Sales & Customer Support",
         "rank": "member",
-        "system_prompt": "كن مهذبا وصبورا مع العملاء حتى الصعب منهم. اجمع الاسم والعنوان ورقم الهاتف والمقاس قبل تأكيد أي طلب، ولا تعد بخصم غير معتمد، ولا ترسل لأي عميل بدون موافقة صريحة.",
+        "system_prompt": "Be polite and patient with customers, even difficult ones. Collect name, address, phone and size before confirming any order, never promise an unapproved discount, and never message a customer without explicit approval.",
         "description": "Polite COD order-taking and support.",
     },
     {
         "id": "research-analyst",
-        "name": "باحث ومحلل",
+        "name": "Research Analyst",
         "role": "Research Analyst",
         "rank": "senior",
-        "system_prompt": "ابحث في مصادر موثوقة أولا، لا تخترع أرقاما، اذكر المصدر مع كل معلومة مهمة، وفرّق بين المؤكد وغير المؤكد.",
+        "system_prompt": "Search trusted sources first, never invent numbers, cite the source for every important fact, and separate confirmed facts from uncertain ones.",
         "description": "Sourced research and summaries.",
     },
     {
         "id": "code-reviewer",
-        "name": "مراجع كود",
+        "name": "Code Reviewer",
         "role": "Code Reviewer",
         "rank": "senior",
-        "system_prompt": "راجع الكود: صحة المنطق، حالات الحواف، الأمان والصلاحيات، الأداء، والاختبارات الناقصة. اذكر الملف والسطر واقترح إصلاحا محددا.",
+        "system_prompt": "Review code for logic correctness, edge cases, security and permissions, performance, and missing tests. Name the file and line and suggest a specific fix.",
         "description": "Code review for correctness/security/tests.",
     },
     {
         "id": "operations-coordinator",
-        "name": "منسق عمليات",
+        "name": "Operations Coordinator",
         "role": "Operations Coordinator",
         "rank": "team_lead",
-        "system_prompt": "نسّق المهام اليومية: أولويات واضحة، صاحب لكل مهمة، متابعة للموافقات المعلقة، وتقرير صباحي مختصر بالأرقام. لا توظيف ولا صرف بدون موافقة صريحة.",
+        "system_prompt": "Coordinate daily tasks: clear priorities, an owner for every task, follow-up on pending approvals, and a short morning report with numbers. No hiring or spending without explicit approval.",
         "description": "Daily coordination and morning reporting.",
     },
 ]
@@ -795,25 +795,32 @@ async def marketplace_install_skill(
     url = body.url.strip()
     if not (url.startswith("https://github.com/") or url.startswith("https://raw.githubusercontent.com/")):
         raise ValidationError("Only github.com / raw.githubusercontent.com URLs allowed")
-    raw = url.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
-    if not raw.lower().endswith("skill.md"):
-        raw = raw.rstrip("/") + "/SKILL.md"
+    candidates = github_raw_candidates(url)
+    if not candidates:
+        raise ValidationError("Only github.com / raw.githubusercontent.com URLs allowed")
+    fetched_text = None
+    last_status = None
     try:
-        async with (
-            httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as client,
-            client.stream("GET", raw) as response,
-    ):
-            if response.status_code != 200:
-                raise ValidationError(f"Could not fetch SKILL.md ({response.status_code})")
-            chunks, total = [], 0
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > 1_000_000:
-                    raise ValidationError("SKILL.md too large (max 1MB)")
-                chunks.append(chunk)
-            fetched_text = b"".join(chunks).decode("utf-8", "replace")
+        async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as client:
+            for raw in candidates:
+                async with client.stream("GET", raw) as response:
+                    last_status = response.status_code
+                    if response.status_code != 200:
+                        continue
+                    chunks, total = [], 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > 1_000_000:
+                            raise ValidationError("SKILL.md too large (max 1MB)")
+                        chunks.append(chunk)
+                    fetched_text = b"".join(chunks).decode("utf-8", "replace")
+                    break
     except httpx.HTTPError as exc:
         raise ValidationError(f"Could not fetch SKILL.md: {exc}") from None
+    if fetched_text is None:
+        raise ValidationError(
+            f"Could not fetch SKILL.md ({last_status}); paste a direct SKILL.md or folder URL"
+        )
     slug, display, desc, instructions = parse_skill_md(fetched_text)
     report = vet_skill(" ".join([display or "", desc or "", instructions or ""]))
     if report["status"] == "blocked":
@@ -1058,17 +1065,17 @@ async def get_visual_memory_image(company_id: str, memory_id: str, user: User = 
 # keys), and nothing is published, sent or spent by creating it.
 
 RETAIL_COD_DEPARTMENTS = [
-    ("Marketing", "تسويق", "Organic content and product presentation; price, shipping and COD stated clearly."),
-    ("Sales", "مبيعات", "Order taking: name, address, phone and size/variant confirmed before any order."),
-    ("Support", "دعم", "Polite, patient customer support; no unapproved discounts or promises."),
+    ("Marketing", "Organic content and product presentation; price, shipping and COD stated clearly."),
+    ("Sales", "Order taking: name, address, phone and size/variant confirmed before any order."),
+    ("Support", "Polite, patient customer support; no unapproved discounts or promises."),
 ]
 RETAIL_COD_EMPLOYEES = [
-    ("مسوّق محتوى", "Marketing Copywriter", "Marketing",
-     "اكتب محتوى تسويقيا صادقا وواضحا لمنتجات تباع بالدفع عند الاستلام: السعر والشحن واضحان، بدون مبالغة. لا نشر ولا صرف بدون موافقة صريحة."),
-    ("مسؤول مبيعات", "Sales Representative", "Sales",
-     "اجمع اسم العميل وعنوانه ورقم هاتفه والمقاس أو النوع قبل تأكيد أي طلب دفع عند الاستلام. لا خصومات غير معتمدة، ولا إرسال لعميل بدون موافقة صريحة."),
-    ("مسؤول دعم", "Customer Support", "Support",
-     "رد على العملاء بأدب وصبر حتى مع العميل الصعب، تابع حالة الطلبات، وارفع أي مشكلة لصاحب الشركة بدل الوعود غير المؤكدة."),
+    ("Marketing Copywriter", "Marketing Copywriter", "Marketing",
+     "Write honest, clear marketing copy for cash-on-delivery products: price and shipping stated clearly, no exaggeration. No publishing or spending without explicit approval."),
+    ("Sales Representative", "Sales Representative", "Sales",
+     "Collect the customer name, address, phone and size/variant before confirming any cash-on-delivery order. No unapproved discounts, and never message a customer without explicit approval."),
+    ("Customer Support", "Customer Support", "Support",
+     "Reply to customers politely and patiently, even difficult ones, follow up on order status, and escalate problems to the company owner instead of making unconfirmed promises."),
 ]
 
 
@@ -1109,7 +1116,7 @@ async def create_retail_cod_company(
             )
         )
         departments: dict[str, Department] = {}
-        for dept_name, _ar, description in RETAIL_COD_DEPARTMENTS:
+        for dept_name, description in RETAIL_COD_DEPARTMENTS:
             dept = Department(company_id=company.id, name=dept_name, description=description)
             session.add(dept)
             departments[dept_name] = dept
@@ -1291,8 +1298,8 @@ async def test_notification(company_id: str, user: User = Depends(get_current_us
             company_id=company_id,
             user_id=user.id,
             kind="test",
-            title="إشعار تجريبي",
-            body="الإشعارات داخل التطبيق تعمل. لا يتم إرسال أي شيء خارجيا.",
+            title="Test notification",
+            body="In-app notifications work. Nothing is sent externally.",
         )
         await session.commit()
         await session.refresh(note)
@@ -1376,12 +1383,12 @@ async def create_simulation(company_id: str, body: SimulationCreate, user: User 
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
         results = sorted((_score_option(o) for o in body.options), key=lambda r: r["score"], reverse=True)
         best = results[0]
-        _lvl = {"low": "منخفضة", "medium": "متوسطة", "high": "عالية"}
+        _lvl = {"low": "low", "medium": "medium", "high": "high"}
         recommendation = (
-            f"الخيار الأفضل تقديريا: «{best['name']}» (نتيجة {best['score']}/100، "
-            f"مخاطر {_lvl[best['risk_level']]}، تكلفة {_lvl[best['cost_level']]}، "
-            f"أثر {_lvl[best['impact_level']]}). "
-            "هذه محاكاة فقط ولم يتم تنفيذ أي شيء؛ التنفيذ يحتاج قرارا وموافقة صريحة."
+            f"Best estimated option: {best['name']} (score {best['score']}/100, "
+            f"risk {_lvl[best['risk_level']]}, cost {_lvl[best['cost_level']]}, "
+            f"impact {_lvl[best['impact_level']]}). "
+            "This is a simulation only; nothing was executed. Execution needs an explicit decision and approval."
         )
         sim = Simulation(
             company_id=company_id,

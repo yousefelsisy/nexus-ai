@@ -62,7 +62,7 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
                     "id": a.id,
                     "company_id": a.company_id,
                     "company": companies.get(a.company_id),
-                    "title": "موافقة مطلوبة",
+                    "title": "Approval required",
                     "detail": a.reason or a.approval_type,
                     "from": emps.get(a.requested_by, a.requested_by),
                     "created_at": a.requested_at.isoformat() if a.requested_at else None,
@@ -84,7 +84,7 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
                     "id": p.id,
                     "company_id": p.company_id,
                     "company": companies.get(p.company_id),
-                    "title": f"اقتراح: {p.action}",
+                    "title": f"Proposal: {p.action}",
                     "detail": p.payload[:300],
                     "from": emps.get(p.from_employee_id),
                     "reviewer": emps.get(p.current_reviewer_employee_id),
@@ -110,7 +110,7 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
                     "id": h.id,
                     "company_id": h.company_id,
                     "company": companies.get(h.company_id),
-                    "title": f"توظيف: {h.title}",
+                    "title": f"Hiring: {h.title}",
                     "detail": (h.justification or h.role_needed or "")[:300],
                     "from": emps.get(h.requested_by_employee_id),
                     "status": h.status,
@@ -136,7 +136,7 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
                     "id": t.id,
                     "company_id": t.company_id,
                     "company": companies.get(t.company_id),
-                    "title": f"مهمة متوقفة: {t.title}",
+                    "title": f"Blocked task: {t.title}",
                     "detail": (t.error or t.prompt or "")[:300],
                     "from": emps.get(t.employee_id),
                     "status": t.status,
@@ -174,7 +174,7 @@ async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
             if not t or t.company_id != body.company_id:
                 raise ValidationError("Task not found")
             if body.note:
-                t.prompt = (t.prompt or "") + f"\n\nرد المدير: {body.note}"
+                t.prompt = (t.prompt or "") + f"\n\nManager reply: {body.note}"
             t.status = TaskStatus.QUEUED.value
             t.error = None
             await session.commit()

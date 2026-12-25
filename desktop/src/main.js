@@ -184,16 +184,16 @@ function createTray() {
   tray = new Tray(icon.resize({ width: 16, height: 16 }));
 
   const rebuildMenu = () => Menu.buildFromTemplate([
-    { label: 'فتح NEXUS AI', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },
-    { label: backendProcess ? `يعمل في الخلفية (منفذ ${backendPort})` : 'الخادم متوقف', enabled: false },
-    { label: 'Pair a phone / ربط هاتف', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); mainWindow.loadURL(`http://127.0.0.1:${backendPort}/?view=pair`); } } },
+    { label: 'Open NEXUS AI', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },
+    { label: backendProcess ? `Running in background (port ${backendPort})` : 'Backend stopped', enabled: false },
+    { label: 'Pair a phone', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); mainWindow.loadURL(`http://127.0.0.1:${backendPort}/?view=pair`); } } },
     { type: 'separator' },
-    { label: 'الإغلاق يصغّر للتراي ويكمل الشغل', type: 'checkbox', checked: settings.closeToTray,
+    { label: 'Close to tray and keep working', type: 'checkbox', checked: settings.closeToTray,
       click: (i) => { settings.closeToTray = i.checked; saveSettings(); } },
-    { label: 'التشغيل مع بدء النظام', type: 'checkbox', checked: settings.startOnLogin,
+    { label: 'Start on login', type: 'checkbox', checked: settings.startOnLogin,
       click: (i) => { settings.startOnLogin = i.checked; saveSettings(); } },
     { type: 'separator' },
-    { label: 'إنهاء NEXUS AI نهائيًا', click: () => { isQuitting = true; app.quit(); } }
+    { label: 'Quit NEXUS AI', click: () => { isQuitting = true; app.quit(); } }
   ]);
   const contextMenu = rebuildMenu();
 

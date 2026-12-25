@@ -432,7 +432,7 @@ describe('OfficeSection', () => {
     expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
   })
 
-  it('office size presets and custom size persist; shrinking clamps to content', async () => {
+  it('office size presets and custom size persist; shrinking is exact, huge sizes allowed', async () => {
     routeFetch({
       'GET /office/company-1/with-presence': layoutWithPresence(),
       'GET /employees': [employee()],
@@ -450,12 +450,12 @@ describe('OfficeSection', () => {
     fireEvent.click(screen.getByTestId('office-custom-apply'))
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('50×30')
 
-    // Shrinking below placed content clamps instead of clipping items
-    // (content spans 24 wide, so 16 clamps back up to 24)
+    // Shrinking below placed content is exact (unrestricted): items are
+    // kept and the canvas still covers them, nothing is clamped back
     fireEvent.change(screen.getByTestId('office-custom-width'), { target: { value: '16' } })
     fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '12' } })
     fireEvent.click(screen.getByTestId('office-custom-apply'))
-    expect(screen.getByTestId('office-size-current')).toHaveTextContent('24×12')
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('16×12')
     fireEvent.click(document.querySelector('[data-office-preset="24x16"]')!)
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('24×16')
 
@@ -554,5 +554,210 @@ describe('bright office visuals (helpers)', () => {
   it('pointAlongPath interpolates waypoints', () => {
     const pt = officeHelpers.pointAlongPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], 0.75)
     expect(pt.x).toBeCloseTo(10); expect(pt.y).toBeCloseTo(5)
+  })
+})
+
+describe('wall building helpers (snap / join / merge / render)', () => {
+  const H = { id: 'h', x: 7, y: 1, w: 6, h: 1 }
+  it('segmentsJoin: corner, T and end-to-end join; gaps/parallel/overlap do not', () => {
+    expect(officeHelpers.segmentsJoin(H, { id: 'v', x: 12, y: 2, w: 1, h: 4 })).toBe(true) // corner
+    expect(officeHelpers.segmentsJoin(H, { id: 'v', x: 9, y: 2, w: 1, h: 4 })).toBe(true) // T
+    expect(officeHelpers.segmentsJoin(H, { id: 'h2', x: 13, y: 1, w: 4, h: 1 })).toBe(true) // end-to-end
+    expect(officeHelpers.segmentsJoin(H, { id: 'v', x: 12, y: 3, w: 1, h: 4 })).toBe(false) // 1-cell gap
+    expect(officeHelpers.segmentsJoin(H, { id: 'h2', x: 7, y: 2, w: 6, h: 1 })).toBe(false) // parallel
+    expect(officeHelpers.segmentsJoin(H, { id: 'v', x: 9, y: 0, w: 1, h: 4 })).toBe(false) // crossing overlap
+  })
+  it('snapSegmentPlacement closes a 1-cell corner gap and corner overlap', () => {
+    const gap = officeHelpers.snapSegmentPlacement({ id: 'n', x: 12, y: 3, w: 1, h: 6 }, [H])
+    expect(gap).toMatchObject({ x: 12, y: 2 })
+    const overlap = officeHelpers.snapSegmentPlacement({ id: 'n', x: 12, y: 1, w: 1, h: 6 }, [H])
+    expect(overlap).toMatchObject({ x: 12, y: 2 })
+  })
+  it('snapSegmentPlacement aligns collinear and end-to-end, leaves crossings alone', () => {
+    const collinear = officeHelpers.snapSegmentPlacement(
+      { id: 'n', x: 14, y: 1, w: 6, h: 1 }, [H])
+    expect(collinear).toMatchObject({ x: 13, y: 1 })
+    const aligned = officeHelpers.snapSegmentPlacement(
+      { id: 'n', x: 13, y: 8, w: 1, h: 4 }, [{ id: 'v', x: 12, y: 2, w: 1, h: 6 }])
+    expect(aligned).toMatchObject({ x: 12, y: 8 })
+    const crossing = officeHelpers.snapSegmentPlacement({ id: 'n', x: 9, y: 0, w: 1, h: 6 }, [H])
+    expect(crossing).toMatchObject({ x: 9, y: 0 })
+    const far = officeHelpers.snapSegmentPlacement({ id: 'n', x: 20, y: 10, w: 1, h: 6 }, [H])
+    expect(far).toMatchObject({ x: 20, y: 10 })
+  })
+  it('mergeCollinearWalls joins adjacent/overlapping, keeps real gaps and doors apart', () => {
+    const merged = officeHelpers.mergeCollinearWalls([
+      { id: 'a', x: 7, y: 1, w: 6, h: 1 },
+      { id: 'b', x: 13, y: 1, w: 4, h: 1 },
+      { id: 'c', x: 20, y: 1, w: 3, h: 1 },
+    ], 'b')
+    expect(merged).toHaveLength(2)
+    expect(merged[0]).toMatchObject({ id: 'b', x: 7, w: 10 })
+    const overlap = officeHelpers.mergeCollinearWalls([
+      { id: 'a', x: 7, y: 1, w: 6, h: 1 }, { id: 'b', x: 10, y: 1, w: 6, h: 1 }])
+    expect(overlap).toEqual([{ id: 'a', x: 7, y: 1, w: 9, h: 1 }])
+  })
+  it('snapWallEnd snaps to corner, T approach and end-to-end meeting points', () => {
+    const wall = { id: 'w', x: 7, y: 1, w: 4, h: 1 }
+    // Corner: vertical wall below at column 12 -> end cell 12
+    expect(officeHelpers.snapWallEnd(wall, 'end', 11, [{ id: 'v', x: 12, y: 2, w: 1, h: 4 }])).toBe(12)
+    // T: vertical wall spanning the row at column 12 -> end cell 11
+    expect(officeHelpers.snapWallEnd(wall, 'end', 12, [{ id: 'v', x: 12, y: 0, w: 1, h: 5 }])).toBe(11)
+    // End-to-end: collinear wall starting at 14 -> end cell 13
+    expect(officeHelpers.snapWallEnd(wall, 'end', 12, [{ id: 'h2', x: 14, y: 1, w: 4, h: 1 }])).toBe(13)
+    // Far from everything: unchanged
+    expect(officeHelpers.snapWallEnd(wall, 'end', 9, [{ id: 'v', x: 12, y: 2, w: 1, h: 4 }])).toBe(9)
+  })
+  it('wallRenderRect makes corner and T joints solid (no diagonal gap)', () => {
+    const v = { id: 'v', x: 12, y: 2, w: 1, h: 4 }
+    const hBar = officeHelpers.wallRenderRect(H, [v])
+    const vBar = officeHelpers.wallRenderRect(v, [H])
+    // H bar ends at V centreline + half thickness; V bar starts at H
+    // centreline - half thickness: the L union has no gap.
+    expect(hBar.x + hBar.w).toBe(12 * 20 + 10 + 3)
+    expect(vBar.y).toBe(1 * 20 + 10 - 3)
+    expect(vBar.x).toBeLessThan(hBar.x + hBar.w)
+    expect(hBar.y + hBar.h).toBeGreaterThan(vBar.y)
+    const t = { id: 't', x: 9, y: 2, w: 1, h: 4 }
+    expect(officeHelpers.wallRenderRect(t, [H]).y).toBe(1 * 20 + 10 - 3)
+  })
+  it('doorRenderRect orients a 1x1 door along its wall line', () => {
+    const door = { id: 'd', x: 12, y: 1, w: 1, h: 1 }
+    const rect = officeHelpers.doorRenderRect(door, [H, { id: 'h2', x: 13, y: 1, w: 4, h: 1 }])
+    expect(rect.horizontal).toBe(true)
+    expect(rect.w).toBe(20)
+    const vDoor = officeHelpers.doorRenderRect({ id: 'd', x: 5, y: 5, w: 1, h: 2 }, [])
+    expect(vDoor.horizontal).toBe(false)
+    expect(vDoor.h).toBe(40)
+  })
+  it('growOfficeToFit grows floor and main room, never shrinks', () => {
+    const layout = {
+      schema_version: 3, office_size: { width: 32, depth: 20 },
+      rooms: [{ id: 'room_main', name: 'Main', x: 0, y: 0, w: 32, h: 20 }],
+      desks: [], zones: [],
+    } as any
+    const grown = officeHelpers.growOfficeToFit(layout, { x: 40, y: 25, w: 3, h: 2 })
+    expect(grown.office_size).toEqual({ width: 43, depth: 27 })
+    expect(grown.rooms[0]).toMatchObject({ w: 43, h: 27 })
+    expect(officeHelpers.growOfficeToFit(layout, { x: 1, y: 1, w: 3, h: 2 })).toBe(layout)
+  })
+})
+
+describe('unrestricted editing + wall joining (component)', () => {
+  beforeEach(() => {
+    localStorage.setItem('access_token', 'mock-token')
+    mockFetch.mockReset()
+    vi.clearAllMocks()
+  })
+  afterEach(() => cleanup())
+
+  const savedLayout = () => {
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT')
+    return JSON.parse(JSON.parse(putCall![1].body).layout)
+  }
+
+  it('placing a wall near a corner snaps to join; collinear placement merges', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        walls: [{ id: 'w_top', x: 7, y: 1, w: 6, h: 1 }],
+      }),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    const canvas = screen.getByTestId('office-canvas')
+    // Vertical wall clicked 1 cell short of the corner (12,3) snaps to (12,2)
+    fireEvent.click(screen.getByText('إضافة حائط'))
+    fireEvent.mouseMove(canvas, { clientX: 245, clientY: 65 })
+    expect(screen.getByTestId('build-ghost')).toHaveAttribute('y', '40')
+    fireEvent.click(canvas, { clientX: 245, clientY: 65 })
+    // Horizontal wall clicked with a 1-cell gap after w_top merges into it
+    fireEvent.click(screen.getByText('حائط أفقي'))
+    fireEvent.click(canvas, { clientX: 285, clientY: 25 }) // cell (14,1)
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const saved = savedLayout()
+    expect(saved.walls).toHaveLength(2)
+    expect(saved.walls.find((w: any) => w.h === 6)).toMatchObject({ x: 12, y: 2, w: 1 })
+    expect(saved.walls.find((w: any) => w.h === 1)).toMatchObject({ x: 7, y: 1, w: 12 })
+  })
+
+  it('placement beyond the floor grows the office instead of clamping', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    // Legacy layout derives 28x18; click cell (40,25), far outside it
+    fireEvent.click(screen.getByText('إضافة مكتب'))
+    fireEvent.click(screen.getByTestId('office-canvas'), { clientX: 805, clientY: 505 })
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('43×27')
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const saved = savedLayout()
+    expect(saved.desks[2]).toMatchObject({ x: 40, y: 25 })
+    expect(saved.office_size).toEqual({ width: 43, depth: 27 })
+  })
+
+  it('dragging a desk onto another desk and beyond the floor is allowed', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    const canvas = screen.getByTestId('office-canvas')
+    // Desk 2 (8,2) onto desk 1 (2,2): overlap no longer blocks the drag
+    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), { clientX: 170, clientY: 50 })
+    fireEvent.mouseMove(canvas, { clientX: 50, clientY: 50 })
+    fireEvent.mouseUp(canvas)
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    expect(savedLayout().desks.find((d: any) => d.id === 'desk_2')).toMatchObject({ x: 2, y: 2 })
+  })
+
+  it('selected wall endpoint handle lengthens it with snap to a corner', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        walls: [
+          { id: 'w_main', x: 7, y: 1, w: 4, h: 1 },
+          { id: 'w_side', x: 14, y: 2, w: 1, h: 5 },
+        ],
+      }),
+      'GET /employees': [employee()],
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 2 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.mouseDown(screen.getByTestId('wall-w_main'), { clientX: 150, clientY: 30 })
+    fireEvent.mouseUp(canvas)
+    const handle = screen.getByTestId('wall-handle-end')
+    fireEvent.mouseDown(handle, { clientX: 220, clientY: 30 })
+    // Drag end to cell 13: snaps to corner column 14 (w: 7..14 = 8 cells)
+    fireEvent.mouseMove(canvas, { clientX: 265, clientY: 30 })
+    fireEvent.mouseUp(canvas)
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    expect(savedLayout().walls.find((w: any) => w.id === 'w_main'))
+      .toMatchObject({ x: 7, y: 1, w: 8, h: 1 })
+  })
+
+  it('custom office size far beyond the old 80x60 cap is accepted', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    fireEvent.change(screen.getByTestId('office-custom-width'), { target: { value: '200' } })
+    fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '150' } })
+    fireEvent.click(screen.getByTestId('office-custom-apply'))
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('200×150')
   })
 })

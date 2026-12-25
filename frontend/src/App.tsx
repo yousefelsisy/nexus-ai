@@ -23,6 +23,7 @@ const BoardsSection = lazy(() => import('./components/BoardsSection').then(m => 
 const ChatSection = lazy(() => import('./components/ChatSection').then(m => ({ default: m.ChatSection })))
 const DepartmentsSection = lazy(() => import('./components/DepartmentsSection').then(m => ({ default: m.DepartmentsSection })))
 const Features7Section = lazy(() => import('./components/Features7Section').then(m => ({ default: m.Features7Section })))
+const ProjectsSection = lazy(() => import('./components/ProjectsSection').then(m => ({ default: m.ProjectsSection })))
 import { CommandPalette } from './components/CommandPalette'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
@@ -35,7 +36,7 @@ import { getCurrentUser, logout, UserPublic } from './api/auth'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects'
 
 interface NavItem {
   id: View
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'dashboard', label: "نظرة عامة", icon: <IconOffice />, requiresCompany: true },
       { id: 'companies', label: "الشركات", icon: <IconBuilding /> },
+      { id: 'projects', label: "المشاريع", icon: <IconLayout /> },
       { id: 'employees', label: "الموظفون", icon: <IconUsers />, requiresCompany: true },
       { id: 'departments', label: "الأقسام", icon: <IconLayout />, requiresCompany: true },
       { id: 'team', label: "الفريق", icon: <IconUserGroup />, requiresCompany: true },
@@ -446,7 +448,7 @@ function App() {
           {!sidebarCollapsed && <span className="nav_label">{t("بحث شامل")}</span>}
           {!sidebarCollapsed && <kbd className="kbd">Ctrl K</kbd>}
         </button>
-        {!sidebarCollapsed && <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />}
+        <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
         <nav className="nav_tabs" aria-label={t("أقسام التطبيق")}>
           {NAV_GROUPS.map((group, groupIndex) => (
             <div key={group.label} className={`nav-group ${collapsedGroups[group.label] && !sidebarCollapsed ? 'collapsed' : ''}`}>
@@ -543,6 +545,9 @@ function App() {
           </div>
         )}
 
+        {view === 'projects' && (
+          <div className="section"><ProjectsSection companyId={currentCompanyId} /></div>
+        )}
         {view === 'providers' && (
           <div className="section">
             <ProvidersSection />

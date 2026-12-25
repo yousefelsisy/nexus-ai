@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t, tDynamic, formatDateTime, formatDate } from '../i18n'
 import { adminBoard } from '../api/skills'
@@ -46,7 +46,7 @@ export function EmployeeDrawer({ employee, departmentName, managerName, onClose,
         {departmentName && <div><dt>{t("القسم")}</dt><dd>{departmentName}</dd></div>}
         {managerName && <div><dt>{t("المدير المباشر")}</dt><dd>{managerName}</dd></div>}
         {employee.provider_model_id && <div><dt>{t("الموديل")}</dt><dd dir="ltr">{employee.provider_model_id}</dd></div>}
-        <div><dt>{t("نطاقات الذاكرة")}</dt><dd>{(employee.memory_scopes || []).map((s: string) => tDynamic(s)).join('، ') || '—'}</dd></div>
+        <div><dt>{t("نطاقات الذاكرة")}</dt><dd>{(employee.memory_scopes || []).map((s: string) => tDynamic(s)).join(', ') || '—'}</dd></div>
       </dl>
       {employee.system_prompt && <><h4>{t("تعليمات الموظف:")}</h4><p className="drawer-text">{employee.system_prompt}</p></>}
       <h4>{t("الصلاحيات")}</h4>
@@ -135,6 +135,14 @@ export function NotificationsCenter({ companyId, onNavigate }: { companyId: stri
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<any[]>([])
   const [count, setCount] = useState(0)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDoc); document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
+  }, [open])
   useEffect(() => {
     if (!companyId) return
     const load = () => adminBoard(companyId).then((r: any) => {
@@ -144,7 +152,7 @@ export function NotificationsCenter({ companyId, onNavigate }: { companyId: stri
     load(); const i = setInterval(load, 30000); return () => clearInterval(i)
   }, [companyId])
   return (
-    <div className="notif-wrap">
+    <div className="notif-wrap" ref={wrapRef}>
       <button type="button" className="nav_button" aria-label={t("الإشعارات")} aria-expanded={open}
         onClick={() => setOpen(o => !o)}>
         <span className="nav_icon" aria-hidden="true">
@@ -159,7 +167,7 @@ export function NotificationsCenter({ companyId, onNavigate }: { companyId: stri
           {items.length === 0
             ? <p className="muted">{count > 0 ? `${count}` : t("لا إشعارات جديدة")}</p>
             : <ul>{items.slice(0, 8).map((x: any, i: number) => (
-                <li key={x.id || i}>{x.title || x.summary || x.kind || t("يحتاج ردك")}</li>))}</ul>}
+                <li key={x.id || i}>{tDynamic(x.title) || x.summary || x.kind || t("يحتاج ردك")}</li>))}</ul>}
           <button type="button" className="btn btn-primary btn-sm" onClick={() => { setOpen(false); onNavigate('adminboard') }}>
             {t("فتح لوحة الأدمن")}
           </button>

@@ -5,9 +5,8 @@ import {
   buildSceneState,
   layoutBounds,
   labelsToShow,
-  nextQuality,
+  FIXED_QUALITY,
   QUALITY_PRESETS,
-  type QualityPreset,
   type SceneState,
 } from './layoutBridge'
 import { buildOfficeScene, updatePresenceColors, updateAvatarAnimations, clearAvatarAnimation, type CharacterTemplate } from './three/scene'
@@ -25,23 +24,31 @@ interface Office3DViewProps {
 /**
  * Interactive 3D office. Shares the exact layout document + presence state
  * with the 2D view. Renderer is created ONCE; layout changes rebuild only
- * the office group, presence changes recolor in place. Low-poly, capped
- * pixel ratio, quality presets + auto-degrade for modest hardware.
+ * the office group, presence changes recolor in place. Graphics are
+ * fixed at the highest preset automatically (no quality selector, no
+ * FPS cap, no auto-degrade); the FPS meter shows the true frame rate.
  */
 export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const [quality, setQuality] = useState<QualityPreset>(() => {
-    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? 8 : 8
-    const memory = typeof navigator !== 'undefined'
-      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8 : 8
-    return cores <= 4 || memory <= 4 ? 'low' : 'medium'
-  })
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
   // GLB employee character; null = still loading or failed -> procedural
   // fallback avatars are shown instead (never a broken/empty office).
   const [characterTemplate, setCharacterTemplate] = useState<CharacterTemplate | null>(null)
+  // Follow the app theme: dark mode gets a night office, not daylight.
+  const [dark, setDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark')
+  useEffect(() => {
+    const el = document.documentElement
+    const update = () => setDark(el.dataset.theme === 'dark')
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(el, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+  const darkRef = useRef(dark)
+  darkRef.current = dark
 
   useEffect(() => {
     let cancelled = false
@@ -57,8 +64,6 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     return () => { cancelled = true }
   }, [])
 
-  const qualityRef = useRef(quality)
-  qualityRef.current = quality
   const selectedRef = useRef(selectedEmployeeId ?? null)
   selectedRef.current = selectedEmployeeId ?? null
   const onSelectRef = useRef(onSelectEmployee)
@@ -66,7 +71,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   const presenceRef = useRef(presenceMap)
   presenceRef.current = presenceMap
 
-  const layoutKey = useMemo(() => JSON.stringify(layout), [layout])
+  const layoutKey = useMemo(() => JSON.stringify(layout) + (dark ? '|dark' : '|light'), [layout, dark])
   const layoutRef = useRef(layout)
   layoutRef.current = layout
 
@@ -90,7 +95,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     if (!container || fallback) return
     let renderer: THREE.WebGLRenderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'low-power' })
+      renderer = new THREE.WebGLRenderer({ antialias: QUALITY_PRESETS[FIXED_QUALITY].antialias, powerPreference: 'high-performance' })
     } catch (e) {
       setFallback(e instanceof Error ? e.message : t("WebGL غير متاح"))
       return
@@ -98,17 +103,18 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     const width = Math.max(container.clientWidth, 320)
     const height = Math.max(container.clientHeight, 640)
     renderer.setSize(width, height)
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY_PRESETS[qualityRef.current].pixelRatioCap))
-    renderer.shadowMap.enabled = QUALITY_PRESETS[qualityRef.current].shadows
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY_PRESETS[FIXED_QUALITY].pixelRatioCap))
+    renderer.shadowMap.enabled = QUALITY_PRESETS[FIXED_QUALITY].shadows
     renderer.domElement.setAttribute('aria-label', t("عرض المكتب ثلاثي الأبعاد"))
     container.appendChild(renderer.domElement)
 
     const scene = new THREE.Scene()
-    // Bright daylight backdrop (sky gradient feel via fog + clear colour).
-    scene.background = new THREE.Color(0xcfe9fb)
+    // Backdrop follows the app theme (daylight sky / night office).
+    const isDark = darkRef.current
+    scene.background = new THREE.Color(isDark ? 0x0b1420 : 0xcfe9fb)
     const bounds = layoutBounds(layoutRef.current)
     const span = Math.max(bounds.width, bounds.depth)
-    scene.fog = new THREE.Fog(0xdff2fd, span * 2.6, span * 5.5)
+    scene.fog = new THREE.Fog(isDark ? 0x0e1a2c : 0xdff2fd, span * 2.6, span * 5.5)
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 300)
     // Fit the whole office in frame for the container's aspect ratio
     // (a fixed offset cropped the sides/labels on narrow containers).
@@ -133,20 +139,27 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     controls.update()
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.18
+    renderer.toneMappingExposure = isDark ? 1.0 : 1.18
     renderer.outputColorSpace = THREE.SRGBColorSpace
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xe8d9bd, 1.25))
-    scene.add(new THREE.AmbientLight(0xfff6e5, 0.35))
+    const hemi = new THREE.HemisphereLight(
+      isDark ? 0x8fb4dd : 0xffffff, isDark ? 0x1c2a3f : 0xe8d9bd, isDark ? 0.85 : 1.25)
+    hemi.name = 'office-hemi'
+    scene.add(hemi)
+    const ambient = new THREE.AmbientLight(isDark ? 0xbfd4ee : 0xfff6e5, isDark ? 0.3 : 0.35)
+    ambient.name = 'office-ambient'
+    scene.add(ambient)
     // Sun streaming through the back/left window walls.
-    const dir = new THREE.DirectionalLight(0xfff1d6, 2.1)
+    const dir = new THREE.DirectionalLight(isDark ? 0xffd9a0 : 0xfff1d6, isDark ? 1.5 : 2.1)
+    dir.name = 'office-sun'
     dir.position.set(bounds.centerX - span * 0.7, span * 1.25, bounds.centerZ - span * 0.9)
-    dir.castShadow = QUALITY_PRESETS[qualityRef.current].shadows
-    dir.shadow.mapSize.set(512, 512)
+    dir.castShadow = QUALITY_PRESETS[FIXED_QUALITY].shadows
+    dir.shadow.mapSize.set(2048, 2048)
     dir.shadow.camera.left = -span; dir.shadow.camera.right = span
     dir.shadow.camera.top = span; dir.shadow.camera.bottom = -span
     dir.shadow.bias = -0.0004
     scene.add(dir)
-    const fill = new THREE.DirectionalLight(0xbfe3ff, 0.55)
+    const fill = new THREE.DirectionalLight(isDark ? 0x6f9fd8 : 0xbfe3ff, isDark ? 0.4 : 0.55)
+    fill.name = 'office-fill'
     fill.position.set(bounds.centerX - span, span * 0.7, bounds.centerZ + span)
     scene.add(fill)
 
@@ -197,16 +210,11 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     let onScreen = true
     let frames = 0
     let lastFpsAt = performance.now()
-    let lowSince: number | null = null
     let lastLabelAt = 0
     let lastTime = performance.now()
-    let lastRenderAt = 0
     const animate = () => {
       raf = requestAnimationFrame(animate)
       const now = performance.now()
-      // FPS cap by quality (delta-timed animation keeps its speed).
-      if (now - lastRenderAt < 1000 / QUALITY_PRESETS[qualityRef.current].fpsCap) return
-      lastRenderAt = now
       const deltaTime = Math.min((now - lastTime) / 1000, 0.1) // clamp after pauses
       lastTime = now
       frames++
@@ -215,13 +223,6 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
         setFps(current)
         frames = 0
         lastFpsAt = now
-        if (current < 20 && qualityRef.current !== 'low') {
-          if (lowSince === null) lowSince = now
-          else if (current < 10 || now - lowSince >= 1500) {
-            setQuality((q) => nextQuality(q, current))
-            lowSince = null
-          }
-        } else lowSince = null
       }
       if (now - lastLabelAt >= 250) {
         lastLabelAt = now
@@ -230,7 +231,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
           const shown = labelsToShow(
             ctx.state.avatars.map((a) => ({ id: a.employeeId, x: a.x, z: a.z })),
             { x: camera.position.x, z: camera.position.z },
-            qualityRef.current,
+            FIXED_QUALITY,
             selectedRef.current,
             1.15,
           )
@@ -248,15 +249,13 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     }
     // Fully pause (no rAF at all) while the tab is hidden or the office
     // is scrolled out of view; resume with fresh timers so the FPS
-    // meter/auto-degrade don't read the pause as a stall.
+    // meter doesn't read the pause as a stall.
     const syncLoop = () => {
       const shouldRun = !document.hidden && onScreen
       if (shouldRun && !running) {
         running = true
         lastTime = lastFpsAt = performance.now()
-        lastRenderAt = 0
         frames = 0
-        lowSince = null
         raf = requestAnimationFrame(animate)
       } else if (!shouldRun && running) {
         running = false
@@ -298,10 +297,10 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     const ctx = ctxRef.current
     const buildKey = layoutKey + (characterTemplate ? '|glb' : '|procedural')
     if (!ctx || ctx.builtLayoutKey === buildKey) return
-    const state = buildSceneState(layoutRef.current, presenceRef.current)
+    const state = buildSceneState(layoutRef.current, presenceRef.current, darkRef.current)
     ctx.disposeGroup?.()
     if (ctx.group) ctx.scene.remove(ctx.group)
-    const built = buildOfficeScene(state, qualityRef.current, characterTemplate)
+    const built = buildOfficeScene(state, FIXED_QUALITY, characterTemplate)
     ctx.scene.add(built.group)
     ctx.group = built.group
     ctx.disposeGroup = built.dispose
@@ -311,11 +310,27 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     ctx.builtLayoutKey = buildKey
   }, [layoutKey, retryNonce, characterTemplate])
 
+  // Theme switch while mounted: retint backdrop + lights in place
+  // (the office group rebuilds via layoutKey with the dark palette).
+  useEffect(() => {
+    const ctx = ctxRef.current
+    if (!ctx) return
+    const bounds = layoutBounds(layoutRef.current)
+    const span = Math.max(bounds.width, bounds.depth)
+    ctx.scene.background = new THREE.Color(dark ? 0x0b1420 : 0xcfe9fb)
+    ctx.scene.fog = new THREE.Fog(dark ? 0x0e1a2c : 0xdff2fd, span * 2.6, span * 5.5)
+    ctx.renderer.toneMappingExposure = dark ? 1.0 : 1.18
+    const hemi = ctx.scene.getObjectByName('office-hemi') as THREE.HemisphereLight | undefined
+    if (hemi) { hemi.color.set(dark ? 0x8fb4dd : 0xffffff); hemi.groundColor.set(dark ? 0x1c2a3f : 0xe8d9bd); hemi.intensity = dark ? 0.85 : 1.25 }
+    const sun = ctx.scene.getObjectByName('office-sun') as THREE.DirectionalLight | undefined
+    if (sun) { sun.color.set(dark ? 0xffd9a0 : 0xfff1d6); sun.intensity = dark ? 1.5 : 2.1 }
+  }, [dark])
+
   // Presence updates recolor/relabel in place — never rebuild.
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx?.group) return
-    const state = buildSceneState(layoutRef.current, presenceMap)
+    const state = buildSceneState(layoutRef.current, presenceMap, darkRef.current)
 
     // Clear animations for avatars that no longer exist
     if (ctx.state) {
@@ -330,21 +345,6 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     ctx.state = state
     updatePresenceColors(ctx.group, state)
   }, [presenceMap])
-
-  // Quality: pixel ratio + shadows only, no renderer recreation.
-  useEffect(() => {
-    const ctx = ctxRef.current
-    if (!ctx) return
-    const preset = QUALITY_PRESETS[quality]
-    ctx.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatioCap))
-    ctx.renderer.shadowMap.enabled = preset.shadows
-    ctx.scene.traverse((o) => {
-      if (o instanceof THREE.DirectionalLight) o.castShadow = preset.shadows
-      if (o instanceof THREE.Mesh) {
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true
-      }
-    })
-  }, [quality])
 
   if (fallback) {
     return (
@@ -366,14 +366,6 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   return (
     <div ref={containerRef} className="office-3d-container" data-testid="office-3d-view">
       <div className="office-3d-overlay">
-        <label className="office-3d-quality">
-          {t("الجودة:")}
-          <select value={quality} onChange={(e) => setQuality(e.target.value as QualityPreset)} aria-label={t("مستوى الجودة")}>
-            <option value="low">{t("منخفضة")}</option>
-            <option value="medium">{t("متوسطة")}</option>
-            <option value="high">{t("عالية")}</option>
-          </select>
-        </label>
         <span className="office-3d-fps">{fps} FPS</span>
       </div>
     </div>

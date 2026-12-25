@@ -27,16 +27,16 @@ interface ToolsSectionProps {
 }
 
 const RISK_LABELS: Record<string, string> = {
-  low: t("منخفض"),
-  medium: t("متوسط"),
-  high: t("عالي"),
+  low: "منخفض",
+  medium: "متوسط",
+  high: "عالي",
 }
 
 const STATUS_LABELS: Record<string, string> = {
-  success: t("ناجح"),
-  denied: t("مرفوض"),
-  error: t("خطأ"),
-  timeout: t("انتهت المهلة"),
+  success: "ناجح",
+  denied: "مرفوض",
+  error: "خطأ",
+  timeout: "انتهت المهلة",
 }
 
 const STATUS_CLASSES: Record<string, string> = {
@@ -203,7 +203,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   }
 
   const statusClass = (status: string) => STATUS_CLASSES[status] || 'status-unknown'
-  const statusLabel = (status: string) => STATUS_LABELS[status] || status
+  const statusLabel = (status: string) => STATUS_LABELS[status] ? t(STATUS_LABELS[status]) : status
 
   const builtInTools = useMemo(() => tools.filter(t => t.source === 'builtin'), [tools])
   const mcpTools = useMemo(() => tools.filter(t => t.source === 'mcp'), [tools])
@@ -231,7 +231,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                       <strong>{tool.name}</strong>
                       <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
                     </div>
-                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] || tool.risk}</span>
+                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>
                   <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
                   <details style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
@@ -256,7 +256,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                       <strong>{tool.name}</strong>
                       <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
                     </div>
-                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] || tool.risk}</span>
+                    <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>
                   <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
                 </div>

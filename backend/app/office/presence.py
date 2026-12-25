@@ -25,7 +25,7 @@ class PresenceItem(BaseModel):
 
 def derive_task_status_to_office_status(task_status: str, employee_status: str) -> tuple[str, str]:
     """Map task status to office presence status.
-    Returns (status_code, status_text_arabic).
+    Returns (status_code, status_text).
 
     Task statuses: draft, queued, running, waiting_for_approval, waiting_for_input,
                    blocked, completed, failed, cancelled
@@ -33,27 +33,27 @@ def derive_task_status_to_office_status(task_status: str, employee_status: str) 
     Office presence statuses: working, waiting_approval, waiting_input, blocked, idle
     """
     if employee_status == "archived":
-        return "idle", "مؤرشف"
+        return "idle", "Archived"
     if employee_status == "inactive":
-        return "idle", "غير نشط"
+        return "idle", "Inactive"
 
     if task_status == TaskStatusValues.RUNNING:
-        return "working", "يعمل"
+        return "working", "Working"
     if task_status == TaskStatusValues.WAITING_FOR_APPROVAL:
-        return "waiting_approval", "ينتظر الموافقة"
+        return "waiting_approval", "Waiting for approval"
     if task_status == TaskStatusValues.WAITING_FOR_INPUT:
-        return "waiting_input", "ينتظر المدخلات"
+        return "waiting_input", "Waiting for input"
     if task_status == TaskStatusValues.BLOCKED:
-        return "blocked", "ممنوع"
+        return "blocked", "Blocked"
     if task_status == TaskStatusValues.FAILED:
-        return "idle", "فشل"
+        return "idle", "Failed"
     if task_status == TaskStatusValues.CANCELLED:
-        return "idle", "ملغى"
+        return "idle", "Cancelled"
     if task_status == TaskStatusValues.COMPLETED:
-        return "idle", "مكتمل"
+        return "idle", "Completed"
 
     # For draft, queued - task not yet started
-    return "idle", "في الانتظار"
+    return "idle", "Queued"
 
 
 class TaskStatusValues:
@@ -68,17 +68,17 @@ class TaskStatusValues:
     CANCELLED = "cancelled"
 
 
-# Mapping from task status to Arabic status text
-TASK_STATUS_ARABIC = {
-    TaskStatusValues.DRAFT: "مسودة",
-    TaskStatusValues.QUEUED: "في الانتظار",
-    TaskStatusValues.RUNNING: "يعمل",
-    TaskStatusValues.WAITING_FOR_APPROVAL: "ينتظر الموافقة",
-    TaskStatusValues.WAITING_FOR_INPUT: "ينتظر المدخلات",
-    TaskStatusValues.BLOCKED: "ممنوع",
-    TaskStatusValues.COMPLETED: "مكتمل",
-    TaskStatusValues.FAILED: "فشل",
-    TaskStatusValues.CANCELLED: "ملغى",
+# Mapping from task status to English status text
+TASK_STATUS_TEXT = {
+    TaskStatusValues.DRAFT: "Draft",
+    TaskStatusValues.QUEUED: "Queued",
+    TaskStatusValues.RUNNING: "Working",
+    TaskStatusValues.WAITING_FOR_APPROVAL: "Waiting for approval",
+    TaskStatusValues.WAITING_FOR_INPUT: "Waiting for input",
+    TaskStatusValues.BLOCKED: "Blocked",
+    TaskStatusValues.COMPLETED: "Completed",
+    TaskStatusValues.FAILED: "Failed",
+    TaskStatusValues.CANCELLED: "Cancelled",
 }
 
 # Mapping from task status to office presence status
@@ -101,8 +101,8 @@ def get_presence_status_from_task(task_status: str, employee_status: str = "acti
     If employee is archived/inactive, always returns idle status.
     """
     if employee_status in ("archived", "inactive"):
-        return "idle", "مؤرشف" if employee_status == "archived" else "غير نشط"
+        return "idle", "Archived" if employee_status == "archived" else "Inactive"
 
     presence_status = TASK_TO_PRESENCE.get(task_status, "idle")
-    status_text = TASK_STATUS_ARABIC.get(task_status, "محاولة")
+    status_text = TASK_STATUS_TEXT.get(task_status, "Queued")
     return presence_status, status_text

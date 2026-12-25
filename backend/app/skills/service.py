@@ -12,29 +12,64 @@ from app.models.skill import EmployeeSkill, Skill, SkillUsage
 BUILTINS = [
     (
         "arabic-copywriting",
-        "كتابة عربية تسويقية",
-        "كتابة نصوص عربية واضحة ومقنعة للعملاء",
-        "اكتب بعربية بسيطة وواضحة، جمل قصيرة، السعر والشحن والدفع عند الاستلام مذكورين بوضوح، من غير مبالغة أو وعود غير مؤكدة.",
+        "Marketing Copywriting",
+        "Clear, persuasive marketing copy for customers",
+        "Write in simple, clear language with short sentences. State the price, shipping and cash-on-delivery terms clearly, without exaggeration or unconfirmed promises.",
     ),
     (
         "code-review",
-        "مراجعة كود",
-        "مراجعة الكود بحثًا عن الأخطاء والأمان والأداء",
-        "راجع الكود: صحّة المنطق، حالات الحواف، الأمان والصلاحيات، الأداء، والاختبارات الناقصة. اذكر الملف والسطر واقترح إصلاحًا محددًا.",
+        "Code Review",
+        "Review code for bugs, security and performance",
+        "Review the code for logic correctness, edge cases, security and permissions, performance, and missing tests. Name the file and line and suggest a specific fix.",
     ),
     (
         "customer-support-ar",
-        "خدمة عملاء بالعربية",
-        "ردود مهذبة وصبورة على العملاء بالعربية",
-        "كن مهذبًا وصبورًا حتى مع العميل الصعب. اجمع الاسم والعنوان ورقم الهاتف والمقاس قبل تأكيد أي طلب، ولا تعد بخصم غير معتمد.",
+        "Customer Support",
+        "Polite, patient replies to customers",
+        "Be polite and patient, even with a difficult customer. Collect the name, address, phone number and size before confirming any order, and never promise an unapproved discount.",
     ),
     (
         "research-summary",
-        "بحث وتلخيص",
-        "بحث من مصادر موثوقة وتلخيص بالمصادر",
-        "ابحث في مصادر رسمية وموثوقة أولًا، لا تخترع أرقامًا، واذكر المصدر مع كل معلومة مهمة، وفرّق بين المؤكد وغير المؤكد.",
+        "Research & Summary",
+        "Research from trusted sources and summarize with citations",
+        "Search official, trusted sources first, never invent numbers, cite the source for every important fact, and separate confirmed facts from uncertain ones.",
     ),
 ]
+
+
+def github_raw_candidates(url: str) -> list[str]:
+    """Candidate raw.githubusercontent.com URLs for a GitHub skill URL.
+
+    Handles the shapes users actually paste: a direct SKILL.md blob/raw
+    URL, a folder (tree) URL, and a bare repo root — the marketplace
+    catalog itself lists repo roots. A repo root/folder has no branch in
+    the URL, so try the common default branches (main, then master).
+    The previous transform produced .../<owner>/<repo>/SKILL.md (no
+    branch) for repo roots and kept /tree/ in folder URLs, both 404.
+    Returns [] for non-GitHub URLs.
+    """
+    url = (url or "").strip()
+    if url.startswith("https://raw.githubusercontent.com/"):
+        raw = url.rstrip("/")
+        return [raw if raw.lower().endswith("skill.md") else raw + "/SKILL.md"]
+    if not url.startswith("https://github.com/"):
+        return []
+    path = url[len("https://github.com/") :].strip("/")
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < 2:
+        return []
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    rest = parts[2:]
+    base = f"https://raw.githubusercontent.com/{owner}/{repo}"
+    if rest and rest[0] in ("blob", "tree") and len(rest) >= 2:
+        branch, tail = rest[1], rest[2:]
+        raw = "/".join([base, branch, *tail]).rstrip("/")
+        return [raw if raw.lower().endswith("skill.md") else raw + "/SKILL.md"]
+    if rest:  # owner/repo/<folder...> without blob/tree: assume default branch
+        tail = "/".join(rest).rstrip("/")
+        suffix = "" if tail.lower().endswith("skill.md") else "/SKILL.md"
+        return [f"{base}/main/{tail}{suffix}", f"{base}/master/{tail}{suffix}"]
+    return [f"{base}/main/SKILL.md", f"{base}/master/SKILL.md"]
 
 
 def slugify(name):
@@ -67,7 +102,11 @@ async def seed_builtins(session):
         ex = (
             await session.execute(select(Skill).where(Skill.name == slug, Skill.is_builtin == True))
         ).scalar_one_or_none()
-        if not ex:
+        if ex:
+            # Keep builtins in the current (English) wording on upgraded
+            # installs too; user-created skills are never touched.
+            ex.display_name, ex.description, ex.instructions = display, desc, instr
+        else:
             session.add(
                 Skill(
                     name=slug,
@@ -108,9 +147,9 @@ async def build_skill_context(session, employee_id, query, context="task", task_
         return bool(q & words)
 
     full = [s for es, s in active if len(active) <= 2 or relevant(s)]
-    lines = ["مهاراتك المفعّلة (Skills):"] + [f"- {s.name}: {s.description or ''}" for es, s in active]
+    lines = ["Your enabled skills:"] + [f"- {s.name}: {s.description or ''}" for es, s in active]
     for s in full:
-        lines.append(f"\n### مهارة: {s.display_name or s.name}\n{s.instructions or ''}")
+        lines.append(f"\n### Skill: {s.display_name or s.name}\n{s.instructions or ''}")
         session.add(SkillUsage(employee_id=employee_id, skill_id=s.id, task_id=task_id, context=context))
     if full:
         await session.commit()

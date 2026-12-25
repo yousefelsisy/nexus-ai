@@ -3,6 +3,56 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.6.0] - 2026-12-25 (bundles 0.5.2)
+
+### Added
+- Projects page: your past and current projects in one place — in
+  progress / unfinished / completed / archived, each project with its own
+  folder (created automatically under `~/.nexus-ai/projects/` or a folder
+  you choose), optional link to a company, search and status filters.
+
+### Changed
+- Typography: Inter (Latin) + IBM Plex Sans Arabic, bundled offline
+  under the SIL OFL 1.1 (licenses in `frontend/public/fonts/`); no font
+  CDN request, so the UI looks the same on Windows, Linux and phone.
+- Spacing pass across every page: buttons, forms, cards and toolbars no
+  longer sit stuck together (meetings, providers/API, office included).
+- Sidebar now follows the site theme (light sidebar in light mode), and
+  the collapsed rail is a clean centered icon rail with badges, search,
+  notifications, theme and language still reachable.
+- Memory page redesigned to match the rest of the app.
+- Office editing: walls snap and join at endpoints/corners (no gaps or
+  overlaps), placement/size limits relaxed, office page follows the theme
+  instead of staying white.
+
+### Fixed
+- Notifications panel no longer clips inside the sidebar; the
+  admin-board message shows in full.
+- Team members table and other hard-coded white surfaces follow dark mode.
+- Internet features audit: HTTP MCP sessions, `web.search` parsing,
+  GitHub skill-import URLs (repo/folder links) and provider network-error
+  handling were broken and are fixed; see
+  `docs/INTERNET_FEATURES_CHECK.md`. Push sending still needs VAPID setup.
+
+## [0.5.2] - 2026-12-24
+
+### Changed
+- Fresh installs now start in English everywhere (UI, page title, tray,
+  starter office/skill/template names, backend-generated labels and
+  notifications), ignoring browser/OS language. The 57-language switcher
+  remains; an explicit choice persists across restarts and wins over
+  `?lang=` links.
+- 3D office graphics are fixed at the highest preset automatically
+  (antialiasing, shadows, pixel ratio up to 2): the quality selector,
+  per-quality FPS caps (which made FPS rise with quality) and
+  auto-degrade are removed; the FPS meter now shows the true frame rate.
+
+### Fixed
+- Backend-served PWA: `/sw.js` and the web manifest are now served as
+  real files instead of falling through to the SPA index.
+- English UI no longer leaks Arabic rank/section labels evaluated before
+  translations load, and two mistranslated labels were corrected.
+
 ## [0.5.1] - 2026-12-23
 
 ### Security

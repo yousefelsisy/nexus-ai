@@ -102,8 +102,12 @@ class OpenAIAdapter:
                     )
                 )
             return models
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPError as e:
+            # Covers HTTP status, connect, timeout and TLS errors alike;
+            # callers only handle ProviderError.
             raise ProviderError(f"Failed to probe models: {e}") from e
+        except ValueError as e:
+            raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:
             await self.close()
 
@@ -168,8 +172,10 @@ class OpenAIAdapter:
                 choices=data.get("choices", []),
                 usage=usage_data,
             )
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPError as e:
             raise ProviderError(f"Chat completion failed: {e}") from e
+        except ValueError as e:
+            raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:
             await self.close()
 
@@ -209,8 +215,10 @@ class OpenAIAdapter:
                 choices=data.get("choices", []),
                 usage=usage_data,
             )
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPError as e:
             raise ProviderError(f"Chat completion failed: {e}") from e
+        except ValueError as e:
+            raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:
             await self.close()
 

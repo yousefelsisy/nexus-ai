@@ -9,7 +9,7 @@ export type { LanguageInfo } from './languages'
 type Dict = Record<string, string>
 
 const STORAGE_KEY = 'nexus-language'
-export const DEFAULT_LOCALE = 'ar'
+export const DEFAULT_LOCALE = 'en'
 
 const loaders = import.meta.glob<{ default: Dict }>('./locales/*.json')
 
@@ -34,21 +34,18 @@ function storedLocale(): string | null {
 }
 
 export function detectLocale(): string {
+  // Fresh installs always start in English. Browser/OS language is
+  // deliberately ignored so an Arabic system cannot flip the default.
+  // An explicit user choice (switcher -> localStorage) wins and stays
+  // fixed across restarts; ?lang= is only a one-off explicit override
+  // when no saved choice exists yet.
+  const stored = storedLocale()
+  if (stored && LANGUAGES.some((l) => l.code === stored)) return stored
   const param =
     typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('lang')
       : null
   if (param && LANGUAGES.some((l) => l.code === param)) return param
-  const stored = storedLocale()
-  if (stored && LANGUAGES.some((l) => l.code === stored)) return stored
-  const nav = typeof navigator !== 'undefined' ? navigator.language : ''
-  if (nav) {
-    const exact = LANGUAGES.find((l) => l.code.toLowerCase() === nav.toLowerCase())
-    if (exact) return exact.code
-    const base = nav.split('-')[0].toLowerCase()
-    const byBase = LANGUAGES.find((l) => l.code.split('-')[0].toLowerCase() === base)
-    if (byBase) return byBase.code
-  }
   return DEFAULT_LOCALE
 }
 
@@ -65,7 +62,7 @@ async function loadDict(code: string): Promise<Dict> {
 
 /** Load locale dictionaries and apply lang/dir. Call before first render. */
 export async function initI18n(locale?: string): Promise<string> {
-  currentLocale = locale ?? detectLocale()
+  currentLocale = locale && LANGUAGES.some((l) => l.code === locale) ? locale : detectLocale()
   ;[currentDict, fallbackDict] = await Promise.all([
     loadDict(currentLocale),
     currentLocale === 'en' ? Promise.resolve({}) : loadDict('en'),
@@ -78,10 +75,12 @@ function applyDocumentLocale() {
   if (typeof document === 'undefined') return
   document.documentElement.lang = currentLocale
   document.documentElement.dir = getDirection()
+  document.title = 'NEXUS AI'
 }
 
 /** Persist choice and reload so module-level label maps re-evaluate. */
 export function setLocale(code: string) {
+  if (!LANGUAGES.some((l) => l.code === code)) return
   try {
     localStorage.setItem(STORAGE_KEY, code)
   } catch {
@@ -125,6 +124,11 @@ export function tDynamic(source: string | null | undefined): string {
   if (!source) return ''
   const mapped = BACKEND_STRINGS[source]
   if (mapped) return t(mapped)
+  const prefixed = source.match(/^(Proposal|Hiring|Blocked task): (.+)$/)
+  if (prefixed) {
+    const label = ({ Proposal: 'اقتراح', Hiring: 'توظيف', 'Blocked task': 'مهمة متوقفة' } as Record<string, string>)[prefixed[1]]
+    return `${t(label)}: ${prefixed[2]}`
+  }
   return currentDict[source] ?? fallbackDict[source] ?? source
 }
 

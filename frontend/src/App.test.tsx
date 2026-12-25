@@ -82,7 +82,7 @@ describe('App', () => {
     })
   })
 
-  it('should have RTL support with Arabic language', async () => {
+  it('defaults to LTR English on a fresh install', async () => {
     mockFetch.mockRejectedValueOnce(new Error('Not authenticated'))
 
     const { container } = render(<App />)
@@ -92,7 +92,8 @@ describe('App', () => {
     })
 
     const appContainer = container.querySelector('.page')
-    expect(appContainer).toHaveAttribute('dir', 'rtl')
+    expect(appContainer).toHaveAttribute('dir', 'ltr')
+    expect(appContainer).toHaveAttribute('lang', 'en')
   })
 })
 

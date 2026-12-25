@@ -387,19 +387,8 @@ async def post_message(
                     logger.info("chat_message_posted", thread_id=thread_id, employee_id=emp_id, user_id=user.id)
                     return ChatMessagePublic.model_validate(emp_msg)
 
-                except Exception as e:
-                    # Provider error - send system message
-                    if is_arabic_text(str(e)) or is_arabic_text(msg_in.content):
-                        system_msg = (
-                            "عذرًا، فشلت الاتصال بالمزود. يرجى المحاولة لاحقًا.\n"
-                            "apologize, the provider connection failed. Please try again later."
-                        )
-                    else:
-                        system_msg = (
-                            "apologize, the provider connection failed. Please try again later.\n"
-                            "عذرًا، فشلت الاتصال بالمزود. يرجى المحاولة لاحقًا."
-                        )
-
+                except Exception:
+                    system_msg = "Sorry, the provider connection failed. Please try again later."
                     emp_msg = ChatMessage(
                         thread_id=thread_id,
                         role="system",
@@ -412,20 +401,7 @@ async def post_message(
 
                     return ChatMessagePublic.model_validate(emp_msg)
         else:
-            # No provider - honest system message
-            lang = detect_language(msg_in.content)
-
-            if lang == "ar":
-                apology = (
-                    "عذرًا، لا يوجد مزود خدمة متصل بهذه الوحدة. يرجى ربط وحدة بمزود خدمة للحصول على ردود.\n"
-                    "apologize, no provider is connected to this employee. Please connect a provider for responses."
-                )
-            else:
-                apology = (
-                    "apologize, no provider is connected to this employee. Please connect a provider for responses.\n"
-                    "عذرًا، لا يوجد مزود خدمة متصل بهذه الوحدة. يرجى ربط وحدة بمزود خدمة للحصول على ردود."
-                )
-
+            apology = "Sorry, no provider is connected to this employee. Please connect a provider for responses."
             emp_msg = ChatMessage(
                 thread_id=thread_id,
                 role="system",
@@ -466,7 +442,7 @@ async def post_directive(
                 title=body.title,
                 role_needed=body.title,
                 department_id=body.department_id,
-                justification="طلب من محادثة المدير",
+                justification="Requested from manager chat",
                 status="open",
                 created_by_user_id=user.id,
             )

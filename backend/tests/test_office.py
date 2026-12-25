@@ -758,8 +758,9 @@ def test_layout_decor_and_office_size_validation():
     assert [d.kind for d in layout.decor] == ["sofa", "plant"]
     assert layout.office_size.width == 44
 
-    # Unknown decor kind, duplicate ids, out-of-office items and absurd
-    # office sizes are rejected.
+    # Unknown decor kind and duplicate ids are rejected. Editing is
+    # unrestricted: out-of-office items, tiny/huge offices (up to the
+    # 512 safety cap) are accepted; only beyond-cap sizes are rejected.
     with pytest.raises(ValidationError):
         validate_layout_json('{"decor":[{"id":"d1","kind":"rocket","x":0,"y":0,"w":1,"h":1}]}')
     with pytest.raises(ValidationError):
@@ -767,10 +768,23 @@ def test_layout_decor_and_office_size_validation():
             {"id": "d1", "kind": "rug", "x": 0, "y": 0, "w": 2, "h": 2},
             {"id": "d1", "kind": "lamp", "x": 3, "y": 0, "w": 2, "h": 2},
         ]}))
+    # Item beyond the current floor: accepted (floor grows in the UI,
+    # shrinking never deletes content).
+    outside = validate_layout_json(json.dumps({
+        "office_size": {"width": 16, "depth": 12},
+        "decor": [{"id": "d1", "kind": "sofa", "x": 14, "y": 0, "w": 5, "h": 2}],
+    }))
+    assert outside.decor[0].x == 14
+    # Far beyond the old 80x60 cap: accepted.
+    huge = validate_layout_json('{"office_size":{"width":500,"depth":400}}')
+    assert (huge.office_size.width, huge.office_size.depth) == (500, 400)
+    # Tiny office: accepted.
+    tiny = validate_layout_json('{"office_size":{"width":1,"depth":1}}')
+    assert tiny.office_size.width == 1
+    # Beyond the sane safety cap: rejected.
+    with pytest.raises(ValidationError):
+        validate_layout_json('{"office_size":{"width":5000,"depth":20}}')
     with pytest.raises(ValidationError):
         validate_layout_json(json.dumps({
-            "office_size": {"width": 16, "depth": 12},
-            "decor": [{"id": "d1", "kind": "sofa", "x": 14, "y": 0, "w": 5, "h": 2}],
+            "walls": [{"id": "w1", "x": 5000, "y": 0, "w": 1, "h": 6}],
         }))
-    with pytest.raises(ValidationError):
-        validate_layout_json('{"office_size":{"width":500,"depth":20}}')

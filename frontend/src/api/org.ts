@@ -106,13 +106,16 @@ export async function getOrgChart(companyId: string): Promise<OrgChartResponse> 
   return response.json()
 }
 
+// Keys only: translate at call time. Evaluating t() at module load
+// froze Arabic labels before initI18n() loaded the dictionary
+// (CommandPalette imports this module statically).
 const RANK_LABELS: Record<string, string> = {
-  ceo: t("الرئيس التنفيذي"),
-  department_head: t("رئيس قسم"),
-  team_lead: t("قائد فريق"),
-  senior: t("كبير"),
-  member: t("عضو"),
-  intern: t("متدرب"),
+  ceo: "الرئيس التنفيذي",
+  department_head: "رئيس قسم",
+  team_lead: "قائد فريق",
+  senior: "كبير",
+  member: "عضو",
+  intern: "متدرب",
 }
 
 const RANK_COLORS: Record<string, string> = {
@@ -125,7 +128,7 @@ const RANK_COLORS: Record<string, string> = {
 }
 
 export function getRankLabel(rank: string): string {
-  return RANK_LABELS[rank] || rank
+  return RANK_LABELS[rank] ? t(RANK_LABELS[rank]) : rank
 }
 
 export function getRankColor(rank: string): string {

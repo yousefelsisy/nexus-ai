@@ -48,13 +48,13 @@ export interface TaskBoardResponse {
 }
 
 const COLUMN_TITLES: Record<string, string> = {
-  planned: t("مخطط"),
-  in_progress: t("جارٍ"),
-  done: t("تم"),
+  planned: "مخطط",
+  in_progress: "جارٍ",
+  done: "تم",
 }
 
 export function getColumnTitle(column: string): string {
-  return COLUMN_TITLES[column] || column
+  return COLUMN_TITLES[column] ? t(COLUMN_TITLES[column]) : column
 }
 
 const COLUMN_ORDER = ['planned', 'in_progress', 'done']

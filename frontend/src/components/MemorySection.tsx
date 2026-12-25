@@ -16,10 +16,10 @@ import { listEmployees, EmployeePublic } from '../api/employees'
 import { t } from '../i18n'
 
 const SCOPE_LABELS: Record<string, string> = {
-  company: t("شركة"),
-  employee: t("موظف"),
-  task: t("مهمة"),
-  user: t("مستخدم"),
+  company: "شركة",
+  employee: "موظف",
+  task: "مهمة",
+  user: "مستخدم",
 }
 
 export function MemorySection({ companyId }: { companyId: string }) {
@@ -123,19 +123,20 @@ export function MemorySection({ companyId }: { companyId: string }) {
   const visible = scopeFilter ? memories.filter((m) => m.scope === scopeFilter) : memories
 
   return (
-    <div>
-      <h2>{t("الذاكرة")}</h2>
+    <div className="memory-section">
+      <div className="section-header"><h2>{t("الذاكرة")}</h2></div>
       {error && <div className="error-message">{error}</div>}
 
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 20 }}>
+      <div className="memory-toolbar">
         <input
+          type="text"
           aria-label={t("بحث في الذاكرة")}
           placeholder={t("ابحث في الذاكرة...")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
         />
-        <button className="btn" onClick={handleSearch}>
+        <button className="btn btn-primary" onClick={handleSearch}>
           {t("بحث")}
         </button>
         <select
@@ -146,11 +147,11 @@ export function MemorySection({ companyId }: { companyId: string }) {
           <option value="">{t("كل النطاقات")}</option>
           {Object.entries(SCOPE_LABELS).map(([v, label]) => (
             <option key={v} value={v}>
-              {label}
+              {t(label)}
             </option>
           ))}
         </select>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <label className="memory-check">
           <input
             type="checkbox"
             checked={showArchived}
@@ -169,10 +170,11 @@ export function MemorySection({ companyId }: { companyId: string }) {
         </button>
       </div>
 
-      <div className="card" style={{ marginBottom: 24, padding: 20 }}>
+      <div className="card memory-form">
         <h3>{editing ? t("تعديل ذاكرة") : t("ذاكرة جديدة")}</h3>
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="memory-form-grid">
           <input
+            type="text"
             aria-label={t("العنوان")}
             placeholder={t("العنوان")}
             value={title}
@@ -185,7 +187,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
             value={content}
             onChange={(e) => setContent(e.target.value)}
           />
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="memory-form-row">
             <select
               aria-label={t("النطاق")}
               value={scope}
@@ -194,7 +196,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
             >
               {Object.entries(SCOPE_LABELS).map(([v, label]) => (
                 <option key={v} value={v}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
@@ -212,7 +214,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 ))}
               </select>
             )}
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <label className="memory-check">
               <input
                 type="checkbox"
                 checked={pinned}
@@ -220,7 +222,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
               />
               {t("مثبّتة")}
             </label>
-            <button className="btn" onClick={handleSubmit}>
+            <button className="btn btn-primary" onClick={handleSubmit}>
               {editing ? t("حفظ التعديل") : t("إضافة")}
             </button>
             {editing && (
@@ -235,28 +237,20 @@ export function MemorySection({ companyId }: { companyId: string }) {
       {loading ? (
         <div className="section-loading">{t("جاري التحميل...")}</div>
       ) : visible.length === 0 ? (
-        <p>{t("لا توجد ذكريات بعد.")}</p>
+        <p className="empty-state">{t("لا توجد ذكريات بعد.")}</p>
       ) : (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div className="memory-grid">
           {visible.map((m) => (
-            <div key={m.id} className="card" style={{ padding: 20 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 10,
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  marginBottom: 10,
-                }}
-              >
+            <div key={m.id} className="card memory-card">
+              <div className="memory-card-head">
                 <strong>{m.title}</strong>
-                <span className="status-badge">{SCOPE_LABELS[m.scope] || m.scope}</span>
+                <span className="status-badge">{SCOPE_LABELS[m.scope] ? t(SCOPE_LABELS[m.scope]) : m.scope}</span>
                 {m.pinned && <span className="status-badge">{t("مثبّتة")}</span>}
                 {m.archived && <span className="status-badge">{t("مؤرشفة")}</span>}
                 {m.source === 'auto' && <span className="status-badge">{t("تلقائية")}</span>}
               </div>
-              <p style={{ margin: '0 0 14px', lineHeight: 1.8 }}>{m.content}</p>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <p>{m.content}</p>
+              <div className="memory-card-actions">
                 <button
                   className="btn btn-secondary"
                   onClick={async () => {

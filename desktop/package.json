@@ -1,6 +1,6 @@
 {
   "name": "nexus-ai-desktop",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "main": "src/main.js",
   "scripts": {

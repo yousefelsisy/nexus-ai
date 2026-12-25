@@ -112,6 +112,7 @@ from app.models.mcp_server import McpServer
 from app.models.membership import CompanyInvite, CompanyMembership, CompanyRole, MembershipEvent
 from app.models.memory import Memory, MemoryScope, MemorySource
 from app.models.office_layout import OfficeLayout
+from app.models.project import Project, ProjectStatus
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
 from app.models.task import Task, TaskStatus
 from app.models.tool_execution import ToolExecution
@@ -137,6 +138,8 @@ __all__ = [
     "MemorySource",
     "Notification",
     "OfficeLayout",
+    "Project",
+    "ProjectStatus",
     "ProviderConnection",
     "ProviderConnectionStatus",
     "PushSubscription",

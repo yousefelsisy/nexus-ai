@@ -15,7 +15,7 @@ from app.db import User
 from app.errors import NotFoundError, ValidationError
 from app.models.employee import Employee
 from app.models.skill import EmployeeSkill, Skill, SkillUsage
-from app.skills.service import extract_zip_skill, parse_skill_md, seed_builtins, slugify
+from app.skills.service import extract_zip_skill, github_raw_candidates, parse_skill_md, seed_builtins, slugify
 from app.skills.vetting import vet_skill
 
 router = APIRouter(prefix="/skills", tags=["skills"])
@@ -156,23 +156,33 @@ async def import_skill(body: SkillImport, user: User = Depends(get_current_user)
         url = body.url or ""
         if not (url.startswith("https://github.com/") or url.startswith("https://raw.githubusercontent.com/")):
             raise ValidationError("Only github.com / raw.githubusercontent.com URLs allowed")
-        raw = url.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
-        if not raw.lower().endswith("skill.md"):
-            raw = raw.rstrip("/") + "/SKILL.md"
-        async with (
-            httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as c,
-            c.stream("GET", raw) as r,
-    ):
-            if r.status_code != 200:
-                raise ValidationError(f"Could not fetch SKILL.md ({r.status_code})")
-            chunks, total = [], 0
-            async for chunk in r.aiter_bytes():
-                total += len(chunk)
-                if total > 1_000_000:
-                    raise ValidationError("SKILL.md too large (max 1MB)")
-                chunks.append(chunk)
-            text = b"".join(chunks).decode("utf-8", "replace")
-            source = "github"
+        candidates = github_raw_candidates(url)
+        if not candidates:
+            raise ValidationError("Only github.com / raw.githubusercontent.com URLs allowed")
+        text = None
+        last_status = None
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as c:
+                for raw in candidates:
+                    async with c.stream("GET", raw) as r:
+                        last_status = r.status_code
+                        if r.status_code != 200:
+                            continue
+                        chunks, total = [], 0
+                        async for chunk in r.aiter_bytes():
+                            total += len(chunk)
+                            if total > 1_000_000:
+                                raise ValidationError("SKILL.md too large (max 1MB)")
+                            chunks.append(chunk)
+                        text = b"".join(chunks).decode("utf-8", "replace")
+                        break
+        except httpx.HTTPError as exc:
+            raise ValidationError(f"Could not fetch SKILL.md: {exc}") from None
+        if text is None:
+            raise ValidationError(
+                f"Could not fetch SKILL.md ({last_status}); paste a direct SKILL.md or folder URL"
+            )
+        source = "github"
     slug, display, desc, instr = parse_skill_md(text)
     async with db.async_session_factory() as session:
         await require_company_role(session, body.company_id, user, CompanyRole.ADMIN)

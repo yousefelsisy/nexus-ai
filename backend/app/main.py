@@ -50,6 +50,7 @@ from app.memory.router import router as memory_router
 from app.office.router import router as office_router
 from app.org.router import router as org_router
 from app.pairing.router import router as pairing_router
+from app.projects.router import router as projects_router
 from app.providers import router as providers_router
 from app.skills.router import router as skills_router
 from app.tasks import router as tasks_router
@@ -192,6 +193,7 @@ app.include_router(actions_router)
 app.include_router(chat_router)
 app.include_router(skills_router)
 app.include_router(admin_board_router)
+app.include_router(projects_router)
 
 
 @app.on_event("startup")
@@ -511,12 +513,20 @@ if _frontend_dist:
                     "boards",
                     "hiring",
                     "pairing",
+                    "projects",
                 )
             ):
                 raise HTTPException(status_code=404, detail="Not found")
             # /assets should 404 if not mounted (no assets dir in dist)
             if full_path.startswith(("assets/", "models/")):
                 raise HTTPException(status_code=404, detail="Not found")
+            # Real files at the dist root (sw.js, manifest.webmanifest,
+            # icons/...) must be served as themselves: returning
+            # index.html for /sw.js broke service-worker registration
+            # ("unsupported MIME type text/html") and the PWA manifest.
+            candidate = (_dist_path / full_path).resolve()
+            if candidate.is_file() and _dist_path in candidate.parents:
+                return FileResponse(str(candidate))
             index_path = _dist_path / "index.html"
             if index_path.exists():
                 return FileResponse(str(index_path))

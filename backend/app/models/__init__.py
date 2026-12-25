@@ -31,6 +31,7 @@ from app.models.membership import (
 )
 from app.models.memory import Memory, MemoryScope, MemorySource
 from app.models.office_layout import OfficeLayout
+from app.models.project import Project, ProjectStatus
 from app.models.proposal import Proposal, ProposalStatus
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
 from app.models.skill import EmployeeSkill, Skill, SkillSource, SkillUsage, SkillVettingStatus
@@ -69,6 +70,8 @@ __all__ = [
     "MemorySource",
     "Notification",
     "OfficeLayout",
+    "Project",
+    "ProjectStatus",
     "Proposal",
     "ProposalStatus",
     "ProviderConnection",

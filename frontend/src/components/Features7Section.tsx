@@ -92,8 +92,8 @@ function StatusLine({ r }: { r: Rec }) {
   )
 }
 
-const row: React.CSSProperties = { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end' }
-const grid: React.CSSProperties = { display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))' }
+const row: React.CSSProperties = { display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'end' }
+const grid: React.CSSProperties = { display: 'grid', gap: 20, gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))' }
 
 export function Features7Section({ companyId, onCompanyCreated }: {
   companyId: string

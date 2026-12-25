@@ -490,7 +490,7 @@ async def run_task(
             await session.flush()
             await create_notification(
                 session, company_id=company_id, user_id=user.id, kind="approval_requested",
-                title="موافقة مطلوبة", body=f"المهمة «{task.title}» تنتظر موافقتك.",
+                title="Approval required", body=f"Task \"{task.title}\" is waiting for your approval.",
                 related_type="approval", related_id=approval.id,
             )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
@@ -545,7 +545,7 @@ async def run_task(
             await session.flush()
             await create_notification(
                 session, company_id=company_id, user_id=user.id, kind="approval_requested",
-                title="موافقة مطلوبة (ميزانية)", body=f"المهمة «{task.title}» توقفت لمراجعة الميزانية.",
+                title="Approval required (budget)", body=f"Task \"{task.title}\" paused for budget review.",
                 related_type="approval", related_id=approval.id,
             )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
@@ -866,7 +866,7 @@ async def run_task(
 
             await create_notification(
                 session, company_id=company_id, user_id=user.id, kind="task_completed",
-                title="اكتملت مهمة", body=f"المهمة «{db_task.title}» اكتملت.",
+                title="Task completed", body=f"Task \"{db_task.title}\" completed.",
                 related_type="task", related_id=db_task.id,
             )
             await session.commit()

@@ -24,7 +24,7 @@ export function AdminBoardSection({ companyId }: { companyId: string }) {
         {items.map(it => (
           <div key={it.kind+it.id} className="card" style={{ padding:20, display:'grid', gap:12 }}>
             <div style={{ display:'flex', gap:12, flexWrap:'wrap', alignItems:'center' }}>
-              <strong>{it.title}</strong><span className="badge">{KIND[it.kind] ? t(KIND[it.kind]) : it.kind}</span>
+              <strong>{tDynamic(it.title)}</strong><span className="badge">{KIND[it.kind] ? t(KIND[it.kind]) : it.kind}</span>
               {it.from && <span className="badge">{t("من:")}{it.from}</span>}
               {it.company && <span className="badge">{it.company}</span>}
             </div>

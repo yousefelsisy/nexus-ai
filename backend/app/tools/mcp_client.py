@@ -13,6 +13,8 @@ def _scrubbed_env() -> dict:
     return {k: os.environ[k] for k in keep if k in os.environ}
 
 
+import contextlib
+
 import httpx
 from pydantic import BaseModel
 
@@ -201,7 +203,14 @@ class StdioMcpSession:
 
 
 class HttpMcpSession:
-    """MCP session over HTTP transport."""
+    """MCP session over HTTP transport (streamable HTTP, JSON or SSE replies).
+
+    The client stays open for the whole session: connect() performs the
+    initialize handshake, list_tools()/call_tool() reuse the same client,
+    and the caller (discover_tools/call_mcp_tool) closes it. Closing the
+    client inside connect()/_send_request() made every HTTP MCP call fail
+    with "Client not connected" (found 2026-12-25 internet audit).
+    """
 
     def __init__(self, url: str, timeout: float = 30.0, secret: str | None = None):
         self.url = url.rstrip("/")
@@ -209,23 +218,68 @@ class HttpMcpSession:
         self.secret = secret
         self._client: httpx.AsyncClient | None = None
         self._initialized = False
+        self._session_id: str | None = None
+        self._request_counter = 0
+
+    def _headers(self) -> dict:
+        headers = {"Accept": "application/json, text/event-stream"}
+        if self.secret:
+            headers["Authorization"] = f"Bearer {self.secret}"
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
+        return headers
+
+    @staticmethod
+    def _parse_body(response: httpx.Response) -> dict:
+        """Parse a JSON or SSE (text/event-stream) JSON-RPC reply."""
+        text = response.text.strip()
+        if not text:
+            return {}
+        try:
+            data = json.loads(text)
+            return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            pass
+        # SSE: take the last data: line that parses and carries a result/id.
+        parsed: dict = {}
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                try:
+                    candidate = json.loads(line[5:].strip())
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(candidate, dict):
+                    parsed = candidate
+        if not parsed:
+            raise McpConnectionError("Invalid JSON/SSE response from MCP server")
+        return parsed
+
+    async def _post(self, payload: dict) -> dict:
+        if self._client is None:
+            raise McpConnectionError("Client not connected")
+        try:
+            # Post to the URL exactly as configured: appending "/" turns
+            # https://host/mcp into /mcp/, which many servers 307-redirect
+            # (and httpx does not follow redirects by default).
+            response = await self._client.post(
+                self.url, json=payload, headers=self._headers()
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            raise McpConnectionError(f"HTTP error: {e}") from e
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            self._session_id = session_id
+        return self._parse_body(response)
 
     async def connect(self) -> dict:
         """Connect to MCP server and send initialize handshake."""
-        headers = {}
-        if self.secret:
-            headers["Authorization"] = f"Bearer {self.secret}"
-
-        self._client = httpx.AsyncClient(
-            timeout=self.timeout,
-            headers=headers,
-            trust_env=False,
-        )
-
+        self._client = httpx.AsyncClient(timeout=self.timeout, trust_env=False)
         try:
-            response = await self._client.post(
-                f"{self.url}/",
-                json={
+            self._request_counter += 1
+            data = await self._post(
+                {
                     "jsonrpc": "2.0",
                     "method": "initialize",
                     "params": {
@@ -233,70 +287,38 @@ class HttpMcpSession:
                         "capabilities": {"tools": {}},
                         "clientInfo": {"name": "nexus-ai", "version": APP_VERSION},
                     },
-                    "id": 1,
-                },
+                    "id": self._request_counter,
+                }
             )
-            response.raise_for_status()
-            data = response.json()
-
-            if data.get("method") == "initialized":
-                self._initialized = True
-                return data.get("params", {})
-
+            if "error" in data:
+                raise McpConnectionError(f"MCP initialize error: {data['error']}")
             self._initialized = True
-            return {}
-        except httpx.HTTPStatusError as e:
-            raise McpConnectionError(f"HTTP error during init: {e}") from e
-        finally:
+            # Spec: client confirms with notifications/initialized. Some
+            # servers reject later calls without it; a failure here is not
+            # fatal for servers that do not expect it.
+            with contextlib.suppress(McpConnectionError):
+                await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            return data.get("result", {})
+        except Exception:
             await self.close()
+            raise
 
     async def _send_request(self, method: str, params: dict | None = None) -> dict:
         """Send a JSON-RPC request via HTTP."""
-        if self._client is None:
-            raise McpConnectionError("Client not connected")
-
-        headers = {}
-        if self.secret:
-            headers["Authorization"] = f"Bearer {self.secret}"
-
-        try:
-            response = await self._client.post(
-                f"{self.url}/",
-                json={
-                    "jsonrpc": "2.0",
-                    "method": method,
-                    "params": params or {},
-                    "id": 2,
-                },
-                headers=headers,
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            # Handle SSE streaming for some servers
-            if isinstance(data, str):
-                # Try to parse as JSON from SSE-like format
-                lines = data.strip().split("\n")
-                for line in lines:
-                    line = line.strip()
-                    if line.startswith("data: "):
-                        line = line[6:]
-                    if line:
-                        try:
-                            data = json.loads(line)
-                            break
-                        except json.JSONDecodeError:
-                            continue
-
-            if "result" in data:
-                return data["result"]
-            return data
-        except httpx.HTTPStatusError as e:
-            raise McpConnectionError(f"HTTP error: {e}") from e
-        except json.JSONDecodeError as e:
-            raise McpConnectionError(f"Invalid JSON response: {e}") from e
-        finally:
-            await self.close()
+        self._request_counter += 1
+        data = await self._post(
+            {
+                "jsonrpc": "2.0",
+                "method": method,
+                "params": params or {},
+                "id": self._request_counter,
+            }
+        )
+        if "error" in data:
+            raise McpConnectionError(f"MCP error: {data['error']}")
+        if "result" in data:
+            return data["result"]
+        return data
 
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""

@@ -1,4 +1,4 @@
-import { officeSizeOf, type OfficeLayoutData, type RoomItem, type DeskItem, type ZoneItem, type DecorItem, type DecorKind, type PresenceItem } from '../api/office'
+import { officeSizeOf, OFFICE_MAX_WIDTH, OFFICE_MAX_DEPTH, type OfficeLayoutData, type RoomItem, type DeskItem, type ZoneItem, type DecorItem, type DecorKind, type PresenceItem, type WallItem, type DoorItem } from '../api/office'
 
 export const GRID_SIZE = 20
 export const DESK_MIN_W = 3
@@ -104,11 +104,15 @@ export function getZoneAt(layout: OfficeLayoutData, x: number, y: number): ZoneI
 export function findSelectedItem(
   layout: OfficeLayoutData,
   selectedId: string
-): { type: 'room' | 'desk' | 'zone' | 'decor'; item: RoomItem | DeskItem | ZoneItem | DecorItem } | null {
+): { type: 'room' | 'desk' | 'zone' | 'decor' | 'wall' | 'door'; item: RoomItem | DeskItem | ZoneItem | DecorItem | WallItem | DoorItem } | null {
   const desk = layout.desks.find((d) => d.id === selectedId)
   if (desk) return { type: 'desk', item: desk }
   const decor = (layout.decor ?? []).find((d) => d.id === selectedId)
   if (decor) return { type: 'decor', item: decor }
+  const wall = (layout.walls ?? []).find((w) => w.id === selectedId)
+  if (wall) return { type: 'wall', item: wall }
+  const door = (layout.doors ?? []).find((d) => d.id === selectedId)
+  if (door) return { type: 'door', item: door }
   const zone = layout.zones.find((z) => z.id === selectedId)
   if (zone) return { type: 'zone', item: zone }
   const room = layout.rooms.find((r) => r.id === selectedId)
@@ -169,7 +173,29 @@ export function clampToGrid(value: number, min: number = 0): number {
 
 export function layoutToCanvasSize(layout: OfficeLayoutData): { width: number; height: number } {
   const size = officeSizeOf(layout)
-  return { width: size.width * GRID_SIZE, height: size.depth * GRID_SIZE }
+  const bounds = contentBounds(layout)
+  return {
+    width: Math.max(size.width, bounds.width) * GRID_SIZE,
+    height: Math.max(size.depth, bounds.depth) * GRID_SIZE,
+  }
+}
+
+/** Grow the office floor (and the main room with it) so a placed/moved/
+ *  resized item always fits: editing is unrestricted, the floor follows
+ *  the content instead of blocking it. Capped only by the sane safety
+ *  maximum; items beyond it still render (canvas covers content). */
+export function growOfficeToFit(layout: OfficeLayoutData, rect: { x: number; y: number; w: number; h: number }): OfficeLayoutData {
+  const size = officeSizeOf(layout)
+  const width = Math.min(OFFICE_MAX_WIDTH, Math.max(size.width, rect.x + rect.w))
+  const depth = Math.min(OFFICE_MAX_DEPTH, Math.max(size.depth, rect.y + rect.h))
+  if (width === size.width && depth === size.depth) return layout
+  return {
+    ...layout,
+    office_size: { width, depth },
+    rooms: layout.rooms.map((r) => (r.id === 'room_main' || (r.x === 0 && r.y === 0)
+      ? { ...r, x: 0, y: 0, w: width, h: depth }
+      : r)),
+  }
 }
 
 /** Smallest office that still contains every placed item (rooms excluded:
@@ -177,7 +203,7 @@ export function layoutToCanvasSize(layout: OfficeLayoutData): { width: number; h
 export function contentBounds(layout: OfficeLayoutData): { width: number; depth: number } {
   let width = 0
   let depth = 0
-  for (const item of [...layout.desks, ...layout.zones, ...(layout.walls ?? []),
+  for (const item of [...layout.rooms, ...layout.desks, ...layout.zones, ...(layout.walls ?? []),
     ...(layout.doors ?? []), ...(layout.decor ?? [])]) {
     width = Math.max(width, item.x + item.w)
     depth = Math.max(depth, item.y + item.h)
@@ -317,6 +343,237 @@ export interface OfficeSizePreset { label: string; width: number; depth: number 
 export const OFFICE_SIZE_PRESETS: OfficeSizePreset[] = [
   { label: "صغير", width: 24, depth: 16 },
   { label: "متوسط", width: 32, depth: 20 },
-  { label: "كبير", width: 44, depth: 28 },
+  { label: "كبير الحجم", width: 44, depth: 28 },
   { label: "واسع جدًا", width: 56, depth: 36 },
 ]
+
+// ---- Wall building: endpoint snapping, joining, gap-free rendering ----
+// Walls/doors are grid-cell rects. A wall "joins" another segment when
+// their cells are edge-adjacent at an endpoint (corner, T, or end-to-end
+// collinear) — that is what closes a room with no gap and no overlap.
+// Placement/dragging magnet-snaps a wall/door within 2 cells of a join
+// onto the exact joining cell; collinear segments that end up adjacent
+// or overlapping merge into one, so building never stacks duplicates.
+
+export interface SegRect { id: string; x: number; y: number; w: number; h: number }
+
+export function segOrientation(s: { w: number; h: number }): 'h' | 'v' {
+  return s.w >= s.h ? 'h' : 'v'
+}
+
+function overlapCells(a: SegRect, b: SegRect): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? w * h : 0
+}
+
+/** True when segments a and b meet at an endpoint with no gap/overlap:
+ *  end-to-end collinear, corner (end against the other's end cell side),
+ *  or T (end against the other's side). Side-by-side parallel walls and
+ *  overlapping/crossing segments do not count. */
+export function segmentsJoin(a: SegRect, b: SegRect): boolean {
+  if (overlapCells(a, b) > 0) return false
+  const ao = segOrientation(a), bo = segOrientation(b)
+  if (ao === bo) {
+    // Collinear end-to-end (same line, touching ends).
+    if (ao === 'h') return a.y === b.y && a.h === b.h && (a.x + a.w === b.x || b.x + b.w === a.x)
+    return a.x === b.x && a.w === b.w && (a.y + a.h === b.y || b.y + b.h === a.y)
+  }
+  // Perpendicular: an end of one touches the side of the other.
+  const hSeg = ao === 'h' ? a : b
+  const vSeg = ao === 'h' ? b : a
+  // Vertical end (top/bottom cell) against horizontal side, or the
+  // horizontal end against the vertical side. The touching column/row
+  // must lie within the other segment's span.
+  const vEndTouch = (vSeg.y === hSeg.y + hSeg.h || vSeg.y + vSeg.h === hSeg.y) &&
+    vSeg.x >= hSeg.x && vSeg.x < hSeg.x + hSeg.w
+  const hEndTouch = (hSeg.x === vSeg.x + vSeg.w || hSeg.x + hSeg.w === vSeg.x) &&
+    hSeg.y >= vSeg.y && hSeg.y < vSeg.y + vSeg.h
+  return vEndTouch || hEndTouch
+}
+
+/** Magnet-snap a wall/door candidate (placement ghost, click, drag) to
+ *  the nearest position within 2 cells that joins an existing segment.
+ *  Already-joined, crossing (plus junction) and collinear-overlapping
+ *  candidates are left exactly where the user put them. */
+export function snapSegmentPlacement<T extends SegRect>(
+  candidate: T, others: SegRect[],
+): T {
+  const pool = others.filter((o) => o.id !== candidate.id)
+  if (!pool.length) return candidate
+  const joined = pool.some((o) => segmentsJoin(candidate, o))
+  if (joined) return candidate
+  // A deliberate crossing (overlap interior to both) or collinear
+  // overlap (merged on drop) must not be snapped away.
+  for (const o of pool) {
+    if (overlapCells(candidate, o) === 0) continue
+    const collinear = segOrientation(candidate) === segOrientation(o) &&
+      (segOrientation(candidate) === 'h' ? candidate.y === o.y : candidate.x === o.x)
+    const crossInterior =
+      candidate.x > o.x - candidate.w && candidate.x < o.x + o.w &&
+      candidate.y > o.y - candidate.h && candidate.y < o.y + o.h &&
+      !(candidate.x + candidate.w === o.x + o.w && candidate.y + candidate.h === o.y + o.h)
+    const overlapAtEndOnly =
+      (candidate.x + candidate.w === o.x + 1 || candidate.x === o.x + o.w - 1 ||
+       candidate.y + candidate.h === o.y + 1 || candidate.y === o.y + o.h - 1)
+    if (collinear || (crossInterior && !overlapAtEndOnly)) return candidate
+  }
+  let best: T | null = null
+  let bestScore = -Infinity
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -2; dy <= 2; dy++) {
+      const dist = Math.abs(dx) + Math.abs(dy)
+      if (dist === 0 || dist > 2) continue
+      const moved = { ...candidate, x: candidate.x + dx, y: candidate.y + dy }
+      if (moved.x < 0 || moved.y < 0) continue
+      const joins = pool.filter((o) => segmentsJoin(moved, o)).length
+      if (!joins) continue
+      const overlaps = pool.reduce((n, o) => n + overlapCells(moved, o), 0)
+      const score = joins * 10 - dist * 3 - overlaps * 6
+      if (score > bestScore) { bestScore = score; best = moved }
+    }
+  }
+  return best ?? candidate
+}
+
+/** Merge collinear walls that overlap or touch end-to-end into single
+ *  segments (no stacked duplicates, no hairline gaps). The preferred
+ *  id (the wall being placed/dragged) survives a merge. */
+export function mergeCollinearWalls<T extends SegRect>(walls: T[], preferId?: string): T[] {
+  const result = [...walls]
+  let merged = true
+  while (merged) {
+    merged = false
+    outer: for (let i = 0; i < result.length; i++) {
+      for (let j = i + 1; j < result.length; j++) {
+        const a = result[i], b = result[j]
+        if (segOrientation(a) !== segOrientation(b)) continue
+        const horiz = segOrientation(a) === 'h'
+        const sameLine = horiz ? (a.y === b.y && a.h === b.h) : (a.x === b.x && a.w === b.w)
+        if (!sameLine) continue
+        const a0 = horiz ? a.x : a.y, a1 = a0 + (horiz ? a.w : a.h)
+        const b0 = horiz ? b.x : b.y, b1 = b0 + (horiz ? b.w : b.h)
+        if (a1 < b0 || b1 < a0) continue // a real gap: keep both
+        const start = Math.min(a0, b0), end = Math.max(a1, b1)
+        const keep = (preferId && (a.id === preferId || b.id === preferId))
+          ? (a.id === preferId ? a : b) : a
+        const combined = horiz
+          ? { ...keep, x: start, w: end - start }
+          : { ...keep, y: start, h: end - start }
+        result.splice(j, 1)
+        result[i] = combined
+        merged = true
+        break outer
+      }
+    }
+  }
+  return result
+}
+
+/** Snap a dragged wall endpoint (cell coordinate along the wall axis)
+ *  to the exact joining coordinate of a nearby segment: corner column/
+ *  row, T-junction approach, or end-to-end meeting point. */
+export function snapWallEnd(
+  wall: SegRect, end: 'start' | 'end', coord: number, others: SegRect[],
+): number {
+  const horiz = segOrientation(wall) === 'h'
+  const targets: number[] = []
+  for (const o of others) {
+    if (o.id === wall.id) continue
+    if (segOrientation(o) !== segOrientation(wall)) {
+      // Perpendicular segment: corner = its line coordinate; T = the
+      // cell just before its line (approaching from the wall's side).
+      const line = horiz ? o.x : o.y
+      const spansRow = horiz
+        ? (wall.y >= o.y && wall.y < o.y + o.h)
+        : (wall.x >= o.x && wall.x < o.x + o.w)
+      const adjacentLine = horiz
+        ? (o.y + o.h === wall.y || o.y === wall.y + wall.h)
+        : (o.x + o.w === wall.x || o.x === wall.x + wall.w)
+      if (adjacentLine) targets.push(line) // corner cell
+      if (spansRow) targets.push(end === 'end' ? line - 1 : line + (horiz ? o.w : o.h))
+    } else {
+      // Collinear segment on the same line: meet it end-to-end.
+      const sameLine = horiz ? o.y === wall.y : o.x === wall.x
+      if (!sameLine) continue
+      targets.push(end === 'end'
+        ? (horiz ? o.x : o.y) - 1
+        : (horiz ? o.x + o.w : o.y + o.h))
+    }
+  }
+  if (targets.includes(coord)) return coord // already exactly joining
+  let best = coord
+  for (const target of targets) {
+    if (Math.abs(target - coord) <= 1 &&
+        (best === coord || Math.abs(target - coord) < Math.abs(best - coord))) best = target
+  }
+  return best
+}
+
+/** Pixel rect for a wall bar with joined ends: ends trim to the
+ *  centreline of a corner segment and extend into a T segment, so
+ *  corners/Ts render as one solid joint instead of a diagonal gap. */
+export function wallRenderRect(
+  wall: SegRect, others: SegRect[], thickness = 6, grid = GRID_SIZE,
+): { x: number; y: number; w: number; h: number } {
+  const t = thickness
+  if (segOrientation(wall) === 'h') {
+    let x1 = wall.x * grid
+    let x2 = (wall.x + wall.w) * grid
+    const y = wall.y * grid + (wall.h * grid - t) / 2
+    for (const o of others) {
+      if (o.id === wall.id || segOrientation(o) !== 'v') continue
+      const centre = o.x * grid + grid / 2
+      const cornerCol = o.x === wall.x || o.x === wall.x + wall.w - 1
+      const adjacentRow = o.y + o.h === wall.y || o.y === wall.y + wall.h
+      const spansRow = wall.y >= o.y && wall.y < o.y + o.h
+      if (cornerCol && (adjacentRow || spansRow)) {
+        if (o.x === wall.x) x1 = Math.max(x1, centre - t / 2)
+        else x2 = Math.min(x2, centre + t / 2)
+      } else if (spansRow && o.x === wall.x - 1) x1 = Math.min(x1, centre - t / 2)
+      else if (spansRow && o.x === wall.x + wall.w) x2 = Math.max(x2, centre + t / 2)
+    }
+    return { x: x1, y, w: Math.max(t, x2 - x1), h: t }
+  }
+  let y1 = wall.y * grid
+  let y2 = (wall.y + wall.h) * grid
+  const x = wall.x * grid + (wall.w * grid - t) / 2
+  for (const o of others) {
+    if (o.id === wall.id || segOrientation(o) !== 'h') continue
+    const centre = o.y * grid + grid / 2
+    const cornerRow = o.y === wall.y || o.y === wall.y + wall.h - 1
+    const adjacentCol = o.x + o.w === wall.x || o.x === wall.x + wall.w
+    const spansCol = wall.x >= o.x && wall.x < o.x + o.w
+    if (cornerRow && (adjacentCol || spansCol)) {
+      if (o.y === wall.y) y1 = Math.max(y1, centre - t / 2)
+      else y2 = Math.min(y2, centre + t / 2)
+    } else if (spansCol && o.y === wall.y - 1) y1 = Math.min(y1, centre - t / 2)
+    else if (spansCol && o.y === wall.y + wall.h) y2 = Math.max(y2, centre + t / 2)
+  }
+  return { x, y: y1, w: t, h: Math.max(t, y2 - y1) }
+}
+
+/** Pixel rect for a door: orientation follows its footprint, or the
+ *  wall line it sits in for a 1x1 door, so it fills the opening. */
+export function doorRenderRect(
+  door: SegRect, walls: SegRect[], thickness = 9, grid = GRID_SIZE,
+): { x: number; y: number; w: number; h: number; horizontal: boolean } {
+  let horizontal = door.w > door.h
+  if (door.w === door.h) {
+    const inHLine = walls.some((w) => segOrientation(w) === 'h' && w.y === door.y &&
+      (w.x + w.w === door.x || door.x + door.w === w.x))
+    const inVLine = walls.some((w) => segOrientation(w) === 'v' && w.x === door.x &&
+      (w.y + w.h === door.y || door.y + door.h === w.y))
+    horizontal = inHLine && !inVLine
+  }
+  if (horizontal) {
+    return {
+      x: door.x * grid, y: door.y * grid + (door.h * grid - thickness) / 2,
+      w: door.w * grid, h: thickness, horizontal,
+    }
+  }
+  return {
+    x: door.x * grid + (door.w * grid - thickness) / 2, y: door.y * grid,
+    w: thickness, h: door.h * grid, horizontal,
+  }
+}
