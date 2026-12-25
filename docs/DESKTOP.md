@@ -8,7 +8,9 @@ drop-in future option because frontend+sidecar are shell-agnostic).
 ## How it runs
 
 1. Shell takes a single-instance lock (second launch focuses the window).
-2. Shell picks a free localhost port and spawns the sidecar with:
+2. Shell picks the stable backend port (`NEXUS_PORT`, default **8000**;
+   a free port only if that one is taken), logs it, and spawns the sidecar
+   with:
    - `NEXUS_DATA_DIR` = `<userData>/data` (SQLite DB, encrypted secret store,
      persisted JWT secret — created on first run, kept across upgrades)
    - `NEXUS_FRONTEND_DIST` = bundled frontend build (served same-origin by
@@ -18,6 +20,24 @@ drop-in future option because frontend+sidecar are shell-agnostic).
 3. Shell waits for `NEXUS_BACKEND_READY` / `GET /health`, opens the window at
    `http://127.0.0.1:<port>/`. Backend logs: `<userData>/logs/backend.log`.
 4. Quit (window/tray) terminates the sidecar.
+
+## Reach it from a phone on the same Wi-Fi (LAN, fixed port)
+
+Launch the desktop app with LAN mode and the fixed port, then open
+`http://PC_IP:8000/` on the phone (same UI and data; sign-in still
+required, and `GET /health` answers on the LAN). Allow the app through
+the OS firewall on private networks only; never port-forward it to the
+internet. See `docs/MOBILE_PAIRING.md` for QR pairing.
+
+```bash
+# Linux / macOS
+NEXUS_LAN=1 NEXUS_PORT=8000 ./NEXUS-AI.AppImage
+```
+
+```powershell
+# Windows (PowerShell)
+$env:NEXUS_LAN = "1"; $env:NEXUS_PORT = "8000"; & ".\NEXUS AI.exe"
+```
 
 ## Build locally (Linux)
 

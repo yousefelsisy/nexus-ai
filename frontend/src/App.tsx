@@ -24,6 +24,7 @@ const ChatSection = lazy(() => import('./components/ChatSection').then(m => ({ d
 const DepartmentsSection = lazy(() => import('./components/DepartmentsSection').then(m => ({ default: m.DepartmentsSection })))
 const Features7Section = lazy(() => import('./components/Features7Section').then(m => ({ default: m.Features7Section })))
 const ProjectsSection = lazy(() => import('./components/ProjectsSection').then(m => ({ default: m.ProjectsSection })))
+const UpdatesSection = lazy(() => import('./components/UpdatesSection').then(m => ({ default: m.UpdatesSection })))
 import { CommandPalette } from './components/CommandPalette'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
@@ -31,12 +32,13 @@ import { ThemeToggle } from './components/ThemeToggle'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { SkeletonCards } from './components/uiStates'
 import { adminBoard } from './api/skills'
+import { checkForUpdate } from './api/updates'
 import { listMembers } from './api/collab'
 import { getCurrentUser, logout, UserPublic } from './api/auth'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates'
 
 interface NavItem {
   id: View
@@ -89,6 +91,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'office', label: "المكتب", icon: <IconOffice />, requiresCompany: true },
       { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
       { id: 'pair', label: "ربط هاتف", icon: <IconChat /> },
+      { id: 'updates', label: "التحديثات والنسخ الاحتياطي", icon: <IconAdmin /> },
     ],
   },
 ]
@@ -246,6 +249,7 @@ function App() {
   const [healthStatus, setHealthStatus] = useState<'connected' | 'disconnected' | 'checking'>('checking')
   const [lastHealthCheck, setLastHealthCheck] = useState<Date | null>(null)
   const [adminCount, setAdminCount] = useState(0)
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null)
   const [myRole, setMyRole] = useState('viewer')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -313,6 +317,14 @@ function App() {
     if (!user || !cid) { setMyRole('viewer'); return }
     listMembers(cid).then(r => setMyRole(r.my_role || 'viewer')).catch(() => setMyRole('viewer'))
   }, [user, selectedCompany, view])
+
+  useEffect(() => {
+    if (!user) return
+    // Check GitHub releases once on open; silent when up to date/offline.
+    checkForUpdate().then(r => {
+      if (r.update_available) setUpdateVersion(r.latest_version)
+    }).catch(() => {})
+  }, [user])
 
   useEffect(() => {
     if (!user) return
@@ -532,6 +544,18 @@ function App() {
           </div>
         )}
 
+        {updateVersion && view !== 'updates' && (
+          <div className="card" role="status" style={{ padding: '16px 20px', marginBottom: 20, display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <strong>{t("يوجد تحديث جديد متاح!")} {updateVersion}</strong>
+            <button className="btn btn-primary" onClick={() => setView('updates')}>
+              {t("عرض خطوات التحديث")}
+            </button>
+            <button className="btn btn-secondary" onClick={() => setUpdateVersion(null)}>
+              {t("لاحقًا")}
+            </button>
+          </div>
+        )}
+
         {currentCompanyId && view !== 'office' && (
           <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
         )}
@@ -623,6 +647,7 @@ function App() {
           <div className="section"><SkillsSection companyId={currentCompanyId} /></div>
         )}
         {view === 'pair' && (<div className="section"><PairPhoneSection /></div>)}
+        {view === 'updates' && (<div className="section"><UpdatesSection /></div>)}
         {view === 'adminboard' && currentCompanyId && (
           <div className="section"><AdminBoardSection companyId={currentCompanyId} /></div>
         )}

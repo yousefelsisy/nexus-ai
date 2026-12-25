@@ -55,6 +55,7 @@ from app.providers import router as providers_router
 from app.skills.router import router as skills_router
 from app.tasks import router as tasks_router
 from app.tools.router import router as tools_router
+from app.updates.router import router as updates_router
 from app.version import APP_VERSION
 
 logger = structlog.get_logger()
@@ -194,11 +195,20 @@ app.include_router(chat_router)
 app.include_router(skills_router)
 app.include_router(admin_board_router)
 app.include_router(projects_router)
+app.include_router(updates_router)
 
 
 @app.on_event("startup")
 async def startup_event():
     configure_logging(debug=settings.DEBUG)
+    # Apply a staged import/restore before any table is touched.
+    try:
+        from app.updates.service import apply_pending_restore
+        if apply_pending_restore():
+            await engine.dispose()
+            logger.info("pending_restore_applied")
+    except Exception:
+        logger.exception("pending_restore_failed")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         # Upgrade old databases: add columns create_all cannot add.

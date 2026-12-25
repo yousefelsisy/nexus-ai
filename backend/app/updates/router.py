@@ -1,0 +1,118 @@
+"""Update check (GitHub releases), backup, export and import endpoints.
+
+All endpoints require the instance admin: backups contain the whole
+database. The update check itself is read-only and silent on failure —
+the UI only shows a notification when a newer release exists.
+"""
+import os
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
+
+from app.auth import get_current_user
+from app.db import User
+from app.updates import service
+from app.version import APP_VERSION
+
+router = APIRouter(prefix="/updates", tags=["updates"])
+_cache: dict = {"at": 0.0, "data": None}
+CACHE_SECONDS = 6 * 3600
+
+
+def _admin(user: User = Depends(get_current_user)) -> User:
+    if not getattr(user, "is_admin", False):
+        raise HTTPException(403, "Instance admin only")
+    return user
+
+
+def _asset(assets, *suffixes):
+    for a in assets:
+        if a.get("name", "").lower().endswith(suffixes):
+            return {"name": a["name"], "url": a.get("browser_download_url"),
+                    "size_bytes": a.get("size")}
+    return None
+
+
+@router.get("/check")
+async def check_update(user: User = Depends(_admin)):
+    base = {"current_version": APP_VERSION, "update_available": False,
+            "latest_version": None, "release_url": None, "notes": None,
+            "windows": None, "linux_deb": None, "linux_appimage": None,
+            "checked": False}
+    if os.environ.get("NEXUS_DISABLE_UPDATE_CHECK") == "1":
+        return base
+    now = time.time()
+    if _cache["data"] and now - _cache["at"] < CACHE_SECONDS:
+        return _cache["data"]
+    repo = os.environ.get("NEXUS_UPDATE_REPO", "yousefelsisy/nexus-ai")
+    if repo.count("/") != 1:
+        return base
+    try:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+            r = await c.get(f"https://api.github.com/repos/{repo}/releases/latest",
+                            headers={"Accept": "application/vnd.github+json",
+                                     "User-Agent": f"nexus-ai/{APP_VERSION}"})
+            r.raise_for_status()
+            rel = r.json()
+    except Exception:
+        return base  # offline / rate-limited: stay silent
+    tag = rel.get("tag_name") or ""
+    assets = rel.get("assets") or []
+    data = {**base, "checked": True,
+            "latest_version": tag.lstrip("vV") or None,
+            "update_available": bool(tag) and service.is_newer(tag),
+            "release_url": rel.get("html_url"),
+            "notes": (rel.get("body") or "")[:4000] or None,
+            "windows": _asset(assets, ".exe"),
+            "linux_deb": _asset(assets, ".deb"),
+            "linux_appimage": _asset(assets, ".appimage")}
+    _cache.update(at=now, data=data)
+    return data
+
+
+@router.post("/backup")
+async def make_backup(user: User = Depends(_admin)):
+    """Automatic local backup before downloading/installing an update."""
+    info = service.local_backup(kind="pre-update")
+    return {"ok": True, "path": info["path"], "size_bytes": info["size_bytes"],
+            "created_at": info["created_at"], "files": len(info["files"])}
+
+
+@router.get("/export")
+async def export_backup(user: User = Depends(_admin)):
+    fd, name = tempfile.mkstemp(suffix=".zip", prefix="nexus-export-")
+    os.close(fd)
+    dest = Path(name)
+    service.create_backup(dest, include_secrets=False, kind="export")
+    return FileResponse(dest, media_type="application/zip",
+                        filename="nexus-ai-backup.zip",
+                        background=BackgroundTask(lambda: dest.unlink(missing_ok=True)))
+
+
+@router.post("/import")
+async def import_backup(file: UploadFile = File(...), user: User = Depends(_admin)):
+    fd, name = tempfile.mkstemp(suffix=".zip", prefix="nexus-import-")
+    path = Path(name)
+    try:
+        total = 0
+        with os.fdopen(fd, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > service.MAX_IMPORT_BYTES:
+                    raise HTTPException(413, "Backup file is too large")
+                out.write(chunk)
+        try:
+            result = service.stage_import(path)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        return {"ok": True, "restart_required": True,
+                "version": result["manifest"].get("version"),
+                "created_at": result["manifest"].get("created_at"),
+                "pre_import_backup": result["pre_import_backup"]}
+    finally:
+        path.unlink(missing_ok=True)

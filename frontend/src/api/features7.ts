@@ -80,6 +80,22 @@ export const morningReport = (cid: string) => req<Rec>(`${c(cid)}/morning-report
 
 // --- Marketplace ----------------------------------------------------------
 export const getMarketplace = (cid: string) => req<Rec>(`${c(cid)}/marketplace`)
+export interface StoreSkill {
+  id: string; name: string; slug: string; description: string; repo: string
+  repo_url: string; skill_path: string; skill_url: string; stars: number
+  forks: number; license: string | null; updated_at: string | null
+  vetting_status: string; vetting_findings: string[]; installed: boolean
+}
+export interface SkillsStore {
+  items: StoreSkill[]; total_repositories: number; repositories_scanned: number
+  cached: boolean; stale: boolean; fetched_at: string; token_required: boolean
+  rate_limit: { remaining: number | null; reset_at: string | null }
+}
+export const getSkillsStore = (cid: string, q = '', sort = 'stars', refresh = false) =>
+  req<SkillsStore>(
+    `${c(cid)}/marketplace/skills-store?q=${encodeURIComponent(q)}` +
+    `&sort=${encodeURIComponent(sort)}&refresh=${refresh}`,
+  )
 export const installSkillFromUrl = (cid: string, url: string) =>
   post<Rec>(`${c(cid)}/marketplace/install-skill`, { url })
 export const installEmployeeTemplate = (cid: string, templateId: string) =>

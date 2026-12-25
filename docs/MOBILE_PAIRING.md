@@ -18,8 +18,11 @@ address (unless 8000 was taken at that launch).
 
 ## Wi-Fi pairing (daily use)
 
-1. Start with LAN enabled: `NEXUS_LAN=1` (desktop) or `make dev-lan`.
-   The backend then binds `0.0.0.0`; `GET /health` answers over LAN.
+1. Start with LAN enabled and the fixed port:
+   `NEXUS_LAN=1 NEXUS_PORT=8000` (desktop; see `docs/DESKTOP.md` for
+   per-OS launch commands) or `make dev-lan`.
+   The backend then binds `0.0.0.0:8000`, a phone on the same Wi-Fi can
+   open `http://PC_IP:8000/`, and `GET /health` answers over LAN.
    LAN stays opt-in per docs/SECURITY.md — never port-forward to the internet.
 2. In the desktop app choose **Pair a phone** (tray menu, or the
    "ربط هاتف" page). Every reachable non-loopback IPv4 address is listed

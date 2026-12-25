@@ -4,4 +4,4 @@ Keep in sync with backend/pyproject.toml, frontend/package.json and
 desktop/package.json on release.
 """
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"

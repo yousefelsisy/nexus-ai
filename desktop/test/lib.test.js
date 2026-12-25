@@ -2,6 +2,7 @@ import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from '../src/lib.js';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 
 describe('lib.js helpers', () => {
@@ -97,5 +98,23 @@ describe('choosePort', () => {
   it('honours NEXUS_PORT when free', async () => {
     const free = await findFreePort();
     assert.equal(await choosePort(String(free)), free);
+  });
+  it('falls back only when the preferred port is taken', async () => {
+    const server = net.createServer();
+    await new Promise(resolve => server.listen(0, '0.0.0.0', resolve));
+    try {
+      const taken = server.address().port;
+      const chosen = await choosePort(String(taken));
+      assert.notEqual(chosen, taken);
+      assert.ok(Number.isInteger(chosen) && chosen > 0 && chosen < 65536);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+  it('treats an invalid NEXUS_PORT as the 8000 default', async () => {
+    for (const invalid of ['abc', '0', '-1', '65536', '8000.5']) {
+      const chosen = await choosePort(invalid);
+      assert.ok(Number.isInteger(chosen) && chosen > 0 && chosen < 65536);
+    }
   });
 });

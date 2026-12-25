@@ -67,14 +67,21 @@ export function tryPort(port, host = '0.0.0.0') {
     const server = net.createServer();
     server.unref();
     server.on('error', () => resolve(false));
-    server.listen(port, host, () => server.close(() => resolve(true)));
+    try {
+      server.listen(port, host, () => server.close(() => resolve(true)));
+    } catch {
+      resolve(false);
+    }
   });
 }
 
 // Stable port so a paired phone's saved address survives restarts:
 // NEXUS_PORT if set, else 8000, free port only if that is taken.
 export async function choosePort(envPort) {
-  const preferred = Number(envPort) || 8000;
+  const parsed = Number(envPort);
+  const preferred = Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535
+    ? parsed
+    : 8000;
   if (await tryPort(preferred)) return preferred;
   return findFreePort();
 }

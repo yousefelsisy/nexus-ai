@@ -23,6 +23,20 @@ const base: Handler[] = [
   ['GET', '/meetings', [{ id: 'm1', title: 'اجتماع التسعير', status: 'draft', agenda: 'مراجعة الأسعار' }]],
   ['GET', '/schedules', [{ id: 's1', title: 'متابعة صباحية', enabled: true, time: '09:00' }]],
   ['GET', '/morning-report', { summary: 'كل شيء على ما يرام' }],
+  ['GET', '/marketplace/skills-store', {
+    items: [{
+      id: 'globex/big:skills/video/SKILL.md', name: 'video-editor', slug: 'video-editor',
+      description: 'Edit videos well', repo: 'globex/big-skills',
+      repo_url: 'https://github.com/globex/big-skills', skill_path: 'skills/video/SKILL.md',
+      skill_url: 'https://github.com/globex/big-skills/blob/main/skills/video/SKILL.md',
+      stars: 999, forks: 50, license: 'Apache-2.0', updated_at: null,
+      vetting_status: 'ok', vetting_findings: [], installed: false,
+    }],
+    total_repositories: 10, repositories_scanned: 2, cached: false, stale: false,
+    fetched_at: '2026-12-25T00:00:00Z', token_required: false,
+    rate_limit: { remaining: 9, reset_at: null },
+  }],
+  ['POST', '/marketplace/install-skill', { id: 'sk9', name: 'video-editor' }],
   ['GET', '/marketplace', {
     employee_templates: [{ id: 'tpl1', name: 'مسؤول مبيعات', description: 'يبيع الأحذية' }],
     skills: [{ id: 'sk1', name: 'مهارة الشحن', url: 'https://example.com/skill' }],
@@ -61,6 +75,14 @@ describe('Features7Section', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'السوق' }))
     expect(await screen.findByText('مسؤول مبيعات')).toBeTruthy()
+    // GitHub skills store: star-ranked card with license + explicit install.
+    expect(await screen.findByText('video-editor')).toBeTruthy()
+    expect(screen.getByText(/999/)).toBeTruthy()
+    expect(screen.getByText('Apache-2.0')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'تثبيت بعد الفحص' }))
+    await waitFor(() => expect(mockFetch.mock.calls.some(
+      ([url, opts]) => String(url).includes('/marketplace/install-skill') && opts?.method === 'POST',
+    )).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: 'إضافة هذا الموظف' }))
     await waitFor(() => expect(mockFetch.mock.calls.some(
       ([url, opts]) => String(url).includes('/marketplace/employee-template') && opts?.method === 'POST',

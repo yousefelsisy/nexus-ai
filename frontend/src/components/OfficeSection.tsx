@@ -2078,4 +2078,3 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     </div>
   )
 }
-

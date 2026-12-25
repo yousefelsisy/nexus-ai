@@ -15,11 +15,20 @@ import uvicorn
 from pathlib import Path
 
 
-def find_free_port() -> int:
-    """Find a free port on localhost."""
+def find_free_port(host: str = "127.0.0.1") -> int:
+    """Find a free port on the interface uvicorn will bind."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind((host, 0))
         return s.getsockname()[1]
+
+
+def preferred_port() -> int:
+    """NEXUS_PORT when valid, else the stable default 8000."""
+    try:
+        port = int(os.environ.get("NEXUS_PORT") or 8000)
+    except ValueError:
+        return 8000
+    return port if 1 <= port <= 65535 else 8000
 
 
 def generate_secret_key() -> str:
@@ -56,7 +65,7 @@ def prepare_env():
     else:
         data_dir = Path.home() / ".nexus-ai" / "data"
 
-    port = int(os.environ.get("NEXUS_PORT") or 8000)
+    port = preferred_port()
     host = "0.0.0.0" if os.environ.get("NEXUS_LAN") == "1" else os.environ.get("NEXUS_HOST", "127.0.0.1")
 
     # Create data directory
@@ -87,7 +96,7 @@ def prepare_env():
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind((host, port))
     except OSError:
-        port = find_free_port()
+        port = find_free_port(host)
     os.environ["NEXUS_PORT"] = str(port)
     print(f"NEXUS backend listening on {host}:{port}", flush=True)
 

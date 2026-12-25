@@ -5,7 +5,7 @@ import {
   Rec, asList, listMeetings, createMeeting, runMeeting, interveneMeeting,
   approveMeetingActions, listSchedules, createSchedule, updateSchedule,
   deleteSchedule, runScheduleNow, morningReport, getMarketplace,
-  installSkillFromUrl, installEmployeeTemplate, listVisualMemories,
+  installSkillFromUrl, installEmployeeTemplate, getSkillsStore, SkillsStore, listVisualMemories,
   createVisualMemory, visualMemoryImageUrl, createRetailCodCompany,
   listNotifications, subscribeNotifications, testNotification,
   markNotificationRead, listSimulations, createSimulation,
@@ -118,6 +118,11 @@ export function Features7Section({ companyId, onCompanyCreated }: {
 
   const [market, setMarket] = useState<Rec | null>(null)
   const [skillUrl, setSkillUrl] = useState('')
+  const [store, setStore] = useState<SkillsStore | null>(null)
+  const [storeQuery, setStoreQuery] = useState('')
+  const [storeSort, setStoreSort] = useState('stars')
+  const [storeBusy, setStoreBusy] = useState(false)
+  const [storeError, setStoreError] = useState('')
 
   const [visuals, setVisuals] = useState<Rec[]>([])
   const [vTitle, setVTitle] = useState(''); const [vDesc, setVDesc] = useState('')
@@ -141,12 +146,22 @@ export function Features7Section({ companyId, onCompanyCreated }: {
     finally { setBusy(false) }
   }, [])
 
+  const loadStore = useCallback(async (q: string, sort: string, refresh: boolean) => {
+    setStoreBusy(true); setStoreError('')
+    try { setStore(await getSkillsStore(companyId, q, sort, refresh)) }
+    catch (e) { setStoreError(errMsg(e)) }
+    finally { setStoreBusy(false) }
+  }, [companyId])
+
   const load = useCallback(async (which: Tab) => {
     setError('')
     try {
       if (which === 'meetings') setMeetings(await listMeetings(companyId))
       else if (which === 'workday') setSchedules(await listSchedules(companyId))
-      else if (which === 'marketplace') setMarket(await getMarketplace(companyId))
+      else if (which === 'marketplace') {
+        setMarket(await getMarketplace(companyId))
+        void loadStore('', 'stars', false)
+      }
       else if (which === 'visual') setVisuals(await listVisualMemories(companyId))
       else if (which === 'notifications') {
         const { items, raw } = await listNotifications(companyId)
@@ -155,7 +170,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
       } else if (which === 'simulations') setSims(await listSimulations(companyId))
       setLoaded(prev => ({ ...prev, [which]: true }))
     } catch (e) { setError(errMsg(e)); setLoaded(prev => ({ ...prev, [which]: true })) }
-  }, [companyId])
+  }, [companyId, loadStore])
 
   useEffect(() => { setLoaded({}); setReport(null); setTemplateResult(null) }, [companyId])
   useEffect(() => { if (!loaded[tab] && tab !== 'template') void load(tab) }, [tab, loaded, load])
@@ -378,6 +393,80 @@ export function Features7Section({ companyId, onCompanyCreated }: {
 
       {tab === 'marketplace' && loaded.marketplace && (
         <div>
+          <section className="card" style={{ marginBottom: 24, display: 'grid', gap: 16 }}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <h3 style={{ margin: 0 }}>{t("متجر مهارات GitHub")}</h3>
+              <p style={{ margin: 0 }}>{t("يفحص GitHub عن مهارات SKILL.md ويرتبها حسب النجوم. لا يحتاج إلى رمز، ولا يُثبّت شيئًا إلا بعد ضغطك وفحص الأمان.")}</p>
+            </div>
+            <form style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end' }}
+              onSubmit={e => { e.preventDefault(); void loadStore(storeQuery, storeSort, false) }}>
+              <div className="form-group" style={{ flex: '1 1 260px', margin: 0 }}>
+                <label htmlFor="f7-store-q">{t("ابحث في المهارات")}</label>
+                <input id="f7-store-q" type="search" value={storeQuery}
+                  onChange={e => setStoreQuery(e.target.value)}
+                  placeholder={t("مثال: video, security, arabic")} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label htmlFor="f7-store-sort">{t("الترتيب")}</label>
+                <select id="f7-store-sort" value={storeSort}
+                  onChange={e => { setStoreSort(e.target.value); void loadStore(storeQuery, e.target.value, false) }}>
+                  <option value="stars">{t("الأعلى نجومًا")}</option>
+                  <option value="updated">{t("الأحدث تحديثًا")}</option>
+                  <option value="forks">{t("الأكثر نسخًا")}</option>
+                </select>
+              </div>
+              <button className="btn btn-primary" disabled={storeBusy}>
+                {storeBusy ? t("جاري الفحص...") : t("ابحث في GitHub")}
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={storeBusy}
+                onClick={() => void loadStore(storeQuery, storeSort, true)}>{t("تحديث")}</button>
+            </form>
+            {storeError && <div className="error-message" role="alert">{storeError}</div>}
+            {store && (
+              <p style={{ margin: 0 }}>
+                {store.items.length} {t("مهارة من")} {store.repositories_scanned} {t("مستودعًا مفحوصًا")}
+                {store.cached ? ` · ${t("نتائج محفوظة مؤقتًا")}` : ''}
+                {store.stale ? ` · ${t("قد تكون قديمة بسبب حد GitHub")}` : ''}
+              </p>
+            )}
+            {storeBusy && !store && <p className="empty-state">{t("جاري فحص GitHub...")}</p>}
+            {store && store.items.length === 0 && !storeBusy && (
+              <p className="empty-state">{t("لا توجد مهارات مطابقة. جرّب كلمة بحث أخرى.")}</p>
+            )}
+            <div style={grid}>
+              {(store?.items ?? []).map(item => (
+                <article key={item.id} className="card"
+                  style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <h4 style={{ margin: 0 }}>{item.name}</h4>
+                    <span className="badge">★ {item.stars.toLocaleString()}</span>
+                    <span className="badge">{item.license || t("لا ترخيص مكتشف")}</span>
+                    <span className="badge">{t("فحص:")} {t(item.vetting_status === 'ok' ? "سليم" : item.vetting_status === 'warning' ? "تحذير" : item.vetting_status === 'blocked' ? "محظور" : "غير معروف")}</span>
+                  </div>
+                  <p style={{ margin: 0 }}>{item.description || t("لا وصف متاح")}</p>
+                  <div dir="ltr" style={{ textAlign: 'left', display: 'grid', gap: 4, overflowWrap: 'anywhere' }}>
+                    <span>{item.repo}</span>
+                    <small>{item.skill_path}</small>
+                  </div>
+                  {item.vetting_findings.length > 0 && (
+                    <small>{t("ملاحظات الفحص:")} {item.vetting_findings.join(', ')}</small>
+                  )}
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button className="btn btn-primary"
+                      disabled={busy || item.installed || item.vetting_status === 'blocked'}
+                      onClick={() => void act(async () => {
+                        await installSkillFromUrl(companyId, item.skill_url)
+                        await loadStore(storeQuery, storeSort, false)
+                      }, t("تم تثبيت المهارة"))}>
+                      {item.installed ? t("مثبتة") : t("تثبيت بعد الفحص")}
+                    </button>
+                    <a className="btn btn-secondary" href={item.skill_url}
+                      target="_blank" rel="noreferrer">{t("عرض على GitHub")}</a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
           <form className="card" style={{ marginBottom: 20 }} onSubmit={e => {
             e.preventDefault()
             void act(async () => {

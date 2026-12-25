@@ -48,6 +48,7 @@ from app.models.membership import CompanyMembership
 from app.models.skill import Skill
 from app.models.task import Task, TaskStatus
 from app.skills.service import github_raw_candidates, parse_skill_md, slugify
+from app.skills.store import search_skills_store
 from app.skills.vetting import vet_skill
 
 logger = structlog.get_logger()
@@ -782,6 +783,39 @@ async def marketplace_catalog(company_id: str, user: User = Depends(get_current_
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
     return {"skill_sources": SKILL_CATALOG, "employee_templates": EMPLOYEE_TEMPLATES}
+
+
+@router.get("/companies/{company_id}/marketplace/skills-store")
+async def marketplace_skills_store(
+    company_id: str,
+    q: str = Query(default="", max_length=120),
+    sort: str = Query(default="stars", pattern="^(stars|updated|forks)$"),
+    refresh: bool = Query(default=False),
+    user: User = Depends(get_current_user),
+):
+    """GitHub skills store: discovery only, nothing installs from here.
+
+    Browsing is viewer+; installing stays admin+ through install-skill,
+    which re-fetches and re-vets the SKILL.md on the explicit click.
+    """
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        installed = (
+            await session.execute(select(Skill).where(Skill.company_id == company_id))
+        ).scalars().all()
+    installed_urls = {s.source_url for s in installed if s.source_url}
+    installed_names = {s.name for s in installed}
+    payload = await search_skills_store(q=q, sort=sort, refresh=refresh)
+    items = []
+    for item in payload["items"]:
+        items.append(
+            {
+                **item,
+                "installed": item["skill_url"] in installed_urls
+                or slugify(item.get("slug") or item["name"]) in installed_names,
+            }
+        )
+    return {**payload, "items": items}
 
 
 @router.post("/companies/{company_id}/marketplace/install-skill", status_code=status.HTTP_201_CREATED)

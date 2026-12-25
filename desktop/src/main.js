@@ -71,7 +71,7 @@ function spawnBackend(dataDir, frontendDist) {
     const lan = process.env.NEXUS_LAN === '1';
 
     choosePort(process.env.NEXUS_PORT).then(port => {
-      console.log(`NEXUS backend port: ${port}`);
+      console.log(`NEXUS backend port: ${port} (host: ${lan ? '0.0.0.0' : '127.0.0.1'})`);
       backendPort = port;
 
       const env = buildBackendEnv({
@@ -95,12 +95,38 @@ function spawnBackend(dataDir, frontendDist) {
         detached: false
       });
 
+      let healthCheckStarted = false;
+      const startHealthCheck = (actualPort) => {
+        if (healthCheckStarted) return;
+        healthCheckStarted = true;
+        backendPort = actualPort;
+        if (actualPort !== port) {
+          console.log(`NEXUS backend port: ${actualPort} (fallback; ${port} was taken)`);
+        }
+        waitForHealth(`http://127.0.0.1:${actualPort}/health`, 30000)
+          .then(() => resolve(actualPort))
+          .catch(reject);
+      };
+      // If the sidecar never announces a port, probe the chosen one so
+      // startup still fails with the health-check timeout, not a hang.
+      const readyFallback = setTimeout(() => startHealthCheck(port), 30000);
+      readyFallback.unref?.();
+
+      let stdoutBuffer = '';
       backendProcess.stdout.on('data', (data) => {
         const output = data.toString();
         logStream.write(`[stdout] ${output}`);
         // READY is printed before uvicorn binds; only health check resolves.
-        const match = output.match(/NEXUS_BACKEND_READY port=(\d+)/);
-        if (match) backendPort = parseInt(match[1], 10);
+        // Follow the announced port: if the preferred port was taken in
+        // the race after choosePort(), the sidecar falls back and the
+        // shell must health-check (and open) that actual port.
+        stdoutBuffer += output;
+        const match = stdoutBuffer.match(/NEXUS_BACKEND_READY (?:host=\S+ )?port=(\d+)/);
+        if (match) {
+          clearTimeout(readyFallback);
+          startHealthCheck(parseInt(match[1], 10));
+        }
+        if (stdoutBuffer.length > 8192) stdoutBuffer = stdoutBuffer.slice(-4096);
       });
 
       backendProcess.stderr.on('data', (data) => {
@@ -119,10 +145,6 @@ function spawnBackend(dataDir, frontendDist) {
           dialog.showErrorBox('Backend stopped', 'The backend process exited unexpectedly.');
         }
       });
-
-      waitForHealth(`http://127.0.0.1:${port}/health`, 30000)
-        .then(() => resolve(port))
-        .catch(reject);
 
     }).catch(reject);
   });

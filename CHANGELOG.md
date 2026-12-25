@@ -3,6 +3,33 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.7.0] - 2026-12-25
+
+### Added
+- Update system: the app checks GitHub releases once on open and stays
+  silent when up to date or offline; a newer release shows a notification
+  with guided steps. Download buttons stay locked until an automatic
+  local backup (database, projects, files, settings) succeeds, for both
+  Windows and Linux installers. New **Updates & Backup** page with
+  Export/Import buttons: exported backups never contain API keys or
+  passwords; import validates the file, snapshots current data first and
+  applies on restart. See `docs/UPDATES.md`.
+- GitHub Skills Store inside the Marketplace: scans public GitHub
+  repositories tagged as Agent/Claude skills for `SKILL.md` files, with
+  search and ranking by stars (or recently updated / forks), showing
+  stars, repository, license, description and a security-scan preview.
+  No GitHub token is needed; results are cached (stale copy served on
+  GitHub rate limits), and nothing installs until an admin explicitly
+  clicks install, which re-fetches and re-vets the skill.
+
+### Fixed
+- Desktop/LAN: backend port is pinned to `NEXUS_PORT` (default 8000),
+  falling back to a free port only when taken, so a phone on the same
+  Wi-Fi can save `http://PC_IP:8000/`. Invalid port values fall back to
+  8000 instead of breaking startup, and the desktop shell follows the
+  backend's actual port if it had to fall back. See `docs/DESKTOP.md`
+  and `docs/MOBILE_PAIRING.md`.
+
 ## [0.6.0] - 2026-12-25 (bundles 0.5.2)
 
 ### Added
