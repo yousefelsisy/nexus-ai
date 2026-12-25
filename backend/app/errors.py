@@ -134,24 +134,26 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     if isinstance(exc, NexusException):
         return await nexus_exception_handler(request, exc)
 
-    # Convert 401 HTTPExceptions to unauthenticated error code
-    if exc.status_code == 401:
-        return JSONResponse(
-            status_code=401,
-            content=error_response(
-                status_code=401,
-                code=ErrorCodes.UNAUTHENTICATED,
-                message=exc.detail or "Not authenticated",
-            ),
-        )
-
+    _codes = {
+        400: ErrorCodes.VALIDATION_FAILED,
+        401: ErrorCodes.UNAUTHENTICATED,
+        403: ErrorCodes.PERMISSION_DENIED,
+        404: ErrorCodes.NOT_FOUND,
+        409: ErrorCodes.CONFLICT,
+        410: ErrorCodes.NOT_FOUND,
+        413: ErrorCodes.VALIDATION_FAILED,
+        422: ErrorCodes.VALIDATION_FAILED,
+        429: ErrorCodes.RATE_LIMITED,
+        503: ErrorCodes.PROVIDER_UNAVAILABLE,
+    }
     return JSONResponse(
         status_code=exc.status_code,
         content=error_response(
             status_code=exc.status_code,
-            code=ErrorCodes.INTERNAL_ERROR,
+            code=_codes.get(exc.status_code, ErrorCodes.INTERNAL_ERROR),
             message=exc.detail or "An unexpected error occurred",
         ),
+        headers=getattr(exc, "headers", None) or {},
     )
 
 

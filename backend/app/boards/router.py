@@ -387,7 +387,7 @@ async def get_memory_board(
         if "task" in memory_scopes:
             scope_conditions.append(and_(Memory.scope == MemoryScope.TASK.value, Memory.company_id == company_id))
         if "user" in memory_scopes:
-            scope_conditions.append(and_(Memory.scope == MemoryScope.USER.value, Memory.user_id == user.id))
+            scope_conditions.append(and_(Memory.scope == MemoryScope.USER.value, Memory.owner_user_id == user.id))
 
         if not scope_conditions:
             # No valid scopes, return empty

@@ -1,16 +1,17 @@
 # Makefile for NEXUS AI - Local-first platform for virtual companies
 # Usage: make [target]
 
-.PHONY: help install backend-install frontend-install dev dev-lan test test-backend test-frontend lint backend-lint frontend-lint clean build backend-start frontend-start stop health package package-frontend package-sidecar
+.PHONY: help install backend-install frontend-install dev dev-lan test test-backend test-frontend test-desktop lint backend-lint frontend-lint clean build backend-start frontend-start stop health package package-frontend package-sidecar
 
 # Default target
 help:
 	@echo "NEXUS AI - Available commands:"
 	@echo "  make install      - Install all dependencies (backend + frontend)"
 	@echo "  make dev          - Start development servers (backend uvicorn + frontend vite)"
-	@echo "  make test         - Run all tests (backend pytest + frontend vitest)"
+	@echo "  make test         - Run all tests (backend pytest + frontend vitest + desktop node)"
 	@echo "  make test-backend - Run backend tests only"
 	@echo "  make test-frontend - Run frontend tests only"
+	@echo "  make test-desktop - Run desktop shell tests only"
 	@echo "  make lint         - Run linting for all code"
 	@echo "  make build        - Build frontend for production"
 	@echo "  make clean        - Clean build artifacts and node_modules"
@@ -63,7 +64,7 @@ stop:
 	@echo "Press Ctrl+C to stop the currently running server"
 
 # Run tests
-test: test-backend test-frontend
+test: test-backend test-frontend test-desktop
 
 test-backend:
 	@echo "Running backend tests..."
@@ -72,6 +73,10 @@ test-backend:
 test-frontend:
 	@echo "Running frontend tests..."
 	cd frontend && npx vitest run
+
+test-desktop:
+	@echo "Running desktop tests..."
+	cd desktop && npm test
 
 # Run linting
 lint: backend-lint frontend-lint

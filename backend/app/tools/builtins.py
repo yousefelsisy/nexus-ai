@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 
+from app.netenv import proxy_kwargs
 from app.tools.sandbox import run_python_sandboxed
 
 # Size caps
@@ -174,8 +175,8 @@ async def execute_web_fetch(args: dict) -> dict:
     try:
         async with httpx.AsyncClient(
             timeout=FETCH_TIMEOUT,
-            trust_env=False,
             follow_redirects=False,
+            **proxy_kwargs(url),
         ) as client:
             hops = 0
             while True:
@@ -275,8 +276,8 @@ async def execute_web_search(args: dict) -> dict:
     try:
         async with httpx.AsyncClient(
             timeout=FETCH_TIMEOUT,
-            trust_env=False,
             follow_redirects=True,
+            **proxy_kwargs(url),
             # DuckDuckGo serves an anomaly/captcha page (or 403) to the
             # default python-httpx user agent.
             headers={

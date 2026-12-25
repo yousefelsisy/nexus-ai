@@ -44,11 +44,16 @@ export function ProvidersSection() {
   const handleCreateProvider = async () => {
     if (submitting) return
     if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError(t("أدخل اسم المزود ورابطه")); return }
+    try {
+      const u = new URL(newProviderBaseUrl.trim())
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
+    } catch { setError(t("أدخل اسم المزود ورابطه")); return }
     setSubmitting(true)
 
     try {
       const provider = await createProvider(newProviderName, newProviderBaseUrl, newProviderSecret)
       notify('success', t("تم ربط المزود"))
+      setError(null)
       setProviders([...providers, provider])
       setNewProviderName('')
       setNewProviderBaseUrl('')

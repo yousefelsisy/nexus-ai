@@ -34,6 +34,7 @@ jobs:
             [ "$V" = "$TAG" ] || { echo "$f version $V != tag $TAG"; exit 1; }
           done
           grep -q "^version = \"$TAG\"" backend/pyproject.toml || { echo "backend version != tag $TAG"; exit 1; }
+          grep -q "^APP_VERSION = \"$TAG\"" backend/app/version.py || { echo "backend/app/version.py != tag $TAG"; exit 1; }
 
       - uses: actions/setup-python@v7
         with:
@@ -109,10 +110,28 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+
+      # Visible source-code asset next to the installers, so users do not
+      # have to hunt for GitHub's collapsed "Source code" archives.
+      # git archive = tracked files only at the release tag.
+      - name: Create source code zip
+        run: |
+          mkdir -p artifacts
+          git archive --format=zip \
+            --prefix="nexus-ai-${{ github.ref_name }}/" \
+            -o "artifacts/nexus-ai-${{ github.ref_name }}-source.zip" HEAD
+          # Fail the release if anything secret-looking slipped into the
+          # tracked tree (private keys / credential files).
+          if git ls-files | grep -Ev '^backend/app/secret_store\.py$' | grep -Ei '(^|/)(\.env|.*\.pem|.*\.key|id_rsa.*|credentials.*|.*secret.*)$'; then
+            echo "Refusing to publish: secret-looking tracked file found"; exit 1
+          fi
+          unzip -l "artifacts/nexus-ai-${{ github.ref_name }}-source.zip" | tail -3
 
       - name: Checksums
         working-directory: artifacts

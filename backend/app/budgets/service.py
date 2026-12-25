@@ -112,7 +112,10 @@ class BudgetService:
             employee.total_costs_usd = (employee.total_costs_usd or 0.0) + cost_usd
             session.add(employee)
 
-        await session.commit()
+        # No commit here: the caller owns the transaction (committing
+        # mid task-completion persisted "completed" before auto-capture
+        # /notification, and a later failure then re-ran the task).
+        await session.flush()
 
     @staticmethod
     async def get_company_costs(

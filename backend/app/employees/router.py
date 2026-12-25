@@ -328,6 +328,9 @@ async def create_employee(
         # We'll check this after creating the employee since we need the new employee's ID
         # Actually, since it's a new employee, they can't be in a cycle yet
 
+        if employee_in.per_task_cap_usd is not None and employee_in.per_task_cap_usd < 0:
+            raise ValidationError("per_task_cap_usd cannot be negative")
+
         # Prepare memory_scopes
         import json
 
@@ -460,8 +463,14 @@ async def update_employee(
         if employee_in.provider_model_id is not None:
             employee.provider_model_id = employee_in.provider_model_id
         if employee_in.per_task_cap_usd is not None:
+            if employee_in.per_task_cap_usd < 0:
+                raise ValidationError("per_task_cap_usd cannot be negative")
             employee.per_task_cap_usd = employee_in.per_task_cap_usd
         if employee_in.status is not None:
+            from app.models.employee import EmployeeStatus
+
+            if employee_in.status not in [st.value for st in EmployeeStatus]:
+                raise ValidationError("Invalid employee status")
             employee.status = employee_in.status
         if employee_in.department_id is not None:
             employee.department_id = employee_in.department_id

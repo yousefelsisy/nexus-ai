@@ -209,9 +209,9 @@ class TestUpgrade:
         r2 = client.post(f"/tasks?company_id={cid}", json={"title": "Task 2", "prompt": "do it", "employee_id": emp_id}, headers=_h(owner))
         task2_id = r2.json()["id"]
 
-        # Update one to running and one to completed using the task router
+        # Clients may only cancel via PATCH (running/completed are
+        # runner-owned; see test_security_sweep_a). Cancel one task.
         from app.models.task import TaskStatus
-        client.patch(f"/tasks/{task1_id}?company_id={cid}", json={"status": TaskStatus.RUNNING.value}, headers=_h(owner))
         client.patch(f"/tasks/{task2_id}?company_id={cid}", json={"status": TaskStatus.CANCELLED.value}, headers=_h(owner))
 
         # Get task board
@@ -228,7 +228,6 @@ class TestUpgrade:
         board = client.get(f"/boards/{cid}/tasks", headers=_h(owner)).json()
         col_map = {c["column"]: c for c in board["columns"]}
         assert len(col_map["planned"]["cards"]) >= 1
-        assert len(col_map["in_progress"]["cards"]) >= 1
         assert len(col_map["done"]["cards"]) >= 1
 
         # Create manual card
@@ -241,7 +240,7 @@ class TestUpgrade:
         # Manual card appears on board
         board2 = client.get(f"/boards/{cid}/tasks", headers=_h(owner)).json()
         col_map2 = {c["column"]: c for c in board2["columns"]}
-        assert len(col_map2["in_progress"]["cards"]) >= 2  # at least 1 task + 1 manual
+        assert len(col_map2["in_progress"]["cards"]) >= 1  # the manual card
         manual_cards = [c for c in col_map2["in_progress"]["cards"] if c["task_id"] is None]
         assert len(manual_cards) == 1
 

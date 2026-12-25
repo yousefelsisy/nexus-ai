@@ -9,6 +9,8 @@ from enum import Enum
 import httpx
 from pydantic import BaseModel
 
+from app.netenv import proxy_kwargs
+
 
 class ProviderStatus(str, Enum):
     ACTIVE = "active"
@@ -54,6 +56,19 @@ class OpenAIConfig(BaseModel):
     timeout: float = 120.0
 
 
+def _status_error(action: str, e: httpx.HTTPStatusError) -> "ProviderError":
+    detail = ""
+    try:
+        body = e.response.json()
+        err = body.get("error") if isinstance(body, dict) else None
+        msg = err.get("message") if isinstance(err, dict) else err
+        if isinstance(msg, str) and msg.strip():
+            detail = f": {msg.strip()[:200]}"
+    except ValueError:
+        pass
+    return ProviderError(f"{action} failed: HTTP {e.response.status_code}{detail}")
+
+
 class OpenAIAdapter:
     def __init__(self, config: OpenAIConfig):
         self.config = config
@@ -72,7 +87,7 @@ class OpenAIAdapter:
             ),
             timeout=self.config.timeout,
             headers=headers,
-            trust_env=False,
+            **proxy_kwargs(self.config.base_url),
         )
         return self._client
 
@@ -90,9 +105,16 @@ class OpenAIAdapter:
             response.raise_for_status()
             data = response.json()
 
+            items = data.get("data", []) if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                raise ProviderError("Provider returned an unexpected /models payload")
             models = []
-            for item in data.get("data", []):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
                 model_id = item.get("id", "")
+                if not isinstance(model_id, str) or not model_id:
+                    continue
                 models.append(
                     ModelInfo(
                         id=model_id,
@@ -102,8 +124,10 @@ class OpenAIAdapter:
                     )
                 )
             return models
+        except httpx.HTTPStatusError as e:
+            raise _status_error("Probe models", e) from e
         except httpx.HTTPError as e:
-            # Covers HTTP status, connect, timeout and TLS errors alike;
+            # Covers connect, timeout and TLS errors alike;
             # callers only handle ProviderError.
             raise ProviderError(f"Failed to probe models: {e}") from e
         except ValueError as e:
@@ -163,6 +187,8 @@ class OpenAIAdapter:
             response.raise_for_status()
 
             data = response.json()
+            if not isinstance(data, dict):
+                raise ProviderError("Provider returned an unexpected chat payload")
             usage_data = data.get("usage", {})
             return ChatCompletion(
                 id=data.get("id", ""),
@@ -172,6 +198,8 @@ class OpenAIAdapter:
                 choices=data.get("choices", []),
                 usage=usage_data,
             )
+        except httpx.HTTPStatusError as e:
+            raise _status_error("Chat completion", e) from e
         except httpx.HTTPError as e:
             raise ProviderError(f"Chat completion failed: {e}") from e
         except ValueError as e:
@@ -206,6 +234,8 @@ class OpenAIAdapter:
             response.raise_for_status()
 
             data = response.json()
+            if not isinstance(data, dict):
+                raise ProviderError("Provider returned an unexpected chat payload")
             usage_data = data.get("usage", {})
             return ChatCompletion(
                 id=data.get("id", ""),
@@ -215,6 +245,8 @@ class OpenAIAdapter:
                 choices=data.get("choices", []),
                 usage=usage_data,
             )
+        except httpx.HTTPStatusError as e:
+            raise _status_error("Chat completion", e) from e
         except httpx.HTTPError as e:
             raise ProviderError(f"Chat completion failed: {e}") from e
         except ValueError as e:
@@ -228,11 +260,21 @@ class OpenAIAdapter:
             return ""
 
         choice = completion.choices[0]
-        if "message" in choice:
-            return choice["message"].get("content", "")
+        if not isinstance(choice, dict):
+            return ""
+        content = None
+        if isinstance(choice.get("message"), dict):
+            content = choice["message"].get("content")
         elif "text" in choice:
-            return choice["text"]
-
+            content = choice["text"]
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):  # content-parts shape
+            return "".join(
+                part.get("text", "")
+                for part in content
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
         return ""
 
 

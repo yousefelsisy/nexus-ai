@@ -16,6 +16,10 @@ REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 def _mock_client(handler):
     def factory(*args, **kwargs):
+        # Hermetic: drop operator proxy/CA kwargs (app.netenv) so a
+        # proxied dev/CI machine cannot leak mock traffic to the network.
+        kwargs.pop("proxy", None)
+        kwargs.pop("verify", None)
         kwargs["transport"] = httpx.MockTransport(handler)
         return REAL_ASYNC_CLIENT(*args, **kwargs)
 

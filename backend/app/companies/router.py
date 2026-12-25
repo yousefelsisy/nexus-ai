@@ -266,6 +266,10 @@ async def update_company(
         if company_in.description is not None:
             company.description = company_in.description
         if company_in.status is not None:
+            if company_in.status not in [st.value for st in CompanyStatus]:
+                from app.errors import ValidationError
+
+                raise ValidationError("Invalid company status")
             company.status = company_in.status
         if company_in.monthly_budget_usd is not None:
             company.monthly_budget_usd = company_in.monthly_budget_usd

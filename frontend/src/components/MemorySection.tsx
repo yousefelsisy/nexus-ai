@@ -89,7 +89,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
   }
 
   const handleSubmit = async () => {
-    if (!title.trim() || !content.trim()) return
+    if (!title.trim() || !content.trim()) { setError(t("املأ جميع الحقول المطلوبة")); return }
     setError(null)
     try {
       if (editing) {

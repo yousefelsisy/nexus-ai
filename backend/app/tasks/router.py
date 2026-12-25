@@ -64,12 +64,12 @@ MAX_AGENT_ITERATIONS = 5
 class TaskCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str
-    prompt: str
+    title: str = Field(min_length=1, max_length=255)
+    prompt: str = Field(min_length=1, max_length=100_000)
     employee_id: str
-    priority: int = 0
+    priority: int = Field(default=0, ge=-100, le=100)
     requires_approval: bool = False
-    estimated_cost_usd: float | None = None
+    estimated_cost_usd: float | None = Field(default=None, ge=0)
     max_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
@@ -90,8 +90,8 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str | None = None
-    prompt: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    prompt: str | None = Field(default=None, min_length=1, max_length=100_000)
     status: str | None = None
 
 
@@ -245,8 +245,13 @@ async def update_task(
         if not task:
             raise NotFoundError("Task not found")
 
-        # Validate status transition if provided
-        if task_in.status is not None:
+        # Clients may only cancel via PATCH. Other transitions are
+        # owned by the runner/approvals: letting a member PATCH
+        # waiting_for_approval->running or running->completed would
+        # bypass approval gates and fake results.
+        if task_in.status is not None and task_in.status != task.status:
+            if task_in.status != TaskStatus.CANCELLED.value:
+                raise ConflictError("Invalid transition: task status can only be changed to 'cancelled' via PATCH")
             is_valid, error = validate_status_transition(task.status, task_in.status)
             if not is_valid:
                 raise ConflictError(error)
@@ -449,11 +454,20 @@ async def run_task(
                 f"Task must be in 'queued' or 'waiting_for_input' status to run, current: {task.status}",
             )
 
+
         # Get the employee
         employee = await get_employee_in_company(task.employee_id, company_id)
         if not employee:
             task.status = TaskStatus.FAILED.value
             task.error = "Employee not found"
+            task.finished_at = datetime.now(UTC)
+            session.add(task)
+            await session.commit()
+            return TaskPublic.model_validate(task)
+
+        if employee.status in ("inactive", "archived"):
+            task.status = TaskStatus.FAILED.value
+            task.error = "Employee is inactive"
             task.finished_at = datetime.now(UTC)
             session.add(task)
             await session.commit()
@@ -581,11 +595,21 @@ async def run_task(
         # Build tool schemas for the agent
         tool_schemas = build_tool_schemas(grants, mcp_tools)
 
-        # Update task status to running
-        task.status = TaskStatus.RUNNING.value
-        task.started_at = datetime.now(UTC)
-        session.add(task)
+        # Atomic claim after gates: two concurrent /run calls must not
+        # both spend provider quota / execute tools.
+        from sqlalchemy import update as _update
+
+        _claim = await session.execute(
+            _update(Task)
+            .where(
+                Task.id == task_id,
+                Task.status.in_([TaskStatus.QUEUED.value, TaskStatus.WAITING_FOR_INPUT.value]),
+            )
+            .values(status=TaskStatus.RUNNING.value, started_at=datetime.now(UTC))
+        )
         await session.commit()
+        if _claim.rowcount != 1:
+            raise ConflictError("Task is already running")
 
     # Get the secret
     secret_value = retrieve_secret(provider_secret_ref) if provider_secret_ref else None
@@ -699,12 +723,19 @@ async def run_task(
                             model=model_id,
                         )
 
-                    # Extract usage tokens
-                    if completion.usage:
-                        total_prompt_tokens += completion.usage.get("prompt_tokens", 0) or 0
-                        total_completion_tokens += completion.usage.get("completion_tokens", 0) or 0
+                    # Extract usage tokens (provider payload is untrusted)
+                    if isinstance(completion.usage, dict):
+                        for _k in ("prompt_tokens", "completion_tokens"):
+                            _v = completion.usage.get(_k, 0)
+                            if isinstance(_v, int) and _v > 0:
+                                if _k == "prompt_tokens":
+                                    total_prompt_tokens += _v
+                                else:
+                                    total_completion_tokens += _v
 
                     # Get the assistant's response
+                    if not completion.choices or not isinstance(completion.choices[0], dict):
+                        raise RuntimeError("Provider returned no choices")
                     choice = completion.choices[0]
                     message_content = ""
                     if "message" in choice:
@@ -724,8 +755,13 @@ async def run_task(
                         messages.append(assistant_msg)
 
                         for tool_call in tool_calls:
-                            tool_name = tool_call.get("function", {}).get("name") or tool_call.get("name")
-                            args = tool_call.get("function", {}).get("arguments", {}) or tool_call.get("arguments", {})
+                            if not isinstance(tool_call, dict):
+                                continue
+                            _fn = tool_call.get("function") if isinstance(tool_call.get("function"), dict) else {}
+                            tool_name = _fn.get("name") or tool_call.get("name")
+                            if not isinstance(tool_name, str) or not tool_name:
+                                continue
+                            args = _fn.get("arguments", {}) or tool_call.get("arguments", {})
 
                             # Try to parse args if it's a string (JSON)
                             if isinstance(args, str):
@@ -733,6 +769,8 @@ async def run_task(
                                     args = json.loads(args)
                                 except json.JSONDecodeError:
                                     args = {}
+                            if not isinstance(args, dict):
+                                args = {}
 
                             # Execute the tool
                             async with db.async_session_factory() as tool_session:
@@ -764,7 +802,7 @@ async def run_task(
                                     employee_id=employee.id,
                                     task_id=task.id,
                                     tool_name=fenced_tool["tool"],
-                                    args=fenced_tool.get("args", {}),
+                                    args=fenced_tool.get("args") if isinstance(fenced_tool.get("args"), dict) else {},
                                 )
                             messages.append(
                                 {

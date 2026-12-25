@@ -71,9 +71,12 @@ def prepare_env():
     # Create data directory
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    # Set DATABASE_URL
+    # Set DATABASE_URL (quote: a '?'/'#' in the data path must not be
+    # parsed as URL query/fragment by SQLAlchemy)
+    from urllib.parse import quote as _quote
+
     db_path = data_dir / "nexus.db"
-    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{db_path}"
+    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_quote(str(db_path))}"
 
     # Set NEXUS_SECRET_DIR
     os.environ["NEXUS_SECRET_DIR"] = str(data_dir)
@@ -86,9 +89,9 @@ def prepare_env():
                 secret_key = f.read().strip()
         else:
             secret_key = generate_secret_key()
-            jwt_secret_file.write_text(secret_key)
-            # Set permissions to 0600 (owner read/write only)
-            jwt_secret_file.chmod(0o600)
+            fd = os.open(jwt_secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(secret_key)
         os.environ["SECRET_KEY"] = secret_key
 
     # Stable port for phone pairing; fall back only if taken.

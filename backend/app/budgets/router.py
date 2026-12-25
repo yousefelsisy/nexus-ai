@@ -78,6 +78,8 @@ async def update_company_budget(
     """Update company monthly budget. Requires admin+."""
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        if budget_in.monthly_budget_usd is not None and budget_in.monthly_budget_usd < 0:
+            raise ValidationError("Budget cannot be negative")
         await BudgetService.update_company_budget(
             session,
             company_id,

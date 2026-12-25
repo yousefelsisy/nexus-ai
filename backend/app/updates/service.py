@@ -27,7 +27,7 @@ from app.version import APP_VERSION
 MAX_IMPORT_BYTES = 500 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024
-SECRET_NAMES = {"jwt.secret", "secrets.json", ".env"}
+SECRET_NAMES = {"jwt.secret", "secrets.json", "secret.key", ".env"}
 SECRET_SUFFIXES = (".key", ".pem")
 PENDING_NAME = "pending-restore.zip"
 
@@ -95,6 +95,10 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
             for p in sorted(dd.rglob("*")):
                 if not p.is_file() or p.is_symlink():
                     continue
+                # A symlinked directory inside the data dir must not
+                # pull outside files (e.g. ~/.ssh) into an export.
+                if not p.resolve().is_relative_to(dd.resolve()):
+                    continue
                 rel = p.relative_to(dd)
                 if rel.parts[0] in ("backups",) or rel.name in (PENDING_NAME,) or rel.suffix in ("-wal", "-shm"):
                     continue
@@ -112,7 +116,12 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
         pr = projects_root()
         if pr.exists() and not (dd.exists() and pr.resolve().is_relative_to(dd.resolve())):
             for p in sorted(pr.rglob("*")):
-                if p.is_file() and not p.is_symlink() and not _is_secret(p):
+                if (
+                    p.is_file()
+                    and not p.is_symlink()
+                    and not _is_secret(p)
+                    and p.resolve().is_relative_to(pr.resolve())
+                ):
                     arc = Path("projects") / p.relative_to(pr)
                     target = stage / arc
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +129,7 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
                     files.append(arc.as_posix())
         if include_secrets:
             sd = secret_dir()
-            for name in ("secrets.json", "jwt.secret"):
+            for name in ("secrets.json", "jwt.secret", "secret.key"):
                 p = sd / name
                 if p.exists() and f"data/{name}" not in files:
                     arc = Path("secrets") / name
@@ -144,12 +153,16 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
         os.replace(tmp, dest)
     with contextlib.suppress(OSError):
         os.chmod(dest, 0o600)
+    _h = hashlib.sha256()
+    with open(dest, "rb") as _f:
+        for _chunk in iter(lambda: _f.read(1024 * 1024), b""):
+            _h.update(_chunk)
     return {**manifest, "path": str(dest), "size_bytes": dest.stat().st_size,
-            "sha256": hashlib.sha256(dest.read_bytes()).hexdigest()}
+            "sha256": _h.hexdigest()}
 
 
 def local_backup(kind: str = "pre-update") -> dict:
-    ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
     dest = data_dir() / "backups" / f"nexus-backup-{kind}-{ts}.zip"
     return create_backup(dest, include_secrets=True, kind=kind)
 
@@ -165,17 +178,25 @@ def validate_backup(path: Path) -> dict:
     if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
         raise ValueError("Backup is too large")
     names = []
+    if len({i.filename for i in infos}) != len(infos):
+        raise ValueError("Backup contains duplicate entries")
     for i in infos:
         name = i.filename
         if name.startswith(("/", "\\")) or ".." in Path(name).parts:
             raise ValueError(f"Unsafe path in backup: {name}")
         if (i.external_attr >> 16) & 0o170000 == 0o120000:
             raise ValueError("Symlinks are not allowed in backups")
-        if Path(name).name in SECRET_NAMES or name.startswith("secrets/"):
+        if (
+            Path(name).name in SECRET_NAMES
+            or Path(name).suffix in SECRET_SUFFIXES
+            or name.startswith("secrets/")
+        ):
             raise ValueError("Backup contains secret files; import refused")
         names.append(name)
     if "manifest.json" not in names:
         raise ValueError("Missing manifest.json — not a NEXUS backup")
+    if z.getinfo("manifest.json").file_size > 1024 * 1024:
+        raise ValueError("Backup manifest is too large")
     try:
         manifest = json.loads(z.read("manifest.json"))
     except Exception as e:
@@ -240,6 +261,13 @@ def apply_pending_restore() -> bool:
                     if p.is_file() and not _is_secret(p):
                         target = target_root / p.relative_to(src)
                         target.parent.mkdir(parents=True, exist_ok=True)
+                        # A pre-existing symlinked dir/file at the
+                        # target must not redirect the restore outside
+                        # the data/projects root.
+                        if target.is_symlink() or not target.resolve().is_relative_to(
+                            target_root.resolve()
+                        ):
+                            continue
                         shutil.copy2(p, target)
     pending.unlink(missing_ok=True)
     return True

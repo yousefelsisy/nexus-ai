@@ -3,6 +3,33 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.7.1] - 2026-12-25
+
+Full-program sweep fixes (security, bugs, UI, user journey, internet
+features), verified with 99 screenshots and a fresh-user journey.
+
+### Security
+- Company admins can no longer grant themselves MCP / `code.execute`
+  tools; device-level tools are primary-admin only.
+- Backup export no longer follows symlinks inside projects (could leak
+  files from outside the data dir); import rejects secret files.
+- Task approval gate can no longer be bypassed by changing task status.
+- Registration race that could create two admins is closed.
+- Skill vetting covers description edits; expired memories no longer
+  surface; model pricing errors (up to 200x) fixed.
+- Update check works on proxied networks; MCP stdio initialization
+  completed; alternate IP forms no longer pass as public addresses.
+
+### Fixed
+- Mobile navigation clipping, black text on dark surfaces, blank page
+  from shortcuts, ignored deep links, stale errors not clearing,
+  silent forms, and misleading English translations.
+- Desktop tests now run in CI.
+- Every release now attaches a visible `nexus-ai-vX.Y.Z-source.zip`
+  (tracked files only) next to the installers and SHA256SUMS.
+- README screenshots replaced with fresh clean English-default captures
+  (overview, 2D/3D office, projects, skills store, updates & backup).
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
@@ -23,6 +50,21 @@ desktop/backend/frontend versions are kept in lockstep.
   clicks install, which re-fetches and re-vets the skill.
 
 ### Fixed
+- Proxied networks: every outbound client (update check, GitHub Skills
+  Store/import, providers, MCP HTTP, `web.search`/`web.fetch`) now honours
+  an operator-configured `https_proxy`/`http_proxy` + CA bundle explicitly
+  (`backend/app/netenv.py`), while local gateways (Ollama/FreeLLMAPI/LAN)
+  always connect directly. Previously the update check used httpx
+  `trust_env`, which dies on some `NO_PROXY` values and silently never
+  checked, and the other clients ignored proxies entirely.
+- MCP stdio: the client now sends `notifications/initialized` after the
+  handshake (strict servers rejected `tools/list` without it) and skips
+  interleaved server notifications when matching responses.
+- Provider URLs: literal IPs in resolver forms (`2130706433`,
+  `0x7f000001`, `0177.0.0.1`, `127.1`) count as private targets, so
+  non-admins cannot point a provider at loopback through them; malformed
+  provider payloads and HTTP errors now surface as clean provider errors
+  with the status code instead of raw exceptions.
 - Desktop/LAN: backend port is pinned to `NEXUS_PORT` (default 8000),
   falling back to a free port only when taken, so a phone on the same
   Wi-Fi can save `http://PC_IP:8000/`. Invalid port values fall back to

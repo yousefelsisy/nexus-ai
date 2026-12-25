@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 
 from app.auth import get_current_user
 from app.db import User
+from app.netenv import proxy_kwargs
 from app.updates import service
 from app.version import APP_VERSION
 
@@ -53,7 +54,7 @@ async def check_update(user: User = Depends(_admin)):
     if repo.count("/") != 1:
         return base
     try:
-        async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=True, **proxy_kwargs("https://api.github.com")) as c:
             r = await c.get(f"https://api.github.com/repos/{repo}/releases/latest",
                             headers={"Accept": "application/vnd.github+json",
                                      "User-Agent": f"nexus-ai/{APP_VERSION}"})

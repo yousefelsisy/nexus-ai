@@ -150,6 +150,17 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
 
 @router.post("/action")
 async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
+    # An unknown decision must never silently become a rejection.
+    _valid = {
+        "approval": {"approve", "reject"},
+        "proposal": {"approve", "reject", "forward"},
+        "hiring": {"approve", "reject"},
+        "task_blocked": {"reply"},
+    }
+    if body.kind not in _valid:
+        raise ValidationError(f"Unknown kind {body.kind}")
+    if body.decision not in _valid[body.kind]:
+        raise ValidationError(f"Invalid decision '{body.decision}' for kind '{body.kind}'")
     if body.kind == "approval":
         from app.approvals.router import ApprovalAction, approve_request, reject_request
 
@@ -173,6 +184,8 @@ async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
             t = await session.get(Task, body.item_id)
             if not t or t.company_id != body.company_id:
                 raise ValidationError("Task not found")
+            if t.status not in (TaskStatus.WAITING_FOR_INPUT.value, TaskStatus.BLOCKED.value):
+                raise ValidationError("Task is not blocked or waiting for input")
             if body.note:
                 t.prompt = (t.prompt or "") + f"\n\nManager reply: {body.note}"
             t.status = TaskStatus.QUEUED.value

@@ -2046,3 +2046,53 @@ input[type="text"],input[type="email"],input[type="password"],input[type="number
 .search-trigger{gap:8px}
 .search-trigger .nav_label{flex:1 1 auto;min-width:0}
 .search-trigger .kbd{flex:none;font-size:.68rem;padding:2px 5px}
+
+/* ===== Sweep 2026-12-25 evening: UI/UX fixes ===== */
+/* Dark theme: presence chip + language value inherited UA/black text */
+.presence-chip{color:var(--color-text-primary)}
+.language-current{color:inherit;opacity:.75}
+/* Sidebar nav scrollbar must be visible on the light sidebar too */
+@media (min-width:861px){
+  .nav_tabs{scrollbar-color:var(--sidebar-muted) transparent}
+  .nav_tabs::-webkit-scrollbar-thumb{background:var(--sidebar-muted)}
+  .app.sidebar-collapsed .nav_button{min-height:44px;padding:10px 8px}
+  .app.sidebar-collapsed .nav-group{margin-bottom:10px}
+}
+/* Login: theme toggle next to language, readable footer link row */
+.login-panel-tools{display:flex;gap:10px;align-items:center;justify-content:flex-end}
+.login-panel-tools .theme-toggle{width:44px;height:44px;display:grid;place-items:center;
+  border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-primary);
+  color:var(--color-text-primary);cursor:pointer}
+.page-footer{color:var(--color-text-secondary)}
+/* Command palette: last row must not hide under the footer */
+.palette-list{padding-bottom:16px;scroll-padding-block:12px}
+/* Mobile: nav row starts at the first item (centered overflow clipped the
+   start unreachable), compact header so content is not pushed a screen down */
+@media (max-width:860px){
+  .nav_tabs{justify-content:flex-start;scrollbar-width:thin}
+  .app-header{gap:8px;padding:14px}
+  .brand-block{gap:10px}
+  .search-trigger .kbd{display:none}
+  .search-trigger{margin:0}
+  .nav_button{padding:9px 12px}
+  .sidebar-tools{padding:0}
+  .nav_logout{margin-top:0;padding:9px 14px}
+  .chat-layout{flex-direction:column;height:auto!important;min-height:0!important}
+  .chat-sidebar{width:100%!important;min-width:0!important}
+  .members-table{min-width:560px}
+  .board-column{min-width:min(280px,82vw)!important}
+}
+@media (max-width:860px){
+  /* Pair up header rows: notifications beside nothing wasted, tools+logout
+     share a row — header was 365px (43% of a phone screen). */
+  .app-header{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:10px}
+  .brand-block{grid-column:1/-1}
+  .search-trigger{grid-column:1/-1;width:100%}
+  .notif-wrap{grid-column:1/-1}
+  .nav_tabs{grid-column:1/-1}
+  .sidebar-tools{grid-column:1}
+  .nav_logout{grid-column:2;width:auto}
+}
+/* Section headings: same amber bar whether wrapped in .section-header or not */
+.app-content .section>h2,.app-content .section>div>h2{
+  padding-inline-start:14px;border-inline-start:4px solid var(--amber);line-height:1.35}

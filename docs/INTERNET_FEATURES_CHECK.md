@@ -151,3 +151,47 @@ where explicitly said. New regression tests:
   `test_features7.py` — 26 passed. `test_phase3_mcp_agent.py`,
   `test_phase3_tools.py`, `test_skills_mcp_admin.py` (+ new file) — 46 passed.
 - Full backend/frontend suites were not re-run for this audit.
+
+## Sweep C re-check — 2026-12-25 (later the same day)
+
+Live checks were possible this time (shared-proxy egress; no keys, no
+spend, nothing published):
+
+- **GitHub Skills Store: live scan works** — 60 skills from 15 repos
+  scanned (94,553 matching repositories), second call served from cache.
+  Later the same hour the shared proxy IP exhausted GitHub's
+  unauthenticated limit and the API returned the clear rate-limit error
+  with a reset time, as designed.
+- **Update check: was silently broken on proxied networks, fixed.**
+  httpx `trust_env=True` raises `InvalidURL` on `NO_PROXY` values with
+  bare IPv6 entries, so `/updates/check` always returned
+  `checked: false`. All outbound clients now share
+  `backend/app/netenv.py` (explicit proxy/CA for public targets, direct
+  for local/private, `NO_PROXY` suffixes respected). After the fix the
+  check reaches GitHub (currently answering 403 rate-limit from the
+  shared IP, so it stays silent by design); with a normal connection it
+  reports the latest release and its `.exe`/`.deb`/`.AppImage` assets
+  (mock-verified in `tests/test_internet_sweep_c.py`).
+- **GitHub skill import: live fetch works** through the proxy now
+  (previously `trust_env=False` with no proxy); the fetched
+  anthropics/skills PDF skill was then blocked by vetting
+  (`credential-access`), which is the gate working, not a fetch failure.
+- **`web.search`: reaches DuckDuckGo** through the proxy and reports the
+  captcha/anomaly page clearly (shared IP is rate-limited). Still
+  best-effort scraping, as noted above.
+- **`web.fetch`: SSRF guard intact** (loopback and alternate IP forms
+  blocked). In this sandbox, DNS returns fake-IP (198.18/15) answers, so
+  public fetches are blocked as non-public — an artifact of the test
+  network, not a user-machine behaviour; the guard was not weakened.
+- **MCP stdio**: now sends `notifications/initialized` and matches
+  response ids (strict-server fixture test). HTTP MCP additionally
+  honours the proxy for public servers.
+- **Providers**: probe/chat mock-verified including malformed payloads
+  and HTTP 401 detail; no local FreeLLMAPI was running, so no live
+  provider call was made. Literal-IP provider URLs in decimal/hex/octal
+  forms are now treated as private (admin-only).
+- **LAN fixed port**: backend bound `0.0.0.0:8000`, `/health` answered
+  `{"status":"healthy","version":"0.7.0"}` on loopback; the sandbox LAN
+  address is not routable from inside, and no real phone was available,
+  so phone reachability remains unverified here.
+- Push/VAPID remains not implemented (see above).

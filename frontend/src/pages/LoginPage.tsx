@@ -3,6 +3,7 @@ import { LoginForm } from '../components/LoginForm'
 import { RegisterForm } from '../components/RegisterForm'
 import { t, getLocale, getDirection } from '../i18n'
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
+import { ThemeToggle } from '../components/ThemeToggle'
 
 interface LoginPageProps {
   onLogin: () => void
@@ -54,7 +55,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         </div>
 
         <div className="login-form-panel">
-          <LanguageSwitcher />
+          <div className="login-panel-tools"><ThemeToggle /><LanguageSwitcher /></div>
           <div className="card">
             <h2 className="card-title">{showRegister ? t("إنشاء حساب جديد") : t("تسجيل الدخول")}</h2>
 

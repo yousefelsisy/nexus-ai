@@ -21,8 +21,8 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
 
   const save = async () => {
     const v = parseFloat(value)
-    if (isNaN(v) || v < 0) return
-    try { setBudget(await updateCompanyBudget(companyId, v)); setValue(''); notify('success', t("تم حفظ الميزانية")) }
+    if (isNaN(v) || v < 0) { setError(t("املأ جميع الحقول المطلوبة")); return }
+    try { setBudget(await updateCompanyBudget(companyId, v)); setValue(''); setError(null); notify('success', t("تم حفظ الميزانية")) }
     catch { setError(t("تعذر حفظ الميزانية")) }
   }
 
@@ -35,8 +35,8 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
         <div style={{ display: 'grid', gap: 16 }}>
           <div className="card" style={{ padding: 16 }}>
             <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${budget.monthly_budget_usd}</bdi> : <span>{t("غير محددة")}</span>}</div>
-            <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(4)}</bdi></div>
-            <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${budget.total_costs_usd.toFixed(4)}</bdi></div>
+            <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(2)}</bdi></div>
+            <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${budget.total_costs_usd.toFixed(2)}</bdi></div>
             {budget.monthly_budget_usd != null && <>
             <div style={{ height: 14, background: '#e5e7eb', borderRadius: 7, overflow: 'hidden', marginTop: 12 }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#dc2626' : '#2563eb' }} />

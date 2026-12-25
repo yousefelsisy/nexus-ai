@@ -1,5 +1,3 @@
-import contextlib
-import ipaddress
 import uuid
 from datetime import datetime
 from urllib.parse import urlparse
@@ -17,6 +15,7 @@ from app.errors import (
     ValidationError,
 )
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
+from app.netenv import literal_ip
 from app.secret_store import delete_secret, retrieve_secret, store_secret
 
 logger = structlog.get_logger()
@@ -124,11 +123,14 @@ def validate_provider_url(url: str, user: User) -> str:
         raise ValidationError("Base URL must be an http(s) URL with a host")
     if parsed.username or parsed.password:
         raise ValidationError("Base URL must not contain embedded credentials")
-    host = parsed.hostname.lower()
+    if parsed.query or parsed.fragment:
+        raise ValidationError("Base URL must not contain a query string or fragment")
+    host = parsed.hostname.lower().rstrip(".")
     is_local_name = host in ("localhost",) or host.endswith((".local", ".internal"))
-    is_private_ip = False
-    with contextlib.suppress(ValueError):
-        is_private_ip = not ipaddress.ip_address(host).is_global
+    # Literal IPs in any resolver-accepted form (2130706433, 0x7f000001,
+    # 0177.0.0.1, 127.1 all mean 127.0.0.1) count as private targets.
+    ip = literal_ip(host)
+    is_private_ip = ip is not None and not ip.is_global
     if is_local_name or is_private_ip:
         if not getattr(user, "is_admin", False):
             raise ValidationError("Local/private provider URLs require the instance admin")
@@ -225,10 +227,16 @@ async def update_provider(
             old_ref = provider.secret_ref
             if old_ref:
                 delete_secret(old_ref)
-            new_ref = f"provider-{uuid.uuid4()}"
-            provider.secret_ref = new_ref
-            store_secret(new_ref, provider_in.secret)
+            if provider_in.secret:
+                new_ref = f"provider-{uuid.uuid4()}"
+                provider.secret_ref = new_ref
+                store_secret(new_ref, provider_in.secret)
+            else:
+                # Explicit empty secret clears the stored key.
+                provider.secret_ref = None
         if provider_in.status is not None:
+            if provider_in.status not in [st.value for st in ProviderConnectionStatus]:
+                raise ValidationError("Invalid provider status")
             provider.status = provider_in.status
 
         session.add(provider)

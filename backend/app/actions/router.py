@@ -192,8 +192,16 @@ async def execute_action(
     """Execute the action and return result."""
     result = {"success": True, "message": f"Action {action} executed successfully"}
 
+    if not isinstance(payload, dict):
+        raise ValidationError("Action payload must be an object")
     if action == "create_department":
         dept_data = payload.get("dept_data", {})
+        if not isinstance(dept_data, dict):
+            raise ValidationError("dept_data must be an object")
+        if dept_data.get("head_employee_id"):
+            _head = await session.get(Employee, dept_data["head_employee_id"])
+            if not _head or _head.company_id != company_id:
+                raise ValidationError("Head employee not in this company")
         dept = Department(
             company_id=company_id,
             name=dept_data.get("name", "New Department"),
@@ -209,6 +217,8 @@ async def execute_action(
     elif action == "hire_employee":
         # Create hiring request in proposed state, then hire
         hire_data = payload.get("hire_data", {})
+        if not isinstance(hire_data, dict):
+            raise ValidationError("hire_data must be an object")
         hr_stmt = select(HiringRequest).where(HiringRequest.id == hire_data.get("hiring_request_id"), HiringRequest.company_id == company_id)
         hr = (await session.execute(hr_stmt)).scalar_one_or_none()
 
@@ -277,6 +287,8 @@ async def execute_action(
         result["message"] = f"{action} approved for {actor.name if actor else 'employee'}: {payload}"
     elif action == "create_task":
         task_data = payload.get("task_data", {})
+        if not isinstance(task_data, dict):
+            raise ValidationError("task_data must be an object")
         task = Task(
             company_id=company_id,
             employee_id=actor.id,
@@ -372,7 +384,7 @@ async def execute_agent_action(
                 ceo_stmt = select(Employee).where(
                     Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value
                 )
-                next_reviewer = (await session.execute(ceo_stmt)).scalar_one_or_none()
+                next_reviewer = (await session.execute(ceo_stmt)).scalars().first()
 
             # Determine current_reviewer for the proposal
             current_reviewer_id = next_reviewer.id if next_reviewer else None

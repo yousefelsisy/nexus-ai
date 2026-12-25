@@ -101,7 +101,8 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
   const visible = projects.filter(p =>
     !query.trim() || `${p.name} ${p.description || ''} ${p.folder_path}`.toLowerCase().includes(query.trim().toLowerCase()))
   const counts = {
-    active: projects.filter(p => p.status === 'active' || p.status === 'unfinished').length,
+    active: projects.filter(p => p.status === 'active').length,
+    unfinished: projects.filter(p => p.status === 'unfinished').length,
     completed: projects.filter(p => p.status === 'completed').length,
     archived: projects.filter(p => p.status === 'archived').length,
   }
@@ -116,6 +117,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
 
       <div className="summary-strip" aria-label={t("المشاريع")}>
         <span className="summary-chip">{t("قيد العمل")}: {counts.active}</span>
+        <span className="summary-chip">{t("لم يكتمل بعد")}: {counts.unfinished}</span>
         <span className="summary-chip">{t("مكتمل")}: {counts.completed}</span>
         <span className="summary-chip">{t("مؤرشف")}: {counts.archived}</span>
       </div>

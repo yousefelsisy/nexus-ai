@@ -196,7 +196,11 @@ class MemoryService:
 
         if company_id:
             stmt = stmt.where(Memory.company_id == company_id)
-        else:
+        elif not employee_id and not task_id:
+            # Scoped employee/task memories belong to the company, not
+            # to whoever created them: filtering by owner here hid
+            # them from injection when another member ran the task.
+            # _can_read_memory below still enforces access.
             stmt = stmt.where(Memory.owner_user_id == user_id)
 
         if employee_id:
@@ -210,6 +214,10 @@ class MemoryService:
 
         if not include_archived:
             stmt = stmt.where(Memory.archived == False)
+            # Expired memories are dead even before retention runs.
+            stmt = stmt.where(
+                or_(Memory.expires_at.is_(None), Memory.expires_at >= datetime.now(UTC).replace(tzinfo=None))
+            )
 
         if pinned_only:
             stmt = stmt.where(Memory.pinned == True)
@@ -391,6 +399,10 @@ class MemoryService:
                 stmt = select(Memory).where(
                     Memory.id.in_(ids),
                     Memory.archived == False,
+                    or_(
+                        Memory.expires_at.is_(None),
+                        Memory.expires_at >= datetime.now(UTC).replace(tzinfo=None),
+                    ),
                 )
                 if scope:
                     stmt = stmt.where(Memory.scope == scope)
@@ -410,10 +422,11 @@ class MemoryService:
                 return accessible
 
         # Fallback: LIKE-based search
+        _like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         stmt = select(Memory).where(
             or_(
-                Memory.title.ilike(f"%{query}%"),
-                Memory.content.ilike(f"%{query}%"),
+                Memory.title.ilike(_like, escape="\\"),
+                Memory.content.ilike(_like, escape="\\"),
             )
         )
 
@@ -425,7 +438,15 @@ class MemoryService:
             stmt = stmt.where(Memory.employee_id == employee_id)
 
         stmt = (
-            stmt.where(Memory.archived == False).order_by(Memory.pinned.desc(), Memory.updated_at.desc()).limit(limit)
+            stmt.where(
+                Memory.archived == False,
+                or_(
+                    Memory.expires_at.is_(None),
+                    Memory.expires_at >= datetime.now(UTC).replace(tzinfo=None),
+                ),
+            )
+            .order_by(Memory.pinned.desc(), Memory.updated_at.desc())
+            .limit(limit * 4)
         )
 
         result = await session.execute(stmt)
@@ -436,6 +457,8 @@ class MemoryService:
         for mem in memories:
             if await MemoryService._can_read_memory(session, mem, user_id):
                 accessible.append(mem)
+            if len(accessible) >= limit:
+                break
 
         return accessible
 

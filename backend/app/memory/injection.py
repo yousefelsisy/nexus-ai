@@ -133,14 +133,22 @@ def format_memory_block(memories: list[Memory], char_budget: int, prompt: str = 
         memory_chars = len(memory_text)
 
         if current_chars + memory_chars > char_budget:
-            # Budget exceeded, stop adding
+            # Skip this one and try smaller memories; if nothing has
+            # been injected yet, truncate this memory to fit so a
+            # single oversize pinned fact still reaches the prompt.
+            remaining = char_budget - current_chars
+            if not blocks and remaining > 200:
+                memory_text = memory_text[: remaining - 10] + "\n---\n"
+                blocks.append(memory_text)
+                injected_ids.append(memory.id)
+                current_chars += len(memory_text)
             logger.info(
                 "memory_injection_budget_exceeded",
                 budget=char_budget,
                 used=current_chars,
                 remaining=char_budget - current_chars,
             )
-            break
+            continue
 
         blocks.append(memory_text)
         injected_ids.append(memory.id)
@@ -182,7 +190,7 @@ async def inject_memory_into_task(
     # Format memory block
     memory_block, injected_ids = format_memory_block(memories, char_budget, prompt)
 
-    if not memory_block:
+    if not memory_block or not injected_ids:
         return prompt, []
 
     # Prepend memory context to prompt

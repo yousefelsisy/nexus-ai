@@ -63,7 +63,10 @@ class CorrelationIdMiddleware:
         correlation_id = None
         headers = dict(scope.get("headers", []))
         if b"x-correlation-id" in headers:
-            correlation_id = headers[b"x-correlation-id"].decode()
+            # Never reflect arbitrary header bytes into logs/responses.
+            _raw = headers[b"x-correlation-id"].decode("ascii", "ignore")[:64]
+            if _raw and all(c.isalnum() or c in "-_" for c in _raw):
+                correlation_id = _raw
 
         if not correlation_id:
             correlation_id = str(uuid.uuid4())

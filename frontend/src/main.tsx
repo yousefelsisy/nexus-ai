@@ -4,6 +4,12 @@ import App from './App'
 import './index.css'
 import { initI18n } from './i18n'
 
+// Apply the saved theme before first paint so the login screen (which has
+// no sidebar ThemeToggle mounted yet) matches the user's choice.
+try {
+  document.documentElement.dataset.theme = localStorage.getItem('nexus-theme') === 'dark' ? 'dark' : 'light'
+} catch { /* storage unavailable */ }
+
 initI18n().finally(() => {
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>

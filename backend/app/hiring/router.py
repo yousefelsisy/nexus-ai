@@ -61,6 +61,20 @@ class HiringRequestPropose(BaseModel):
     proposed_system_prompt: str
     proposed_rank: str = EmployeeRank.MEMBER.value
 
+    @field_validator("proposed_name", "proposed_system_prompt")
+    @classmethod
+    def _not_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Cannot be empty")
+        return v.strip()
+
+    @field_validator("proposed_rank")
+    @classmethod
+    def _rank(cls, v: str) -> str:
+        if v not in [r.value for r in EmployeeRank]:
+            raise ValueError("Invalid rank")
+        return v
+
 
 class HiringRequestPublic(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
@@ -139,7 +153,7 @@ async def create_hiring_request(
 
         # Find if there's a CEO employee to use as requested_by
         ceo_stmt = select(Employee).where(Employee.company_id == company_id, Employee.rank == EmployeeRank.CEO.value)
-        ceo = (await session.execute(ceo_stmt)).scalar_one_or_none()
+        ceo = (await session.execute(ceo_stmt)).scalars().first()
 
         hiring_request = HiringRequest(
             company_id=company_id,

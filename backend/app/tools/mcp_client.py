@@ -18,6 +18,7 @@ import contextlib
 import httpx
 from pydantic import BaseModel
 
+from app.netenv import proxy_kwargs
 from app.version import APP_VERSION
 
 
@@ -90,21 +91,20 @@ class StdioMcpSession:
         except Exception as e:
             raise McpConnectionError(f"Failed to send initialize: {e}") from None
 
-        # Read responses - first may be notification, second is actual response
-        # We need to read until we get the response with our id
-        for _ in range(3):  # Read a few messages
+        # Read until the response with our id (skip server notifications).
+        result = {}
+        for _ in range(10):
             response = await self._read_response(timeout=5.0)
-            # Check if this is the initialized notification
-            if response.get("method") == "initialized":
-                continue  # Skip notification, read next
-            # This should be the initialize response
             if response.get("id") == msg["id"]:
-                return response.get("result", {})
-            # Could also be the response we're waiting for
-            if "result" in response:
-                return response.get("result", {})
-
-        return {}
+                if "error" in response:
+                    raise McpConnectionError(f"MCP initialize error: {response['error']}")
+                result = response.get("result", {})
+                break
+        # Spec: client confirms with notifications/initialized. Strict
+        # servers (official SDKs) reject tools/list without it; the HTTP
+        # transport already sent it, stdio did not.
+        await self._send_notification("notifications/initialized")
+        return result
 
     async def _send_notification(self, method: str, params: dict | None = None) -> None:
         """Send a JSON-RPC notification (no id)."""
@@ -142,7 +142,12 @@ class StdioMcpSession:
         except Exception as e:
             raise McpConnectionError(f"Failed to send request: {e}") from None
 
-        return await self._read_response()
+        # Skip interleaved server notifications / other ids.
+        for _ in range(20):
+            response = await self._read_response()
+            if response.get("id") == msg["id"]:
+                return response
+        raise McpConnectionError("No response with matching id from MCP server")
 
     async def _read_response(self, timeout: float | None = None) -> dict:
         """Read a JSON-RPC response (newline-delimited)."""
@@ -275,7 +280,7 @@ class HttpMcpSession:
 
     async def connect(self) -> dict:
         """Connect to MCP server and send initialize handshake."""
-        self._client = httpx.AsyncClient(timeout=self.timeout, trust_env=False)
+        self._client = httpx.AsyncClient(timeout=self.timeout, **proxy_kwargs(self.url))
         try:
             self._request_counter += 1
             data = await self._post(

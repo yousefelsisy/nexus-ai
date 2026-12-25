@@ -99,9 +99,32 @@ def run_python_sandboxed(
             preexec_fn=set_limits if HAS_RESOURCE and os.name != "nt" else None,
         )
 
+        # Stream output with a hard cap: communicate() would buffer a
+        # print loop's entire output in memory before any cap applies.
+        _cap = 200_000
+        _bufs: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+
+        def _drain(stream, key):
+            try:
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    if len(_bufs[key]) < _cap:
+                        _bufs[key].extend(chunk[: _cap - len(_bufs[key])])
+            except (OSError, ValueError):
+                pass
+
+        import threading as _threading
+
+        _threads = [
+            _threading.Thread(target=_drain, args=(proc.stdout, "stdout"), daemon=True),
+            _threading.Thread(target=_drain, args=(proc.stderr, "stderr"), daemon=True),
+        ]
+        for _t in _threads:
+            _t.start()
         try:
-            stdout, stderr = proc.communicate(timeout=timeout_s)
-            exit_code = proc.returncode
+            exit_code = proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
             if start_new_session and hasattr(os, "killpg"):
                 try:
@@ -110,13 +133,13 @@ def run_python_sandboxed(
                     proc.kill()
             else:
                 proc.kill()
-            stdout, stderr = proc.communicate()
+            proc.wait()
             exit_code = -1
             timed_out = True
-        # Cap captured output (a print loop must not balloon memory/DB).
-        _cap = 200_000
-        stdout = (stdout or b"")[:_cap]
-        stderr = (stderr or b"")[:_cap]
+        for _t in _threads:
+            _t.join(timeout=2)
+        stdout = bytes(_bufs["stdout"])
+        stderr = bytes(_bufs["stderr"])
 
     except Exception as e:
         return {

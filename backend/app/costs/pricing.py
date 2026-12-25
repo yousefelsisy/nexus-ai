@@ -46,11 +46,19 @@ def get_pricing_for_model(model_id: str) -> ModelPricing:
     # Normalize model ID for comparison
     model_lower = model_id.lower()
 
-    # Check for exact or partial matches
+    # Longest known id that is the model id or a prefix of it at a
+    # separator boundary. (Substring matching priced gpt-4o-mini as
+    # gpt-4, and any short unknown id contained in a known id matched.)
+    best = None
     for pricing in PRICING_DATA:
-        # Check if model_id contains the pricing model_id or vice versa
-        if pricing.model_id.lower() in model_lower or model_lower in pricing.model_id.lower():
-            return pricing
+        pid = pricing.model_id.lower()
+        matches = model_lower == pid or (
+            model_lower.startswith(pid) and model_lower[len(pid)] in "-_:/"
+        )
+        if matches and (best is None or len(pid) > len(best.model_id)):
+            best = pricing
+    if best is not None:
+        return best
 
     # Default to unknown/free model (0 pricing)
     return ModelPricing(model_id=model_id, prompt_price_per_1k=0.0, completion_price_per_1k=0.0)

@@ -57,6 +57,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _ensure_secret_key(self):
+        if self.ALGORITHM != "HS256":
+            self.ALGORITHM = "HS256"
         if self.SECRET_KEY and self.SECRET_KEY != "change-me-in-production":
             return self
         import secrets as _secrets
@@ -68,6 +70,8 @@ class Settings(BaseSettings):
             if key_file.exists():
                 value = key_file.read_text().strip()
                 if value:
+                    with __import__("contextlib").suppress(OSError):
+                        os.chmod(key_file, 0o600)
                     self.SECRET_KEY = value
                     return self
             base.mkdir(parents=True, exist_ok=True)

@@ -68,7 +68,15 @@ async def _resolve_mcp_server(
         or_(McpServer.employee_id.is_(None), McpServer.employee_id == employee_id),
     )
     result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    servers = result.scalars().all()
+    if not servers:
+        return None
+    # Legacy duplicates (same name company-wide + employee-linked):
+    # the employee-linked server wins instead of crashing the call.
+    for srv in servers:
+        if employee_id and srv.employee_id == employee_id:
+            return srv
+    return servers[0]
 
 
 async def execute_tool(

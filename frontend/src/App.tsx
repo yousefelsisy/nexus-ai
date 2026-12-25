@@ -340,7 +340,10 @@ function App() {
       if (e.altKey && /^[1-9]$/.test(e.key)) {
         const flat = NAV_GROUPS.flatMap(g => g.items)
         const item = flat[Number(e.key) - 1]
-        if (item) setView(item.id)
+        // Company-only sections must not open to a blank page when no
+        // company is selected yet (same rule as the disabled nav buttons).
+        const hasCompany = !!localStorage.getItem('selectedCompany')
+        if (item && (!item.requiresCompany || hasCompany)) setView(item.id)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -357,7 +360,11 @@ function App() {
 
       const userData = await getCurrentUser()
       setUser(userData)
-      setView(new URLSearchParams(location.search).get('view') === 'pair' ? 'pair' : 'companies')
+      // Honor a #section deep link / reload on the same section instead of
+      // always landing on Companies with a mismatched hash.
+      const hashView = location.hash.replace('#', '') as View
+      const known = NAV_GROUPS.flatMap(g => g.items).some(i => i.id === hashView)
+      setView(new URLSearchParams(location.search).get('view') === 'pair' ? 'pair' : known ? hashView : 'companies')
     } catch (err) {
       localStorage.removeItem('access_token')
       setView('login')
@@ -375,7 +382,8 @@ function App() {
   const handleCompanySelect = (companyId: string | null) => {
     setSelectedCompany(companyId)
     if (!companyId) {
-      setView('tasks')
+      localStorage.removeItem('selectedCompany')
+      setView('companies')
     } else {
       const currentCompany = JSON.parse(localStorage.getItem('selectedCompany') || 'null')
       if (currentCompany !== companyId) {
@@ -482,7 +490,7 @@ function App() {
                     className={`nav_button ${isActive ? 'active' : ''} ${isDisabled ? 'disabled' : ''}`}
                     onClick={() => !isDisabled && setView(item.id)}
                     disabled={isDisabled}
-                    title={sidebarCollapsed ? t(item.label) : undefined}
+                    title={isDisabled ? t("لا توجد شركات. أنشئ شركة جديدة أولاً.") : sidebarCollapsed ? t(item.label) : undefined}
                     aria-current={isActive ? 'page' : undefined}
                     aria-disabled={isDisabled}
                     style={{ '--icon-color': isActive ? 'var(--amber)' : '#c4d2e2' } as React.CSSProperties}
@@ -558,6 +566,13 @@ function App() {
 
         {currentCompanyId && view !== 'office' && (
           <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
+        )}
+
+        {!currentCompanyId && NAV_GROUPS.flatMap(g => g.items).some(i => i.id === view && i.requiresCompany) && (
+          <div className="section"><div className="empty-state">
+            <p>{t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
+            <button className="btn btn-primary" onClick={() => setView('companies')}>{t("الشركات")}</button>
+          </div></div>
         )}
 
         {view === 'dashboard' && currentCompanyId && (

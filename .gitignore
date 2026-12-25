@@ -134,10 +134,12 @@ coverage/
 # Screenshots: only curated README images are published (whitelist).
 # All other captures may contain demo/personal data or outdated UI.
 /screenshots/*
+!/screenshots/overview.png
 !/screenshots/office-2d.png
 !/screenshots/office-3d.png
-!/screenshots/skills-mcp.png
-!/screenshots/dashboard.png
+!/screenshots/projects.png
+!/screenshots/skills-store.png
+!/screenshots/updates-backup.png
 # Internal maintainer docs (not part of public repo)
 /docs/GITHUB_PUBLISH_CHECKLIST.md
 /docs/UPGRADE_2026-12-19.md

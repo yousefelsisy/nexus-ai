@@ -19,7 +19,7 @@ office is one interface onto it. Everything is user-defined — no fixed
 company type, department list, employee count, or set of job titles. Your
 data, company memory, and provider keys stay on your own machine.
 
-> Status: early development (v0.7.0). Phases 0–8 are implemented:
+> Status: early development (v0.7.1). Phases 0–8 are implemented:
 > foundation, companies/employees/tasks, approvals & budgets, tools/MCP/
 > sandbox, memory, 2D office, collaboration/LAN, 3D office, and desktop
 > packaging — plus live meetings, autonomous workday schedules with a
@@ -32,17 +32,22 @@ data, company memory, and provider keys stay on your own machine.
 under **Assets**: Windows → the `.exe` installer. Linux (Ubuntu/Debian) →
 the `.deb` to install, or the `.AppImage` to run directly with no
 installation. `SHA256SUMS.txt` is only for verifying file integrity —
-you don't run it. The source code is not one of those files: expand
-**Assets** and choose **Source code (zip)**, which GitHub generates
-automatically.
+you don't run it. The source code is attached to every release as
+**`nexus-ai-vX.Y.Z-source.zip`** (also under **Assets**).
 
 ## Screenshots
+
+![Overview dashboard](screenshots/overview.png)
 
 | 2D office | 3D office |
 |---|---|
 | ![2D office](screenshots/office-2d.png) | ![3D office](screenshots/office-3d.png) |
 
-![Per-employee skills and MCP servers](screenshots/skills-mcp.png)
+| Projects | GitHub Skills Store |
+|---|---|
+| ![Projects](screenshots/projects.png) | ![GitHub Skills Store](screenshots/skills-store.png) |
+
+![Updates & Backup](screenshots/updates-backup.png)
 
 ## Features
 
@@ -104,7 +109,7 @@ Prerequisites: Python 3.12+, Node.js 22.12+ (or 20.19+), npm, GNU make.
 
 ```bash
 git clone https://github.com/yousefelsisy/nexus-ai.git
-cd REPO
+cd nexus-ai
 
 make install                    # creates backend/.venv; installs backend + frontend deps
 make dev                        # backend on 127.0.0.1:8000, frontend on 127.0.0.1:5173

@@ -43,7 +43,11 @@ def _get_or_create_key() -> bytes:
     key_file.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         os.chmod(key_file.parent, 0o700)
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        with open(key_file, "rb") as f:
+            return f.read()
     with os.fdopen(fd, "wb") as f:
         f.write(key)
     return key
@@ -86,6 +90,11 @@ def _write_store(data: dict) -> None:
 
 def store_secret(secret_ref: str, secret_value: str) -> None:
     """Store a secret encrypted, keyed by secret_ref."""
+    with _lock:
+        _store_secret_locked(secret_ref, secret_value)
+
+
+def _store_secret_locked(secret_ref: str, secret_value: str) -> None:
     fernet = get_fernet()
 
     if _get_secret_store_path().exists():
@@ -135,6 +144,11 @@ def retrieve_secret(secret_ref: str) -> str | None:
 
 def delete_secret(secret_ref: str) -> bool:
     """Delete a secret by reference."""
+    with _lock:
+        return _delete_secret_locked(secret_ref)
+
+
+def _delete_secret_locked(secret_ref: str) -> bool:
     if not _get_secret_store_path().exists():
         return False
 

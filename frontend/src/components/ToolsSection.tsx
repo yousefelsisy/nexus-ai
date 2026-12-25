@@ -229,7 +229,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
                     <div>
                       <strong>{tool.name}</strong>
-                      <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
+                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
                     </div>
                     <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>
@@ -254,7 +254,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
                     <div>
                       <strong>{tool.name}</strong>
-                      <span className="status-badge" style={{ marginRight: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source}</span>
+                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
                     </div>
                     <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>

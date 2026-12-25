@@ -35,7 +35,9 @@ class EventPublisher:
         """Subscribe to an event type. Returns a queue that will receive events."""
         if event_type not in self._subscribers:
             self._subscribers[event_type] = []
-        queue = asyncio.Queue()
+        # Bounded: SSE consumers poll the DB and never drain this
+        # queue, so an unbounded queue leaks one event per publish.
+        queue = asyncio.Queue(maxsize=64)
         self._subscribers[event_type].append(queue)
         return queue
 
@@ -54,7 +56,10 @@ class EventPublisher:
 
         if event_type in self._subscribers:
             for queue in self._subscribers[event_type][:]:
-                await queue.put(event)
+                if queue.full():
+                    with __import__("contextlib").suppress(asyncio.QueueEmpty):
+                        queue.get_nowait()
+                queue.put_nowait(event)
 
     async def publish_layout_updated(self, company_id: str, layout_version: int) -> None:
         """Publish a layout_updated event."""

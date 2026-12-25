@@ -48,10 +48,14 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
     try {
       const company = await createCompany(newCompanyName, newCompanyDesc)
       notify('success', t("تم إنشاء الشركة"))
+      setError(null)
       setCompanies([...companies, company])
       setNewCompanyName('')
       setNewCompanyDesc('')
       setShowCreateForm(false)
+      // Open the new company right away: otherwise every company-only nav
+      // item stays disabled and the next step is not obvious.
+      onSelect?.(company.id)
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء الشركة")))
     } finally { setSubmitting(false) }
@@ -95,11 +99,12 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
       {error && <div className="error-message">{error}</div>}
 
       {showCreateForm && (
-        <div className="card">
+        <form className="card" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}>
           <h3>{t("إنشاء شركة جديدة")}</h3>
           <div className="form-group">
-            <label>{t("اسم الشركة")}</label>
+            <label htmlFor="company-name">{t("اسم الشركة")}</label>
             <input
+              id="company-name"
               type="text"
               value={newCompanyName}
               onChange={(e) => setNewCompanyName(e.target.value)}
@@ -107,18 +112,19 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
             />
           </div>
           <div className="form-group">
-            <label>{t("وصف الشركة")}</label>
+            <label htmlFor="company-desc">{t("وصف الشركة")}</label>
             <textarea
+              id="company-desc"
               value={newCompanyDesc}
               onChange={(e) => setNewCompanyDesc(e.target.value)}
               placeholder={t("وصف اختياري")}
               rows={3}
             />
           </div>
-          <button className="btn btn-primary" onClick={handleCreateCompany} disabled={submitting}>
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
             {t("إنشاء")}
           </button>
-        </div>
+        </form>
       )}
 
       {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}

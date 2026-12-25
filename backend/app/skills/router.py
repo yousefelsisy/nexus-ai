@@ -15,6 +15,7 @@ from app.db import User
 from app.errors import NotFoundError, ValidationError
 from app.models.employee import Employee
 from app.models.skill import EmployeeSkill, Skill, SkillUsage
+from app.netenv import proxy_kwargs
 from app.skills.service import extract_zip_skill, github_raw_candidates, parse_skill_md, seed_builtins, slugify
 from app.skills.vetting import vet_skill
 
@@ -42,24 +43,24 @@ class SkillPublic(BaseModel):
 
 class SkillCreate(BaseModel):
     company_id: str
-    name: str = Field(min_length=1)
-    display_name: str | None = None
-    description: str | None = None
-    instructions: str = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=255)
+    display_name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    instructions: str = Field(min_length=1, max_length=200_000)
 
 
 class SkillImport(BaseModel):
     company_id: str
-    kind: str = "markdown"
-    content: str | None = None
-    url: str | None = None
+    kind: str = Field(default="markdown", pattern="^(markdown|github)$")
+    content: str | None = Field(default=None, max_length=1_000_000)
+    url: str | None = Field(default=None, max_length=2000)
 
 
 class SkillPatch(BaseModel):
     enabled: bool | None = None
-    display_name: str | None = None
-    description: str | None = None
-    instructions: str | None = None
+    display_name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    instructions: str | None = Field(default=None, max_length=200_000)
 
 
 class AssignIn(BaseModel):
@@ -162,7 +163,7 @@ async def import_skill(body: SkillImport, user: User = Depends(get_current_user)
         text = None
         last_status = None
         try:
-            async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as c:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False, **proxy_kwargs("https://raw.githubusercontent.com")) as c:
                 for raw in candidates:
                     async with c.stream("GET", raw) as r:
                         last_status = r.status_code
@@ -223,14 +224,30 @@ async def patch_skill(
             raise NotFoundError("Skill not found")
         if s.is_builtin:
             raise ValidationError("Builtin skills are read-only")
-        for k, v in body.model_dump(exclude_none=True).items():
-            setattr(s, k, v)
-        if body.instructions is not None:
-            rep = vet_skill(body.instructions)
+        # Vet the full resulting text (name/description/instructions),
+        # not just a changed instructions field: patching only the
+        # description must not smuggle blocked/warning content into an
+        # enabled skill.
+        new_display = body.display_name if body.display_name is not None else s.display_name
+        new_desc = body.description if body.description is not None else s.description
+        new_instr = body.instructions if body.instructions is not None else s.instructions
+        content_changed = any(
+            v is not None for v in (body.display_name, body.description, body.instructions)
+        )
+        rep = None
+        if content_changed:
+            rep = vet_skill(" ".join([s.name or "", new_display or "", new_desc or "", new_instr or ""]))
             if rep["status"] == "blocked":
                 raise ValidationError("Skill blocked by vetting")
+        for k, v in body.model_dump(exclude_none=True).items():
+            setattr(s, k, v)
+        if rep is not None:
             s.vetting_status = rep["status"]
             s.vetting_report = json.dumps(rep)
+            if rep["status"] != "ok":
+                # Warning content stays disabled until a separate,
+                # explicit enable after review.
+                s.enabled = False
         await session.commit()
         await session.refresh(s)
         return SkillPublic.model_validate(s)

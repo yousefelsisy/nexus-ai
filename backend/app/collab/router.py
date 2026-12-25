@@ -408,10 +408,8 @@ async def join_by_invite(
         if expires_at < now:
             raise HTTPException(status_code=410, detail="Invite has expired")
 
-        if invite.use_count >= invite.max_uses:
-            raise HTTPException(status_code=410, detail="Invite has reached maximum uses")
-
-        # Check if already a member
+        # Check if already a member (idempotent even if the invite
+        # has since been exhausted)
         stmt = select(CompanyMembership).where(
             CompanyMembership.company_id == invite.company_id, CompanyMembership.user_id == user.id
         )
@@ -428,6 +426,9 @@ async def join_by_invite(
                 created_at=existing.created_at,
                 updated_at=existing.updated_at,
             )
+
+        if invite.use_count >= invite.max_uses:
+            raise HTTPException(status_code=410, detail="Invite has reached maximum uses")
 
         # Create membership
         membership = CompanyMembership(
@@ -696,6 +697,8 @@ async def list_membership_events(
         # Verify admin+ role
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
+        limit = max(1, min(limit, 500))
+        offset = max(0, offset)
         stmt = (
             select(MembershipEvent)
             .where(MembershipEvent.company_id == company_id)

@@ -137,12 +137,39 @@ class McpServerCreate(BaseModel):
             raise ValueError("Transport must be 'stdio' or 'http'")
         return v
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        # Name is the middle segment of mcp.{name}.{tool}: dots/spaces
+        # would make grants resolve to a different server.
+        import re as _re
+
+        if not _re.fullmatch(r"[^.\s][^.]{0,63}", (v or "").strip()):
+            raise ValueError("MCP server name must be 1-64 chars and contain no dots")
+        return v.strip()
+
 
 class McpServerUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str | None = None
     transport: str | None = None
+
+    @field_validator("transport")
+    @classmethod
+    def validate_transport(cls, v: str | None) -> str | None:
+        if v is not None and v not in ("stdio", "http"):
+            raise ValueError("Transport must be 'stdio' or 'http'")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str | None) -> str | None:
+        import re as _re
+
+        if v is not None and not _re.fullmatch(r"[^.\s][^.]{0,63}", v.strip()):
+            raise ValueError("MCP server name must be 1-64 chars and contain no dots")
+        return v.strip() if v is not None else v
     command: str | None = None
     args: list[str] | None = None
     url: str | None = None
@@ -391,6 +418,30 @@ async def create_grant(
             raise NotFoundError("Employee not found")
         if grant_in.tool_name == "code.execute" and not getattr(user, "is_admin", False):
             raise ValidationError("code.execute grants require the instance admin")
+        # Constraint shapes are enforced here so a malformed grant can
+        # never widen access at check time (e.g. domains as a bare string
+        # iterating into single characters).
+        _cons = grant_in.constraints or {}
+        for _key in ("paths", "domains", "commands"):
+            if _key in _cons and (
+                not isinstance(_cons[_key], list)
+                or not all(isinstance(_v, str) and _v for _v in _cons[_key])
+            ):
+                raise ValidationError(f"Grant constraint '{_key}' must be a list of non-empty strings")
+        if grant_in.tool_name.startswith("mcp.") and not getattr(user, "is_admin", False):
+            # A grant for a stdio server is host code execution; a grant
+            # planted before the server exists would activate when the
+            # instance admin later creates a stdio server with that name.
+            _srv_name = grant_in.tool_name.split(".", 2)[1]
+            _srv = (
+                await session.execute(
+                    select(McpServer).where(
+                        McpServer.company_id == company_id, McpServer.name == _srv_name
+                    )
+                )
+            ).scalars().first()
+            if _srv is None or _srv.transport == "stdio":
+                raise ValidationError("Grants for stdio MCP servers require the instance admin")
         if grant_in.tool_name.startswith("filesystem."):
             from pathlib import Path as _P
 
@@ -492,6 +543,25 @@ async def execute_tool_endpoint(
         if not employee:
             raise NotFoundError("Employee not found")
 
+        # Manual execution of host-level tools is instance-admin only;
+        # company admins manage grants/servers but must not run code or
+        # stdio MCP commands themselves. (Employee task runs still use
+        # the grants the instance admin approved.)
+        if not getattr(user, "is_admin", False):
+            if request.tool_name == "code.execute":
+                raise ValidationError("code.execute requires the instance admin")
+            if request.tool_name.startswith("mcp."):
+                _srv_name = request.tool_name.split(".", 2)[1] if request.tool_name.count(".") >= 2 else ""
+                _srv = (
+                    await session.execute(
+                        select(McpServer).where(
+                            McpServer.company_id == company_id, McpServer.name == _srv_name
+                        )
+                    )
+                ).scalars().first()
+                if _srv is not None and _srv.transport == "stdio":
+                    raise ValidationError("stdio MCP execution requires the instance admin")
+
         # Validate task if provided
         if request.task_id:
             from app.models.task import Task
@@ -515,7 +585,7 @@ async def execute_tool_endpoint(
         )
         await session.commit()
 
-    if not result["ok"] and "PermissionDenied" in result.get("error", ""):
+    if not result["ok"] and "PermissionDenied" in (result.get("error") or ""):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=result["error"],
@@ -583,6 +653,15 @@ async def create_mcp_server(
             emp = await session.get(Employee, server_in.employee_id)
             if not emp or emp.company_id != company_id:
                 raise NotFoundError("Employee not found")
+        _dup = (
+            await session.execute(
+                select(McpServer).where(
+                    McpServer.company_id == company_id, McpServer.name == server_in.name
+                )
+            )
+        ).scalars().first()
+        if _dup:
+            raise ValidationError(f"An MCP server named '{server_in.name}' already exists in this company")
         secret_ref = None  # never accept a client-supplied secret_ref
         if server_in.secret_value:
             import uuid as _uuid
@@ -676,10 +755,28 @@ async def update_mcp_server(
         if not server:
             raise NotFoundError("MCP server not found")
 
-        if (server_in.transport == "stdio" or server.transport == "stdio") and (
-            server_in.command is not None or server_in.args is not None or server_in.transport is not None
-        ) and not getattr(user, "is_admin", False):
-            raise ValidationError("stdio MCP changes require the instance admin")
+        # Host-level servers (stdio) and secret-bearing servers are
+        # instance-admin managed: a company admin must not repoint the
+        # URL/name/enabled/employee of a server whose secret would then
+        # be sent to an attacker endpoint, or re-enable a stdio server
+        # the instance admin disabled.
+        _touched = server_in.model_dump(exclude_none=True)
+        if (
+            (server.transport == "stdio" or server.secret_ref or server_in.transport == "stdio")
+            and _touched
+            and not getattr(user, "is_admin", False)
+        ):
+            raise ValidationError("stdio/secret-bearing MCP changes require the instance admin")
+        if server_in.name is not None and server_in.name != server.name:
+            _dup = (
+                await session.execute(
+                    select(McpServer).where(
+                        McpServer.company_id == company_id, McpServer.name == server_in.name
+                    )
+                )
+            ).scalars().first()
+            if _dup:
+                raise ValidationError(f"An MCP server named '{server_in.name}' already exists in this company")
         if server_in.employee_id:
             _emp = await session.get(Employee, server_in.employee_id)
             if not _emp or _emp.company_id != company_id:
@@ -698,8 +795,10 @@ async def update_mcp_server(
         if server_in.secret_value:
             import uuid as _uuid
 
-            from app.secret_store import store_secret
+            from app.secret_store import delete_secret, store_secret
 
+            if server.secret_ref:
+                delete_secret(server.secret_ref)
             server.secret_ref = f"mcp-{_uuid.uuid4()}"
             store_secret(server.secret_ref, server_in.secret_value)
         if server_in.employee_id is not None:
@@ -731,6 +830,12 @@ async def delete_mcp_server(
         server = (await session.execute(stmt)).scalar_one_or_none()
         if not server:
             raise NotFoundError("MCP server not found")
+        if server.transport == "stdio" and not getattr(user, "is_admin", False):
+            raise ValidationError("Deleting stdio MCP servers requires the instance admin")
+        if server.secret_ref:
+            from app.secret_store import delete_secret
+
+            delete_secret(server.secret_ref)
 
         await session.delete(server)
         await session.commit()

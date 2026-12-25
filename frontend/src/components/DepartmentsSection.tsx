@@ -74,7 +74,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   }, [companyId])
 
   const handleCreateDepartment = async () => {
-    if (!createName.trim()) return
+    if (!createName.trim()) { setCreateError(t("املأ جميع الحقول المطلوبة")); return }
     try {
       setCreateError(null)
       const data: DepartmentCreate = {
@@ -173,9 +173,9 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   const renderOrgTree = (nodes: OrgChartNode[], depth = 0) => {
     return (
       <ul key={`org-${depth}`} style={{
-        paddingRight: depth > 0 ? 'var(--spacing-xl)' : 0,
-        borderRight: depth > 0 ? '2px solid var(--color-border)' : 'none',
-        marginRight: depth > 0 ? 'var(--spacing-md)' : 0,
+        paddingInlineStart: depth > 0 ? 'var(--spacing-xl)' : 0,
+        borderInlineStart: depth > 0 ? '2px solid var(--color-border)' : 'none',
+        marginInlineStart: depth > 0 ? 'var(--spacing-md)' : 0,
         listStyle: 'none',
       }}>
         {nodes.map(node => {
@@ -194,7 +194,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
               }}>
                 {/* Rank badge */}
                 <span className="status-badge" style={{
-                  backgroundColor: getRankColor(node.rank),
+                  backgroundColor: getRankColor(node.rank), color: '#fff',
                   fontSize: '0.7rem',
                   padding: '2px 8px',
                   minWidth: '80px',
@@ -207,11 +207,11 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                   <span style={{
                     color: 'var(--color-warning)',
                     fontSize: '0.875rem',
-                    marginLeft: 'var(--spacing-xs)',
+                    marginInlineStart: 'var(--spacing-xs)',
                   }}>👑</span>
                 )}
                 {/* Name */}
-                <strong style={{ flex: 1, textAlign: 'right' }}>{node.name}</strong>
+                <strong style={{ flex: 1, textAlign: 'start' }}>{node.name}</strong>
                 {/* Role */}
                 <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
                   {node.role}
@@ -224,7 +224,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                     borderRadius: '50%',
                     backgroundColor: dept.color,
                     border: '2px solid var(--color-bg-primary)',
-                    marginRight: 'var(--spacing-xs)',
+                    marginInlineEnd: 'var(--spacing-xs)',
                   }}></span>
                 )}
               </div>

@@ -47,6 +47,7 @@ from app.models.employee import Employee
 from app.models.membership import CompanyMembership
 from app.models.skill import Skill
 from app.models.task import Task, TaskStatus
+from app.netenv import proxy_kwargs
 from app.skills.service import github_raw_candidates, parse_skill_md, slugify
 from app.skills.store import search_skills_store
 from app.skills.vetting import vet_skill
@@ -425,6 +426,17 @@ def _validate_cron_or_time(value: str) -> str:
         return f"{int(m.group(1)):02d}:{m.group(2)}"
     parts = value.split()
     if len(parts) == 5 and all(re.fullmatch(r"[\d\*/,\-]+", p) for p in parts):
+        # Reject out-of-range fields (e.g. "99 99 * * *") instead of
+        # silently storing a schedule that can never fire.
+        bounds = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
+        for part, (lo, hi) in zip(parts, bounds, strict=True):
+            for piece in part.split(","):
+                base = piece.split("/")[0]
+                if base == "*":
+                    continue
+                nums = base.split("-")
+                if not all(n.isdigit() and lo <= int(n) <= hi for n in nums):
+                    raise ValidationError("cron_or_time field out of range")
         return value
     raise ValidationError("cron_or_time must be HH:MM or a 5-field cron expression")
 
@@ -835,7 +847,7 @@ async def marketplace_install_skill(
     fetched_text = None
     last_status = None
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False, **proxy_kwargs("https://raw.githubusercontent.com")) as client:
             for raw in candidates:
                 async with client.stream("GET", raw) as response:
                     last_status = response.status_code

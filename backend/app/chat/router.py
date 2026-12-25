@@ -45,6 +45,13 @@ class ChatMessageCreate(BaseModel):
     content: str
     role: str = "user"  # user, employee, system
 
+    @field_validator("content", mode="before")
+    @classmethod
+    def _content_len(cls, v):
+        if isinstance(v, str) and len(v) > 20000:
+            raise ValueError("Message too long (max 20000 characters)")
+        return v
+
     @field_validator("content")
     @classmethod
     def validate_content(cls, v: str) -> str:
@@ -436,6 +443,12 @@ async def post_directive(
         if not emp:
             raise NotFoundError("Employee not found")
         if body.kind == "hiring":
+            if body.department_id:
+                from app.models.department import Department
+
+                _dept = await session.get(Department, body.department_id)
+                if not _dept or _dept.company_id != company_id:
+                    raise NotFoundError("Department not found")
             hr = HiringRequest(
                 company_id=company_id,
                 requested_by_employee_id=employee_id,

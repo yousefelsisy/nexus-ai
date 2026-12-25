@@ -69,6 +69,10 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Desktop shell tests (no install needed)
+        working-directory: desktop
+        run: npm test
+
       - name: i18n audit (57 locales, key parity)
         working-directory: .
         run: python3 frontend/scripts/i18n-audit.py

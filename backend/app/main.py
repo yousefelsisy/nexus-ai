@@ -65,6 +65,10 @@ import time as _time
 
 _auth_attempts: dict[str, list[float]] = {}
 
+import asyncio as _asyncio
+
+_register_lock = _asyncio.Lock()
+
 
 def _auth_rate_check(key: str) -> None:
     now = _time.time()
@@ -73,6 +77,10 @@ def _auth_rate_check(key: str) -> None:
     if len(_auth_attempts) > 10000:
         for stale in [k for k, v in _auth_attempts.items() if not v or now - v[-1] >= window]:
             del _auth_attempts[stale]
+        # Attacker-chosen keys with fresh hits must not grow this
+        # unbounded within the window: evict oldest-seen keys.
+        while len(_auth_attempts) > 10000:
+            _auth_attempts.pop(next(iter(_auth_attempts)))
     hits = [t for t in _auth_attempts.get(key, []) if now - t < window]
     _auth_attempts[key] = hits
     if len(hits) >= settings.MAX_LOGIN_ATTEMPTS:
@@ -132,6 +140,18 @@ async def _security_headers(request, call_next):
         "worker-src 'self'; frame-ancestors 'none'",
     )
     return response
+
+
+@app.middleware("http")
+async def _body_size_guard(request, call_next):
+    # Reject oversized JSON bodies up front (Content-Length). Backup
+    # import has its own 500MB streaming cap; everything else fits in
+    # 12MB (largest legit payload is a 5MB image as base64).
+    if request.url.path != "/updates/import":
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > 12 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    return await call_next(request)
 
 
 # CORS: in the same-origin build the backend serves the frontend itself,
@@ -278,6 +298,14 @@ async def health_check():
 
 @app.post("/auth/register", response_model=TokensResponse)
 async def register(user_in: UserCreate, request: Request):
+    # Serialize the count-check + insert so two concurrent first
+    # registrations cannot both become admin / bypass closed
+    # registration.
+    async with _register_lock:
+        return await _register_locked(user_in, request)
+
+
+async def _register_locked(user_in: UserCreate, request: Request):
     email = user_in.email.strip().lower()
     _auth_rate_check(f"register:{request.client.host if request.client else '?'}:{email}")
     _auth_rate_record(f"register:{request.client.host if request.client else '?'}:{email}")

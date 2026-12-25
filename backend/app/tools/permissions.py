@@ -40,6 +40,10 @@ async def check_grant(
             constraints = json.loads(grant.constraints)
         except json.JSONDecodeError:
             return False, "Invalid grant constraints (malformed JSON)", grant
+        if not isinstance(constraints, dict):
+            return False, "Invalid grant constraints (not an object)", grant
+    if not isinstance(args, dict):
+        return False, "Tool arguments must be an object", grant
 
     # Check constraints based on tool prefix
     if tool_name.startswith("filesystem."):
@@ -56,16 +60,18 @@ async def check_grant(
 def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check filesystem path constraints."""
     allowed_paths = constraints.get("paths", [])
+    if not isinstance(allowed_paths, list) or not all(isinstance(p, str) for p in allowed_paths):
+        return False, "Grant paths constraint is malformed", grant
     if not allowed_paths:
         return False, "Grant has no allowed paths configured", grant
 
     path = args.get("path")
-    if not path:
+    if not path or not isinstance(path, str):
         return False, "Missing 'path' argument", grant
 
     # Resolve absolute path, following symlinks
     try:
-        requested_path = Path(path).resolve()
+        requested_path = Path(path).expanduser().resolve()
     except (OSError, ValueError) as e:
         return False, f"Invalid path: {e}", grant
 
@@ -76,16 +82,25 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
         return False, "Path traversal attempt detected", grant
 
     _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg"]
+    # Managed project folders live under ~/.nexus-ai/projects and are a
+    # legitimate grant target; the rest of ~/.nexus-ai (jwt.secret,
+    # secrets.json, secret.key) stays blocked.
+    import os as _os
+
+    _projects_root = Path(_os.environ.get("NEXUS_PROJECTS_DIR") or Path.home() / ".nexus-ai" / "projects").expanduser().resolve()
+    _in_projects = requested_path == _projects_root or _projects_root in requested_path.parents
     for _sp in _sensitive:
         try:
             requested_path.relative_to(_sp.resolve())
+            if _in_projects and _sp.name == ".nexus-ai":
+                continue
             return False, "Path is in a sensitive directory", grant
         except ValueError:
             continue
     # Check if requested path is within any allowed path
     for allowed in allowed_paths:
         try:
-            allowed_path = Path(allowed).resolve()
+            allowed_path = Path(allowed).expanduser().resolve()
             # Check if requested path is inside allowed path
             requested_path.relative_to(allowed_path)
             return True, "Path allowed by grant", grant
@@ -99,11 +114,14 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
 def _check_web_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check web domain constraints."""
     allowed_domains = constraints.get("domains", [])
+    if not isinstance(allowed_domains, list) or not all(isinstance(d, str) for d in allowed_domains):
+        return False, "Grant domains constraint is malformed", grant
+    allowed_domains = [d.lower().lstrip(".") for d in allowed_domains]
     if not allowed_domains:
         return False, "Grant has no allowed domains configured", grant
 
     url = args.get("url") or args.get("query")
-    if not url:
+    if not url or not isinstance(url, str):
         return False, "Missing 'url' or 'query' argument", grant
 
     # For web.search, we need to extract domain from search results
@@ -129,6 +147,8 @@ def _check_web_constraints(grant: ToolGrant, constraints: dict, args: dict) -> t
 def _check_code_execute_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
     """Check code execution constraints."""
     allowed_commands = constraints.get("commands", ["python"])
+    if not isinstance(allowed_commands, list):
+        return False, "Grant commands constraint is malformed", grant
     language = args.get("language", "python")
 
     if language not in allowed_commands:

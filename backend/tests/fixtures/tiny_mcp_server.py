@@ -122,7 +122,7 @@ def process_request(request):
             "result": handle_initialize(params)
         }
 
-    elif method == "initialized":
+    elif method in ("initialized", "notifications/initialized"):
         # Notification, no response needed
         return None
 

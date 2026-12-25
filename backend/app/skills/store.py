@@ -12,7 +12,6 @@ a stale copy is served when GitHub rate-limits or is unreachable.
 """
 
 import asyncio
-import os
 import re
 import time
 from datetime import UTC, datetime
@@ -20,6 +19,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.errors import ValidationError
+from app.netenv import proxy_kwargs
 from app.skills.service import parse_skill_md
 from app.skills.vetting import vet_skill
 
@@ -43,6 +43,7 @@ _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 def clear_store_cache() -> None:
     """Test hook / manual invalidation."""
     _cache.clear()
+    _locks.clear()
 
 
 def _clean_query(q: str) -> str:
@@ -99,14 +100,10 @@ async def _get_json(client: httpx.AsyncClient, url: str, params: dict | None = N
 def _client() -> httpx.AsyncClient:
     # Respect an explicitly configured OS proxy (corporate networks) without
     # trusting the rest of the environment; direct otherwise.
-    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
-    ca_bundle = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
     return httpx.AsyncClient(
-        trust_env=False,
         timeout=25,
         follow_redirects=False,
-        proxy=proxy or None,
-        verify=ca_bundle or True,
+        **proxy_kwargs(GITHUB_API),
     )
 
 
@@ -322,4 +319,10 @@ async def search_skills_store(
                 "Could not reach GitHub. Check the internet connection and try again."
             ) from None
         _cache[key] = (time.monotonic(), payload)
+        # Bound cache/locks: distinct search queries must not grow
+        # memory unbounded over a long-running desktop session.
+        while len(_cache) > 32:
+            oldest = min(_cache, key=lambda k: _cache[k][0])
+            del _cache[oldest]
+            _locks.pop(oldest, None)
         return payload

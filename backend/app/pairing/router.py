@@ -22,16 +22,33 @@ from app.auth import create_access_token, create_refresh_token, get_current_user
 from app.db import RefreshToken, User
 
 router = APIRouter(prefix="/pairing", tags=["pairing"])
+
+
+def _settings_days() -> int:
+    from app.config import settings
+
+    return settings.REFRESH_TOKEN_EXPIRE_DAYS
 TTL_SECONDS = 300
 _tokens: dict[str, tuple[str, float]] = {}
 
 
 def lan_ipv4_addresses() -> list[str]:
+    # Private LAN addresses only: a pairing QR must never point at a
+    # public IP even if the hostname/outbound interface resolves to one.
+    import ipaddress as _ipa
+
+    def _is_lan(ip: str) -> bool:
+        try:
+            addr = _ipa.ip_address(ip)
+        except ValueError:
+            return False
+        return addr.is_private and not addr.is_loopback
+
     found: list[str] = []
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
-            if not ip.startswith("127.") and ip not in found:
+            if _is_lan(ip) and ip not in found:
                 found.append(ip)
     except OSError:
         pass
@@ -39,7 +56,7 @@ def lan_ipv4_addresses() -> list[str]:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
             ip = s.getsockname()[0]
-            if not ip.startswith("127.") and ip not in found:
+            if _is_lan(ip) and ip not in found:
                 found.insert(0, ip)
     except OSError:
         pass
@@ -47,7 +64,11 @@ def lan_ipv4_addresses() -> list[str]:
 
 
 def _port(request: Request) -> int:
-    return int(os.environ.get("NEXUS_PORT") or request.url.port or 8000)
+    try:
+        port = int(os.environ.get("NEXUS_PORT") or request.url.port or 8000)
+    except (TypeError, ValueError):
+        return 8000
+    return port if 1 <= port <= 65535 else 8000
 
 
 class RedeemRequest(BaseModel):
@@ -58,6 +79,10 @@ class RedeemRequest(BaseModel):
 async def create_pairing_token(request: Request, user: User = Depends(get_current_user)):
     now = time.time()
     for k in [k for k, (_, exp) in _tokens.items() if exp < now]:
+        _tokens.pop(k, None)
+    # Bound outstanding tokens per user (spam cannot grow the dict).
+    mine = [k for k, (uid, _) in _tokens.items() if uid == str(user.id)]
+    for k in mine[:-4]:
         _tokens.pop(k, None)
     token = secrets.token_urlsafe(24)
     _tokens[hashlib.sha256(token.encode()).hexdigest()] = (str(user.id), now + TTL_SECONDS)
@@ -90,6 +115,6 @@ async def redeem_pairing_token(body: RedeemRequest, request: Request):
     async with db.async_session_factory() as session:
         session.add(RefreshToken(
             user_id=str(user.id), token_hash=hash_token(refresh),
-            expires_at=datetime.now(UTC) + timedelta(days=30)))
+            expires_at=datetime.now(UTC) + timedelta(days=_settings_days())))
         await session.commit()
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}
