@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { friendlyError } from '../shared/errors'
 import { login } from '../api/auth'
+import { RememberMeField } from './RememberMeField'
 import { t } from '../i18n'
 
 interface LoginFormProps {
@@ -12,6 +13,7 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [rememberMe, setRememberMe] = useState(true)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -19,7 +21,7 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
     setLoading(true)
 
     try {
-      await login(email, password)
+      await login(email, password, rememberMe)
       onLoginSuccess()
     } catch (err) {
       setError(friendlyError(err, t("فشل تسجيل الدخول")))
@@ -55,6 +57,8 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
           disabled={loading}
         />
       </div>
+
+      <RememberMeField id="remember-me-login" checked={rememberMe} disabled={loading} onChange={setRememberMe} />
 
       {error && <div className="error-message small">{error}</div>}
 

@@ -3,6 +3,36 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.8.0] - 2026-12-26
+
+In-app LAN server so any device on the local network can open and
+control NEXUS AI at `http://PC_IP:PORT`, with responsive layouts per
+device. README screenshots refreshed with clean English-default
+captures, including the new Local Network page. Also a first-open
+Getting Started wizard and a Remember me login choice.
+
+### Added
+- Getting Started wizard on first open: language, theme, company,
+  optional AI provider, CEO, LAN on/off + port, and backup reminder.
+  Every step is skippable, progress resumes where you left it, and it
+  can be reopened from the sidebar.
+- Remember me on login/register: checked keeps a 30-day session,
+  unchecked is a 12-hour session-only login that ends when the browser
+  closes; durations are enforced by the server as an absolute cap.
+- In-app LAN server (Local Network page): an instance admin can start
+  local-network access on a chosen port (1024-65535, default 8000,
+  persisted and resumed on restart) without environment variables or
+  a restart of the main app. The page shows the LAN address and a
+  phone pairing QR for that port, plain-HTTP and same-network
+  warnings, firewall guidance (private networks only; the app never
+  changes firewall rules, port forwarding or UPnP), and the signed-in
+  devices with address, connected-since and last-seen. Disconnecting
+  a device revokes its refresh token and kills its access token
+  immediately; a disconnected device's next refresh no longer
+  triggers the token-theft response against the owner's other
+  devices. Login is still required for all data on the LAN listener,
+  and starting on a busy port reports a suggested free port.
+
 ## [0.7.3] - 2026-12-26
 
 UI fixes reported from the installed app, a verified

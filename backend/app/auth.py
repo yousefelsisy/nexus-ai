@@ -20,6 +20,11 @@ class Token(BaseModel):
     access_token: str
     refresh_token: str | None = None
     token_type: str = "bearer"
+    # Session choice/duration actually granted, so clients can store
+    # the refresh token in the right place (persistent vs session-only)
+    # without guessing. Optional for older token-issuing paths.
+    remember_me: bool | None = None
+    refresh_expires_at: datetime | None = None
 
 
 class TokenData(BaseModel):
@@ -46,6 +51,9 @@ class UserPublic(BaseModel):
 class UserCreate(BaseModel):
     email: EmailStr
     password: str
+    # Defaults to the historical long session for API clients that do
+    # not send the field; the web UI always sends the checkbox value.
+    remember_me: bool = True
 
     @field_validator("password")
     @classmethod
@@ -84,9 +92,22 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return encoded_jwt
 
 
+def refresh_token_lifetime(remember_me: bool | None) -> timedelta:
+    """Server-side refresh-session lifetime for a "Remember me" choice.
+
+    None means a legacy session issued before the choice existed; those
+    keep the historical long lifetime. False is the short session-only
+    login. Callers must apply this to both the JWT exp and the stored
+    RefreshToken.expires_at, and rotation must preserve the choice.
+    """
+    if remember_me is False:
+        return timedelta(hours=settings.SESSION_REFRESH_TOKEN_EXPIRE_HOURS)
+    return timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+
+
 def create_refresh_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(UTC) + (expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS))
+    expire = datetime.now(UTC) + (expires_delta or refresh_token_lifetime(True))
     to_encode.update({"exp": expire.timestamp(), "type": "refresh"})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
@@ -138,6 +159,12 @@ async def authenticate_user(email: str, password: str) -> User | None:
     return user
 
 
+# Throttle for device last_seen writes from the auth hot path: at most
+# one DB write per session per interval, best-effort only.
+_last_seen_writes: dict[str, float] = {}
+_LAST_SEEN_INTERVAL_SECONDS = 300
+
+
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     credentials_exception = UnauthenticatedError("Could not validate credentials")
     try:
@@ -151,9 +178,44 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     except JWTError:
         raise credentials_exception from None
 
-    user = await get_user_by_id(token_data.user_id)
-    if user is None or not user.is_active:
-        raise credentials_exception
+    sid = payload.get("sid")
+    async with db.async_session_factory() as session:
+        user = await session.get(User, token_data.user_id)
+        if user is None or not user.is_active:
+            raise credentials_exception
+        if sid:
+            # Access tokens issued for a device session carry its id.
+            # An explicit disconnect stamps disconnected_at, which kills
+            # the access token now instead of at expiry; refresh
+            # rotation revokes without the stamp, so in-flight requests
+            # survive a refresh. Legacy tokens have no sid and are
+            # accepted until they expire (<= ACCESS_TOKEN_EXPIRE_MINUTES).
+            row = await session.get(RefreshToken, str(sid))
+            if row is None or str(row.user_id) != str(user.id) or row.disconnected_at is not None:
+                raise credentials_exception
+            # The refresh session's absolute expiry (remember-me vs
+            # session-only cap) also bounds the access token: a short
+            # session must not stay usable past its cap just because
+            # the last access token has minutes left.
+            if row.expires_at is not None:
+                expires = row.expires_at
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=UTC)
+                if expires <= datetime.now(UTC):
+                    raise credentials_exception
+            import time as _time
+
+            now = _time.time()
+            if now - _last_seen_writes.get(str(sid), 0) >= _LAST_SEEN_INTERVAL_SECONDS:
+                _last_seen_writes[str(sid)] = now
+                if len(_last_seen_writes) > 10000:
+                    _last_seen_writes.clear()
+                    _last_seen_writes[str(sid)] = now
+                try:
+                    row.last_seen_at = datetime.now(UTC).replace(tzinfo=None)
+                    await session.commit()
+                except Exception:
+                    await session.rollback()  # last_seen must never break auth
     return user
 
 

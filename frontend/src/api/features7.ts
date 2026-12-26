@@ -1,3 +1,4 @@
+import { getAccessToken } from './auth'
 // API client for the 0.4 "meetings & growth" features: meetings, workday
 // schedules + morning report, marketplace, visual memory, company template,
 // notifications and simulations. Response shapes are normalised tolerantly
@@ -10,7 +11,7 @@ export type Rec = Record<string, unknown>
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function headers(json = true): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return {
     ...(json ? { 'Content-Type': 'application/json' } : {}),
     Accept: 'application/json',

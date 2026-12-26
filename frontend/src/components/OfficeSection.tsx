@@ -1,3 +1,4 @@
+import { getAccessToken } from '../api/auth'
 import { useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react'
 import { friendlyError } from '../shared/errors'
 import {
@@ -375,7 +376,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const sseStateRef = useRef({ layoutVersion, unsavedChanges })
   sseStateRef.current = { layoutVersion, unsavedChanges }
   useEffect(() => {
-    const token = localStorage.getItem('access_token')
+    const token = getAccessToken()
     if (!token) return
 
     const es = createEventSource(companyId, (event) => {

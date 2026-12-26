@@ -24,6 +24,20 @@ export function ThemeToggle() {
     applyTheme(theme)
   }, [theme])
 
+  // Stay in sync when another surface (Getting Started wizard) sets
+  // the theme directly on <html data-theme>.
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
+      setTheme((current) => (current === next ? current : next))
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+    return () => observer.disconnect()
+  }, [])
+
   const toggle = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)

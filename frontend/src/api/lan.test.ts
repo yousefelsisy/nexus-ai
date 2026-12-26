@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiFetch } from './auth'
+import {
+  disconnectLanDevice, getLanStatus, listLanDevices, normalizeLanDevices,
+  normalizeLanStatus, startLan, stopLan,
+} from './lan'
+
+vi.mock('./auth', () => ({ apiFetch: vi.fn() }))
+
+const jsonResponse = (data: unknown) =>
+  ({ json: async () => data }) as unknown as Response
+
+beforeEach(() => vi.clearAllMocks())
+
+describe('lan api contract', () => {
+  it('calls the documented endpoints', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(
+      jsonResponse({ running: true, port: 8000, addresses: ['192.168.1.2'] }))
+
+    await getLanStatus()
+    expect(apiFetch).toHaveBeenCalledWith('/lan/status')
+
+    await startLan(8123)
+    expect(apiFetch).toHaveBeenCalledWith('/lan/start', {
+      method: 'POST', body: JSON.stringify({ port: 8123 }),
+    })
+
+    await stopLan()
+    expect(apiFetch).toHaveBeenCalledWith('/lan/stop', { method: 'POST' })
+
+    vi.mocked(apiFetch).mockResolvedValue(jsonResponse({ devices: [] }))
+    await listLanDevices()
+    expect(apiFetch).toHaveBeenCalledWith('/lan/devices')
+
+    await disconnectLanDevice('dev 1/x')
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/lan/devices/dev%201%2Fx/disconnect', { method: 'POST' })
+  })
+
+  it('normalizes status and device shapes tolerantly', () => {
+    expect(normalizeLanStatus({ enabled: true, port: '8000', address: '10.0.0.5' }))
+      .toEqual({ running: true, port: 8000, addresses: ['10.0.0.5'] })
+    expect(normalizeLanStatus(null))
+      .toEqual({ running: false, port: null, addresses: [] })
+    expect(normalizeLanDevices([
+      { device_id: 'a', device_name: 'Tablet', ip: '10.0.0.6', is_current: true },
+    ])).toEqual([{
+      id: 'a', name: 'Tablet', address: '10.0.0.6',
+      connectedAt: null, lastSeen: null, current: true,
+    }])
+  })
+
+  it('reads the real backend status/device field names', () => {
+    // GET /lan/status while running: addresses are {ip,url,qr_svg}
+    // objects with a parallel urls list — no ip+url duplicates.
+    expect(normalizeLanStatus({
+      running: true, enabled: true, port: 8123, saved_port: 8123,
+      addresses: [{ ip: '192.168.1.20', url: 'http://192.168.1.20:8123', qr_svg: '<svg/>' }],
+      urls: ['http://192.168.1.20:8123'],
+      lan_ips: ['192.168.1.20'],
+    })).toEqual({
+      running: true, port: 8123, addresses: ['http://192.168.1.20:8123'],
+    })
+    // While stopped, port is null and saved_port is the chosen port.
+    expect(normalizeLanStatus({
+      running: false, port: null, saved_port: 8123, addresses: [], urls: [],
+    })).toEqual({ running: false, port: 8123, addresses: [] })
+    // GET /lan/devices rows: ip_address / last_seen_at / current.
+    expect(normalizeLanDevices({ devices: [{
+      id: 's1', user_email: 'a@example.com', ip_address: '192.168.1.30',
+      user_agent: 'PhoneBrowser/1.0',
+      created_at: '2026-12-26T10:00:00', last_seen_at: '2026-12-26T10:05:00',
+      current: true,
+    }], count: 1 })).toEqual([{
+      id: 's1', name: 'PhoneBrowser/1.0', address: '192.168.1.30',
+      connectedAt: '2026-12-26T10:00:00', lastSeen: '2026-12-26T10:05:00',
+      current: true,
+    }])
+  })
+})

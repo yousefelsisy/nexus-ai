@@ -16,7 +16,7 @@ const MemorySection = lazy(() => import('./components/MemorySection').then(m => 
 const TeamSection = lazy(() => import('./components/TeamSection').then(m => ({ default: m.TeamSection })))
 const AdminBoardSection = lazy(() => import('./components/AdminBoardSection').then(m => ({ default: m.AdminBoardSection })))
 const DashboardSection = lazy(() => import('./components/DashboardSection').then(m => ({ default: m.DashboardSection })))
-const PairPhoneSection = lazy(() => import('./components/PairPhoneSection').then(m => ({ default: m.PairPhoneSection })))
+const LocalNetworkSection = lazy(() => import('./components/LocalNetworkSection').then(m => ({ default: m.LocalNetworkSection })))
 const OfficeSection = lazy(() => import('./components/OfficeSection').then(m => ({ default: m.OfficeSection })))
 const SkillsSection = lazy(() => import('./components/SkillsSection').then(m => ({ default: m.SkillsSection })))
 const BoardsSection = lazy(() => import('./components/BoardsSection').then(m => ({ default: m.BoardsSection })))
@@ -34,7 +34,9 @@ import { SkeletonCards } from './components/uiStates'
 import { adminBoard } from './api/skills'
 import { checkForUpdate } from './api/updates'
 import { listMembers } from './api/collab'
-import { getCurrentUser, logout, UserPublic } from './api/auth'
+import { accessTokenExpiresAt, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
+import { GettingStartedWizard } from './components/GettingStartedWizard'
+import { shouldAutoOpenWizard } from './components/gettingStartedState'
 import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
@@ -90,7 +92,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'office', label: "المكتب", icon: <IconOffice />, requiresCompany: true },
       { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
-      { id: 'pair', label: "ربط هاتف", icon: <IconChat /> },
+      { id: 'pair', label: "الشبكة المحلية", icon: <IconLan /> },
       { id: 'updates', label: "التحديثات والنسخ الاحتياطي", icon: <IconAdmin /> },
     ],
   },
@@ -240,6 +242,16 @@ function IconChat({ className = '' }: { className?: string }) {
   )
 }
 
+function IconLan({ className = '' }: { className?: string }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+      <circle cx="12" cy="19.5" r="1" fill="currentColor" />
+    </svg>
+  )
+}
+
 function App() {
   const [view, setView] = useState<View>('login')
   const [user, setUser] = useState<UserPublic | null>(null)
@@ -253,6 +265,8 @@ function App() {
   const [myRole, setMyRole] = useState('viewer')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardInitialStep, setWizardInitialStep] = useState<number | undefined>(undefined)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('collapsedNavGroups') || '{}') } catch { return {} } })
 
   // Persist sidebar collapsed state
@@ -318,6 +332,25 @@ function App() {
     listMembers(cid).then(r => setMyRole(r.my_role || 'viewer')).catch(() => setMyRole('viewer'))
   }, [user, selectedCompany, view])
 
+  // Keep the session alive across the 30-minute access-token expiry:
+  // rotate the refresh token shortly before it lapses (remember-me
+  // and session-only alike; the server cap still ends the session).
+  useEffect(() => {
+    if (!user) return
+    const tick = async () => {
+      const expiresAt = accessTokenExpiresAt()
+      if (expiresAt !== null && expiresAt - Date.now() < 120_000 && getRefreshToken()) {
+        const ok = await refreshSession()
+        if (!ok && accessTokenExpiresAt() !== null && (accessTokenExpiresAt() as number) <= Date.now()) {
+          setUser(null)
+          setView('login')
+        }
+      }
+    }
+    const interval = setInterval(tick, 60_000)
+    return () => clearInterval(interval)
+  }, [user])
+
   useEffect(() => {
     if (!user) return
     // Check GitHub releases once on open; silent when up to date/offline.
@@ -352,8 +385,10 @@ function App() {
 
   const checkAuth = async () => {
     try {
-      const token = localStorage.getItem('access_token')
-      if (!token) {
+      // Session-only logins keep tokens in sessionStorage, remembered
+      // ones in localStorage; an expired access token with a live
+      // refresh token is renewed inside getCurrentUser().
+      if (!getAccessToken() && !getRefreshToken()) {
         setView('login')
         return
       }
@@ -364,9 +399,20 @@ function App() {
       // always landing on Companies with a mismatched hash.
       const hashView = location.hash.replace('#', '') as View
       const known = NAV_GROUPS.flatMap(g => g.items).some(i => i.id === hashView)
-      setView(new URLSearchParams(location.search).get('view') === 'pair' ? 'pair' : known ? hashView : 'companies')
+      setView(['pair', 'lan'].includes(new URLSearchParams(location.search).get('view') || '') ? 'pair' : known ? hashView : 'companies')
+      // First-open Getting Started wizard (also resumes an unfinished
+      // run; ?wizard=1 / ?wizardStep=N reopen it explicitly).
+      const params = new URLSearchParams(location.search)
+      const stepParam = params.get('wizardStep')
+      if (stepParam !== null && /^\d+$/.test(stepParam)) {
+        setWizardInitialStep(Number(stepParam))
+        setWizardOpen(true)
+      } else if (params.has('wizard') || shouldAutoOpenWizard(userData.id)) {
+        setWizardInitialStep(undefined)
+        setWizardOpen(true)
+      }
     } catch (err) {
-      localStorage.removeItem('access_token')
+      clearTokens()
       setView('login')
     } finally {
       setLoading(false)
@@ -376,7 +422,18 @@ function App() {
   const handleLogout = () => {
     logout()
     setUser(null)
+    setWizardOpen(false)
     setView('login')
+  }
+
+  const handleWizardClose = (_result: 'completed' | 'skipped', companyId: string | null) => {
+    setWizardOpen(false)
+    setWizardInitialStep(undefined)
+    if (location.search.includes('wizard')) {
+      history.replaceState(history.state, '', location.pathname + location.hash)
+    }
+    if (companyId) handleCompanySelect(companyId)
+    else setView('companies')
   }
 
   const handleCompanySelect = (companyId: string | null) => {
@@ -512,6 +569,19 @@ function App() {
         </nav>
 
         <div className="sidebar-tools"><ThemeToggle /><LanguageSwitcher collapsed={sidebarCollapsed} /></div>
+
+        <button
+          type="button"
+          className="nav_button"
+          onClick={() => { setWizardInitialStep(undefined); setWizardOpen(true) }}
+          title={sidebarCollapsed ? t("البدء") : undefined}
+          aria-label={t("البدء")}
+        >
+          <span className="nav_icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+          </span>
+          {!sidebarCollapsed && <span className="nav_label">{t("البدء")}</span>}
+        </button>
 
         <button
           className={`btn btn-secondary nav_logout ${sidebarCollapsed ? 'collapsed' : ''}`}
@@ -661,7 +731,7 @@ function App() {
         {view === 'skills' && currentCompanyId && (
           <div className="section"><SkillsSection companyId={currentCompanyId} /></div>
         )}
-        {view === 'pair' && (<div className="section"><PairPhoneSection /></div>)}
+        {view === 'pair' && (<div className="section"><LocalNetworkSection /></div>)}
         {view === 'updates' && (<div className="section"><UpdatesSection /></div>)}
         {view === 'adminboard' && currentCompanyId && (
           <div className="section"><AdminBoardSection companyId={currentCompanyId} /></div>
@@ -676,6 +746,13 @@ function App() {
       <footer className="app-footer">
         <p>{t("نيكسوس آي يعمل على جهازك. بياناتك تبقى عندك.")}</p>
       </footer>
+      {wizardOpen && (
+        <GettingStartedWizard
+          userId={user?.id}
+          initialStep={wizardInitialStep}
+          onClose={handleWizardClose}
+        />
+      )}
     </div>
     </ToastProvider>
   )

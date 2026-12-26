@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { friendlyError } from '../shared/errors'
 import { register } from '../api/auth'
+import { RememberMeField } from './RememberMeField'
 import { t } from '../i18n'
 
 interface RegisterFormProps {
@@ -13,6 +14,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [rememberMe, setRememberMe] = useState(true)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -28,7 +30,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
     setLoading(true)
 
     try {
-      await register(email, password)
+      await register(email, password, rememberMe)
       onRegisterSuccess()
     } catch (err) {
       setError(friendlyError(err, t("فشل التسجيل")))
@@ -77,6 +79,8 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
           disabled={loading}
         />
       </div>
+
+      <RememberMeField id="remember-me-register" checked={rememberMe} disabled={loading} onChange={setRememberMe} />
 
       {error && <div className="error-message small">{error}</div>}
 

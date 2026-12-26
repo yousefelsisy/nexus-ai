@@ -140,6 +140,7 @@ coverage/
 !/screenshots/projects.png
 !/screenshots/skills-store.png
 !/screenshots/updates-backup.png
+!/screenshots/local-network.png
 # Internal maintainer docs (not part of public repo)
 /docs/GITHUB_PUBLISH_CHECKLIST.md
 /docs/UPGRADE_2026-12-19.md

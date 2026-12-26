@@ -1,3 +1,4 @@
+import { getAccessToken } from './auth'
 export interface ProviderPublic {
   id: string
   name: string
@@ -24,7 +25,7 @@ export interface ProviderCreate {
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function getHeaders(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return {
     'Content-Type': 'application/json',
     'Accept': 'application/json',

@@ -1,3 +1,4 @@
+import { getAccessToken } from './auth'
 import { t } from '../i18n'
 export type MemoryScope = 'company' | 'employee' | 'task' | 'user'
 
@@ -31,7 +32,7 @@ export interface MemoryCreate {
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function getHeaders(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return {
     'Content-Type': 'application/json',
     Accept: 'application/json',

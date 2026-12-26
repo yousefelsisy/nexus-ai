@@ -99,6 +99,24 @@ class RefreshToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     is_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Device-session metadata (LAN devices list). Nullable: rows created
+    # before these columns existed simply have no metadata. Old
+    # databases gain the columns via sync_missing_columns at startup
+    # (and alembic 20261226_0012).
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set only by an explicit disconnect (or token-theft mass revoke),
+    # never by refresh rotation: get_current_user rejects access tokens
+    # whose sid row carries this stamp, so disconnect is immediate.
+    disconnected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # "Remember me" choice made at login/register: True = long refresh
+    # session, False = short session-only login. Nullable with no
+    # default so pre-existing rows stay NULL (= legacy long session);
+    # rotation preserves the choice, so a short session can never be
+    # extended into a long one by refreshing. Old databases gain the
+    # column via sync_missing_columns (and alembic 20261226_0013).
+    remember_me: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     user = relationship("User", backref="refresh_tokens")
 

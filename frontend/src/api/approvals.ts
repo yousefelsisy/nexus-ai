@@ -1,3 +1,4 @@
+import { getAccessToken } from './auth'
 export interface ApprovalRequest {
   id: string
   company_id: string
@@ -12,7 +13,7 @@ export interface ApprovalRequest {
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 function getHeaders(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),

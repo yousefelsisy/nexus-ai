@@ -9,61 +9,30 @@ import hashlib
 import io
 import os
 import secrets
-import socket
 import time
-from datetime import UTC, datetime, timedelta
 
 import segno
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app import db
-from app.auth import create_access_token, create_refresh_token, get_current_user, get_user_by_id, hash_token
-from app.db import RefreshToken, User
+from app.auth import get_current_user, get_user_by_id
+from app.db import User
+from app.lan.devices import issue_tokens
+from app.lan.manager import lan_ipv4_addresses
+from app.lan.manager import manager as lan_manager
 
 router = APIRouter(prefix="/pairing", tags=["pairing"])
 
 
-def _settings_days() -> int:
-    from app.config import settings
-
-    return settings.REFRESH_TOKEN_EXPIRE_DAYS
 TTL_SECONDS = 300
 _tokens: dict[str, tuple[str, float]] = {}
 
 
-def lan_ipv4_addresses() -> list[str]:
-    # Private LAN addresses only: a pairing QR must never point at a
-    # public IP even if the hostname/outbound interface resolves to one.
-    import ipaddress as _ipa
-
-    def _is_lan(ip: str) -> bool:
-        try:
-            addr = _ipa.ip_address(ip)
-        except ValueError:
-            return False
-        return addr.is_private and not addr.is_loopback
-
-    found: list[str] = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if _is_lan(ip) and ip not in found:
-                found.append(ip)
-    except OSError:
-        pass
-    try:  # primary outbound interface
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-            if _is_lan(ip) and ip not in found:
-                found.insert(0, ip)
-    except OSError:
-        pass
-    return found
-
-
 def _port(request: Request) -> int:
+    # When the in-app LAN server is running, the phone must pair against
+    # ITS port, not the primary (loopback) listener's.
+    if lan_manager.running and lan_manager.port:
+        return lan_manager.port
     try:
         port = int(os.environ.get("NEXUS_PORT") or request.url.port or 8000)
     except (TypeError, ValueError):
@@ -97,7 +66,7 @@ async def create_pairing_token(request: Request, user: User = Depends(get_curren
         options.append({"host": host, "port": port, "payload": payload,
                         "qr_svg": buf.getvalue().decode()})
     return {"token": token, "expires_in": TTL_SECONDS, "port": port,
-            "lan": os.environ.get("NEXUS_LAN") == "1",
+            "lan": lan_manager.running or os.environ.get("NEXUS_LAN") == "1",
             "addresses": addresses, "options": options}
 
 
@@ -110,11 +79,7 @@ async def redeem_pairing_token(body: RedeemRequest, request: Request):
     user = await get_user_by_id(entry[0])
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid or expired pairing token")
-    access = create_access_token(data={"sub": str(user.id)})
-    refresh = create_refresh_token(data={"sub": str(user.id)})
-    async with db.async_session_factory() as session:
-        session.add(RefreshToken(
-            user_id=str(user.id), token_hash=hash_token(refresh),
-            expires_at=datetime.now(UTC) + timedelta(days=_settings_days())))
-        await session.commit()
+    # Redeeming pairs a new device: record its session metadata and
+    # notify the owner like any other new-device sign-in.
+    access, refresh, _session = await issue_tokens(user, request)
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}

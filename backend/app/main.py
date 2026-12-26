@@ -1,9 +1,9 @@
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import structlog
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +25,7 @@ from app.auth import (
     get_user_by_email,
     get_user_by_id,
     hash_token,
+    refresh_token_lifetime,
 )
 from app.boards.router import router as boards_router
 from app.budgets.router import router as budgets_router
@@ -45,6 +46,8 @@ from app.errors import (
 from app.features7.router import router as features7_router
 from app.features7.router import scheduler_loop as _features7_scheduler_loop
 from app.hiring.router import router as hiring_router
+from app.lan.devices import issue_tokens, request_meta
+from app.lan.router import router as lan_router
 from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
 from app.office.router import router as office_router
@@ -126,6 +129,8 @@ class TokensResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    remember_me: bool = True
+    refresh_expires_at: datetime | None = None
 
 
 app = FastAPI(
@@ -238,6 +243,7 @@ app.include_router(skills_router)
 app.include_router(admin_board_router)
 app.include_router(projects_router)
 app.include_router(updates_router)
+app.include_router(lan_router)
 
 
 @app.on_event("startup")
@@ -268,6 +274,14 @@ async def startup_event():
             message="WARNING: backend bound beyond localhost. LAN only - never port-forward to the public internet.",
         )
     logger.info("startup_complete", message="Database initialized")
+    # Resume the in-app LAN server if the owner left it enabled
+    # (~/.nexus-ai/lan.json). Never crashes startup on a busy port.
+    try:
+        from app.lan.manager import manager as _lan_manager
+
+        _lan_manager.autostart(app)
+    except Exception:
+        logger.exception("lan_autostart_failed")
     # Workday scheduler: creates draft tasks for due daily schedules only.
     if os.environ.get("NEXUS_SCHEDULER", "1") == "1":
         import asyncio as _sched_aio
@@ -374,18 +388,10 @@ async def _register_locked(user_in: UserCreate, request: Request):
         await session.commit()
         await session.refresh(user)
 
-    access_token = create_access_token({"sub": str(user.id)})
-    refresh_token = create_refresh_token({"sub": str(user.id)})
-
-    token_hash = hash_token(refresh_token)
-    rt = RefreshToken(
-        user_id=str(user.id),
-        token_hash=token_hash,
-        expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+    # Device session: records ip/user-agent, links access token via sid.
+    access_token, refresh_token, _session = await issue_tokens(
+        user, request, remember_me=user_in.remember_me
     )
-    async with db.async_session_factory() as session:
-        session.add(rt)
-        await session.commit()
 
     # Success is never counted and wipes earlier fumbles for this
     # email, including any login failures recorded before registering.
@@ -393,11 +399,23 @@ async def _register_locked(user_in: UserCreate, request: Request):
     _auth_rate_clear(f"login:{_host}:{email}")
     logger.info("user_registered", user_id=str(user.id))
 
-    return TokensResponse(access_token=access_token, refresh_token=refresh_token)
+    return TokensResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        remember_me=bool(_session.remember_me),
+        refresh_expires_at=_session.expires_at,
+    )
 
 
 @app.post("/auth/login", response_model=TokensResponse)
-async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
+async def login(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    # Extra form field next to the OAuth2 username/password pair.
+    # Default keeps the historical long session for API clients that
+    # omit it; the web UI always sends the checkbox value.
+    remember_me: bool = Form(True),
+):
     _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username.strip().lower()}"
     _auth_rate_check(_rate_key, settings.MAX_LOGIN_ATTEMPTS)
     user = await authenticate_user(form_data.username.strip().lower(), form_data.password)
@@ -415,18 +433,10 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
             detail="Account is deactivated",
         )
 
-    access_token = create_access_token({"sub": str(user.id)})
-    refresh_token = create_refresh_token({"sub": str(user.id)})
-
-    token_hash = hash_token(refresh_token)
-    rt = RefreshToken(
-        user_id=str(user.id),
-        token_hash=token_hash,
-        expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+    # Device session: records ip/user-agent, links access token via sid.
+    access_token, refresh_token, _session = await issue_tokens(
+        user, request, remember_me=remember_me
     )
-    async with db.async_session_factory() as session:
-        session.add(rt)
-        await session.commit()
 
     # A correct password proves the earlier failures were fumbles,
     # not an ongoing guess: reset the counter instead of letting one
@@ -434,13 +444,18 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     _auth_rate_clear(_rate_key)
     logger.info("user_login", user_id=str(user.id))
 
-    return TokensResponse(access_token=access_token, refresh_token=refresh_token)
+    return TokensResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        remember_me=bool(_session.remember_me),
+        refresh_expires_at=_session.expires_at,
+    )
 
 
 @app.post("/auth/refresh", response_model=Token)
-async def refresh_token(request: RefreshRequest):
+async def refresh_token(body: RefreshRequest, request: Request):
     try:
-        payload = decode_token(request.refresh_token)
+        payload = decode_token(body.refresh_token)
         if payload.get("type") != "refresh":
             raise UnauthenticatedError("Invalid token type")
     except UnauthenticatedError:
@@ -453,7 +468,7 @@ async def refresh_token(request: RefreshRequest):
     if not user or not user.is_active:
         raise UnauthenticatedError("User not found or inactive")
 
-    token_hash = hash_token(request.refresh_token)
+    token_hash = hash_token(body.refresh_token)
 
     # Single session for all DB operations to ensure proper transaction
     async with db.async_session_factory() as session:
@@ -466,13 +481,25 @@ async def refresh_token(request: RefreshRequest):
 
         if not stored_token:
             raise UnauthenticatedError("Refresh token revoked")
+        if stored_token.is_revoked and stored_token.disconnected_at is not None:
+            # Explicitly disconnected device (owner action in LAN/devices
+            # settings, or an earlier theft response): its next automatic
+            # refresh is expected, not theft. Plain 401 — never revoke
+            # the owner's other devices for it.
+            raise UnauthenticatedError("Refresh token revoked")
         if stored_token.is_revoked:
             # Reuse of a rotated/revoked refresh token = possible theft:
             # revoke every refresh token for the user (force re-login).
             from sqlalchemy import update as _update
 
             await session.execute(
-                _update(RefreshToken).where(RefreshToken.user_id == str(user.id)).values(is_revoked=True)
+                _update(RefreshToken)
+                .where(RefreshToken.user_id == str(user.id))
+                .values(
+                    is_revoked=True,
+                    # Theft response: also kill live access tokens (sid).
+                    disconnected_at=datetime.now(UTC).replace(tzinfo=None),
+                )
             )
             await session.commit()
             raise UnauthenticatedError("Refresh token revoked")
@@ -482,27 +509,67 @@ async def refresh_token(request: RefreshRequest):
         if stored_token.expires_at < now_utc:
             raise UnauthenticatedError("Refresh token expired")
 
-        # Create new tokens
-        access_token = create_access_token({"sub": str(user.id)})
-        new_refresh_token = create_refresh_token({"sub": str(user.id)})
+        # Create new tokens, linked to the rotated device session.
+        # The "Remember me" choice is read from the stored session,
+        # never from the client, and the lifetime is an absolute cap
+        # from when the session started: rotation cannot extend a
+        # short session-only login into a long one, nor keep a long
+        # session alive forever by refreshing.
+        remember_me = stored_token.remember_me is not False  # legacy NULL = long
+        lifetime = refresh_token_lifetime(remember_me)
+        session_started = stored_token.created_at or now_utc
+        if stored_token.remember_me is None:
+            # Legacy sessions slid forward on every refresh, so their
+            # created_at may predate the cap; start their absolute
+            # window at this first post-upgrade refresh instead of
+            # expiring them on the spot.
+            session_started = now_utc
+        new_expires_at = min(now_utc + lifetime, session_started + lifetime)
+        if new_expires_at <= now_utc:
+            raise UnauthenticatedError("Refresh token expired")
+
+        import uuid as _uuid
+
+        _ip, _ua = request_meta(request)
+        new_session_id = str(_uuid.uuid4())
+        access_token = create_access_token({"sub": str(user.id), "sid": new_session_id})
+        new_refresh_token = create_refresh_token(
+            {"sub": str(user.id), "sid": new_session_id, "remember_me": remember_me},
+            expires_delta=new_expires_at - now_utc,
+        )
         new_token_hash = hash_token(new_refresh_token)
 
-        # Create new refresh token record
+        # Create new refresh token record. Same device: keep the
+        # original created_at so the devices list shows device age
+        # (and the absolute session cap stays anchored), refresh
+        # ip/user-agent/last_seen from this request.
         new_rt = RefreshToken(
+            id=new_session_id,
             user_id=str(user.id),
             token_hash=new_token_hash,
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=new_expires_at,
+            created_at=session_started,
+            ip_address=_ip or stored_token.ip_address,
+            user_agent=_ua or stored_token.user_agent,
+            last_seen_at=now_utc,
+            remember_me=remember_me,
         )
         session.add(new_rt)
 
-        # Revoke old token
+        # Revoke old token (rotation only: no disconnected_at stamp, so
+        # the previous access token keeps working until it expires).
         stored_token.is_revoked = True
 
         await session.commit()
 
     logger.info("token_refreshed", user_id=str(user.id))
 
-    return Token(access_token=access_token, refresh_token=new_refresh_token)
+    return Token(
+        access_token=access_token,
+        refresh_token=new_refresh_token,
+        remember_me=remember_me,
+        refresh_expires_at=new_expires_at,
+    )
 
 
 @app.get("/auth/me", response_model=UserPublic)
@@ -588,6 +655,7 @@ if _frontend_dist:
                     "hiring",
                     "pairing",
                     "projects",
+                    "lan/",
                 )
             ):
                 raise HTTPException(status_code=404, detail="Not found")

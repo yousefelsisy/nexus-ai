@@ -29,7 +29,14 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    # Refresh-session lifetime is chosen at login/register ("Remember
+    # me"): checked keeps the device signed in for
+    # REFRESH_TOKEN_EXPIRE_DAYS; unchecked is a short session-only
+    # login that expires after SESSION_REFRESH_TOKEN_EXPIRE_HOURS
+    # (and, in the web UI, when the browser session ends). Both are
+    # absolute caps enforced server-side across refresh rotation.
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    SESSION_REFRESH_TOKEN_EXPIRE_HOURS: int = 12
 
     # Security
     Bcrypt_ROUNDS: int = 12

@@ -1,3 +1,4 @@
+import { getAccessToken } from './auth'
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 export type ProjectStatus = 'active' | 'unfinished' | 'completed' | 'archived'
@@ -23,7 +24,7 @@ export interface ProjectInput {
 }
 
 function headers(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return {
     'Content-Type': 'application/json',
     Accept: 'application/json',

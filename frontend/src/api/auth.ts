@@ -2,6 +2,8 @@ export interface TokenResponse {
   access_token: string
   refresh_token: string
   token_type: string
+  remember_me?: boolean
+  refresh_expires_at?: string | null
 }
 
 export interface UserPublic {
@@ -17,20 +19,132 @@ export interface AuthResponse {
   access_token: string
   refresh_token: string
   token_type: string
+  remember_me?: boolean
+  refresh_expires_at?: string | null
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
-export async function login(email: string, password: string): Promise<AuthResponse> {
+// "Remember me" storage: checked keeps tokens in localStorage so the
+// device stays signed in across browser restarts (server caps the
+// refresh session at 30 days); unchecked keeps them in sessionStorage
+// only, so closing the browser ends the session (server cap 12 hours).
+// The server enforces both durations; storage choice is the client
+// half of the same decision. Never store tokens in both places.
+const ACCESS_KEY = 'access_token'
+const REFRESH_KEY = 'refresh_token'
+
+function safeStorage(kind: 'local' | 'session'): Storage | null {
+  try {
+    return kind === 'local' ? localStorage : sessionStorage
+  } catch {
+    return null
+  }
+}
+
+export function storeTokens(data: AuthResponse, rememberMe: boolean): void {
+  const keep = safeStorage(rememberMe ? 'local' : 'session')
+  const drop = safeStorage(rememberMe ? 'session' : 'local')
+  drop?.removeItem(ACCESS_KEY)
+  drop?.removeItem(REFRESH_KEY)
+  keep?.setItem(ACCESS_KEY, data.access_token)
+  if (data.refresh_token) keep?.setItem(REFRESH_KEY, data.refresh_token)
+}
+
+export function getAccessToken(): string | null {
+  return (
+    safeStorage('session')?.getItem(ACCESS_KEY) ??
+    safeStorage('local')?.getItem(ACCESS_KEY) ??
+    null
+  )
+}
+
+export function getRefreshToken(): string | null {
+  return (
+    safeStorage('session')?.getItem(REFRESH_KEY) ??
+    safeStorage('local')?.getItem(REFRESH_KEY) ??
+    null
+  )
+}
+
+/** True when the current session is the persistent (remember-me) kind. */
+export function isRememberedSession(): boolean {
+  return safeStorage('local')?.getItem(REFRESH_KEY) != null
+}
+
+export function clearTokens(): void {
+  for (const kind of ['local', 'session'] as const) {
+    safeStorage(kind)?.removeItem(ACCESS_KEY)
+    safeStorage(kind)?.removeItem(REFRESH_KEY)
+  }
+}
+
+/** Access-token expiry (ms epoch) decoded from the JWT, or null. */
+export function accessTokenExpiresAt(): number | null {
+  const token = getAccessToken()
+  if (!token) return null
+  try {
+    const payload = JSON.parse(
+      atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')),
+    )
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+let refreshInFlight: Promise<boolean> | null = null
+
+/**
+ * Rotate the refresh token once (concurrent callers share the flight,
+ * so rotation-reuse theft detection is never tripped by our own UI).
+ * New tokens land in the same storage the old refresh token lived in.
+ * Returns false when there is no usable refresh token.
+ */
+export function refreshSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight
+  const refreshToken = getRefreshToken()
+  if (!refreshToken) return Promise.resolve(false)
+  const rememberMe = isRememberedSession()
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      })
+      if (!response.ok) {
+        clearTokens()
+        return false
+      }
+      const data: AuthResponse = await response.json()
+      // Server echoes the stored choice; trust it over local guesswork.
+      storeTokens(data, data.remember_me ?? rememberMe)
+      return true
+    } catch {
+      return false
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+  return refreshInFlight
+}
+
+export async function login(
+  email: string,
+  password: string,
+  rememberMe = true,
+): Promise<AuthResponse> {
   const params = new URLSearchParams()
   params.append('username', email)
   params.append('password', password)
+  params.append('remember_me', String(rememberMe))
 
   const response = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
-      'Accept': 'application/json',
+      Accept: 'application/json',
     },
     body: params.toString(),
   })
@@ -41,18 +155,22 @@ export async function login(email: string, password: string): Promise<AuthRespon
   }
 
   const data: AuthResponse = await response.json()
-  localStorage.setItem('access_token', data.access_token)
+  storeTokens(data, data.remember_me ?? rememberMe)
   return data
 }
 
-export async function register(email: string, password: string): Promise<AuthResponse> {
+export async function register(
+  email: string,
+  password: string,
+  rememberMe = true,
+): Promise<AuthResponse> {
   const response = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Accept': 'application/json',
+      Accept: 'application/json',
     },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, remember_me: rememberMe }),
   })
 
   if (!response.ok) {
@@ -61,20 +179,34 @@ export async function register(email: string, password: string): Promise<AuthRes
   }
 
   const data: AuthResponse = await response.json()
-  localStorage.setItem('access_token', data.access_token)
+  storeTokens(data, data.remember_me ?? rememberMe)
   return data
 }
 
 export async function getCurrentUser(): Promise<UserPublic> {
-  const token = localStorage.getItem('access_token')
+  // Access tokens live 30 minutes; a remembered (or still-open
+  // session-only) device refreshes silently instead of bouncing the
+  // owner back to the login screen on every reopen.
+  if (!getAccessToken() && getRefreshToken()) await refreshSession()
+  let token = getAccessToken()
   if (!token) throw new Error('Not authenticated')
 
-  const response = await fetch(`${API_BASE}/auth/me`, {
+  let response = await fetch(`${API_BASE}/auth/me`, {
     headers: {
-      'Authorization': `Bearer ${token}`,
-      'Accept': 'application/json',
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
     },
   })
+
+  if (response.status === 401 && getRefreshToken() && (await refreshSession())) {
+    token = getAccessToken()
+    response = await fetch(`${API_BASE}/auth/me`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    })
+  }
 
   if (!response.ok) {
     throw new Error('Failed to get current user')
@@ -84,25 +216,41 @@ export async function getCurrentUser(): Promise<UserPublic> {
 }
 
 export function logout(): void {
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('refresh_token')
+  clearTokens()
 }
 
-export function getAccessToken(): string | null {
-  return localStorage.getItem('access_token')
-}
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
-  const token = localStorage.getItem('access_token')
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'Accept': 'application/json',
-    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-    ...((options.headers as Record<string, string>) || {}),
+  const doFetch = () => {
+    const token = getAccessToken()
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...((options.headers as Record<string, string>) || {}),
+    }
+    return fetch(`${API_BASE}${path}`, { ...options, headers })
   }
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  let response = await doFetch()
+  // One silent refresh + retry on 401: the rejected request was never
+  // executed server-side, so replaying it after rotation is safe.
+  // FormData bodies are single-use streams in some browsers; skip
+  // those (backup import) rather than replaying a consumed body.
+  if (
+    response.status === 401 &&
+    !(options.body instanceof FormData) &&
+    getRefreshToken() &&
+    (await refreshSession())
+  ) {
+    response = await doFetch()
+  }
   if (!response.ok) {
     let msg = `Request failed ${response.status}`
-    try { const e = await response.json(); msg = e?.error?.message || e?.detail || msg } catch { /* ignore */ }
+    try {
+      const e = await response.json()
+      msg = e?.error?.message || e?.detail || msg
+    } catch {
+      /* ignore */
+    }
     throw Object.assign(new Error(msg), { status: response.status })
   }
   return response

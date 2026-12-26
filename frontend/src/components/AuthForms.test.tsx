@@ -1,0 +1,80 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LoginForm } from './LoginForm'
+import { RegisterForm } from './RegisterForm'
+import { initI18n } from '../i18n'
+
+const mockFetch = vi.fn()
+globalThis.fetch = mockFetch
+
+function tokenResponse(rememberMe: boolean) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      access_token: 'a',
+      refresh_token: 'r',
+      token_type: 'bearer',
+      remember_me: rememberMe,
+    }),
+  }
+}
+
+beforeAll(async () => {
+  await initI18n('en')
+})
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  mockFetch.mockReset()
+})
+
+describe('Remember me checkbox', () => {
+  it('login shows it checked by default and sends the unchecked choice', async () => {
+    mockFetch.mockResolvedValueOnce(tokenResponse(false))
+    const onLoginSuccess = vi.fn()
+    render(<LoginForm onLoginSuccess={onLoginSuccess} />)
+    const checkbox = screen.getByLabelText('Remember me')
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText(/30 days/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'owner@example.com' },
+    })
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'password123' },
+    })
+    fireEvent.click(checkbox)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalled())
+    expect(String(mockFetch.mock.calls[0][1].body)).toContain('remember_me=false')
+    expect(sessionStorage.getItem('refresh_token')).toBe('r')
+    expect(localStorage.getItem('refresh_token')).toBeNull()
+  })
+
+  it('register shows it and sends the checked choice', async () => {
+    mockFetch.mockResolvedValueOnce(tokenResponse(true))
+    const onRegisterSuccess = vi.fn()
+    render(<RegisterForm onRegisterSuccess={onRegisterSuccess} />)
+    expect(screen.getByLabelText('Remember me')).toBeChecked()
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'owner@example.com' },
+    })
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'password123' },
+    })
+    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+      target: { value: 'password123' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+
+    await waitFor(() => expect(onRegisterSuccess).toHaveBeenCalled())
+    const body = JSON.parse(String(mockFetch.mock.calls[0][1].body))
+    expect(body.remember_me).toBe(true)
+    expect(localStorage.getItem('refresh_token')).toBe('r')
+    expect(sessionStorage.getItem('refresh_token')).toBeNull()
+  })
+})
