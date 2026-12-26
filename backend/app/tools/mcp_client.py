@@ -162,6 +162,10 @@ class StdioMcpSession:
             )
         except TimeoutError:
             raise McpConnectionError("Timeout reading response") from None
+        except ValueError:
+            # StreamReader line limit exceeded: a runaway/malicious
+            # server must surface as a connection error, not a 500.
+            raise McpConnectionError("MCP response line too large") from None
 
         if not line:
             raise McpConnectionError("Process terminated unexpectedly")
@@ -235,9 +239,9 @@ class HttpMcpSession:
         return headers
 
     @staticmethod
-    def _parse_body(response: httpx.Response) -> dict:
+    def _parse_body(text: str) -> dict:
         """Parse a JSON or SSE (text/event-stream) JSON-RPC reply."""
-        text = response.text.strip()
+        text = text.strip()
         if not text:
             return {}
         try:
@@ -267,16 +271,25 @@ class HttpMcpSession:
             # Post to the URL exactly as configured: appending "/" turns
             # https://host/mcp into /mcp/, which many servers 307-redirect
             # (and httpx does not follow redirects by default).
-            response = await self._client.post(
-                self.url, json=payload, headers=self._headers()
-            )
-            response.raise_for_status()
+            # Stream with a hard cap: a malicious/runaway MCP server
+            # must not buffer an unbounded body into backend memory.
+            async with self._client.stream(
+                "POST", self.url, json=payload, headers=self._headers()
+            ) as response:
+                response.raise_for_status()
+                chunks, total = [], 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > 5 * 1024 * 1024:
+                        raise McpConnectionError("MCP response too large (max 5MB)")
+                    chunks.append(chunk)
+                session_id = response.headers.get("mcp-session-id")
+                body = b"".join(chunks).decode("utf-8", "replace")
         except httpx.HTTPError as e:
             raise McpConnectionError(f"HTTP error: {e}") from e
-        session_id = response.headers.get("mcp-session-id")
         if session_id:
             self._session_id = session_id
-        return self._parse_body(response)
+        return self._parse_body(body)
 
     async def connect(self) -> dict:
         """Connect to MCP server and send initialize handshake."""

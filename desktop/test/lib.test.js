@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from '../src/lib.js';
+import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl } from '../src/lib.js';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
@@ -116,5 +116,17 @@ describe('choosePort', () => {
       const chosen = await choosePort(invalid);
       assert.ok(Number.isInteger(chosen) && chosen > 0 && chosen < 65536);
     }
+  });
+});
+describe('isBackendUrl', () => {
+  it('accepts only the exact backend origin', () => {
+    assert.equal(isBackendUrl('http://127.0.0.1:8000/', 8000), true);
+    assert.equal(isBackendUrl('http://127.0.0.1:8000/?view=pair', 8000), true);
+    // Userinfo bypass: host is evil.example, not 127.0.0.1.
+    assert.equal(isBackendUrl('http://127.0.0.1:8000@evil.example/', 8000), false);
+    assert.equal(isBackendUrl('http://127.0.0.1:9999/', 8000), false);
+    assert.equal(isBackendUrl('https://127.0.0.1:8000/', 8000), false);
+    assert.equal(isBackendUrl('http://localhost:8000/', 8000), false);
+    assert.equal(isBackendUrl('not a url', 8000), false);
   });
 });

@@ -41,6 +41,56 @@ def is_local_host(host: str | None) -> bool:
     return ip is not None and not ip.is_global
 
 
+def url_host_is_local(url: str) -> bool:
+    """True when the URL host is localhost/.local/.internal or a literal
+    non-global IP (any resolver-accepted form). Hostnames that merely
+    resolve to private addresses are not caught here; see
+    resolved_host_is_nonpublic."""
+    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    return bool(host) and is_local_host(host)
+
+
+def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> str | None:
+    """SSRF / secret-leak shape check for user-configured outbound URLs
+    (provider base URLs, HTTP MCP servers). Local/private targets are
+    instance-admin only; public targets must be https so any bearer
+    secret is never sent in plaintext. Returns an error or None."""
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return f"{label} must be an http(s) URL with a host"
+    if parsed.username or parsed.password:
+        return f"{label} must not contain embedded credentials"
+    if url_host_is_local(url):
+        if not allow_local:
+            return f"Local/private {label} URLs require the instance admin"
+    elif parsed.scheme != "https":
+        return f"Public {label} URLs must use https"
+    return None
+
+
+async def resolved_host_is_nonpublic(url: str) -> bool:
+    """True when the URL hostname resolves to any non-global address.
+
+    Catches public names pointing at loopback/LAN (DNS-based SSRF) at
+    call time. Resolution failure returns False: the real request will
+    fail on its own, and a TOCTOU window remains regardless.
+    """
+    import asyncio
+
+    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    if not host or literal_ip(host) is not None:
+        return False
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
+    except OSError:
+        return False
+    for info in infos:
+        with contextlib.suppress(ValueError):
+            if not ipaddress.ip_address(info[4][0]).is_global:
+                return True
+    return False
+
+
 def _no_proxy_match(host: str) -> bool:
     entries = (os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or "").split(",")
     for entry in entries:

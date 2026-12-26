@@ -258,6 +258,39 @@ async def _execute_mcp_tool(
             "duration_ms": duration_ms,
         }
 
+    # SSRF re-check for HTTP servers: local/private targets are only
+    # reachable when the instance admin owns the server configuration
+    # (a company admin planting a loopback URL, or a public name that
+    # resolves to the LAN, must not turn employee runs into SSRF).
+    if server.transport == "http":
+        from app.db import User as _User
+        from app.netenv import outbound_url_error, resolved_host_is_nonpublic
+
+        _owner = await session.get(_User, server.owner_user_id) if server.owner_user_id else None
+        _allow_local = bool(_owner and _owner.is_admin)
+        _url_err = outbound_url_error(server.url or "", allow_local=_allow_local, label="MCP server")
+        if _url_err or (not _allow_local and await resolved_host_is_nonpublic(server.url or "")):
+            duration_ms = int((time.monotonic() - start_time) * 1000)
+            execution = ToolExecution(
+                company_id=company_id,
+                employee_id=employee_id,
+                task_id=task_id,
+                tool_name=tool_name,
+                args_json=json.dumps(_redact_args(args)),
+                result_json=None,
+                status="denied",
+                error=_url_err or "MCP server URL resolves to a non-public address",
+                duration_ms=duration_ms,
+            )
+            session.add(execution)
+            await session.commit()
+            return {
+                "ok": False,
+                "error": f"PermissionDenied: {execution.error}",
+                "execution_id": execution.id,
+                "duration_ms": duration_ms,
+            }
+
     # Execute MCP tool
     try:
         result = await asyncio.wait_for(

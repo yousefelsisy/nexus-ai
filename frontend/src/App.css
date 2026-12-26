@@ -2096,3 +2096,70 @@ input[type="text"],input[type="email"],input[type="password"],input[type="number
 /* Section headings: same amber bar whether wrapped in .section-header or not */
 .app-content .section>h2,.app-content .section>div>h2{
   padding-inline-start:14px;border-inline-start:4px solid var(--amber);line-height:1.35}
+
+/* ===== Sweep 2026-12-25 night: UI/UX fixes ===== */
+/* Tall modal forms (employee create/edit) overflowed the viewport with the
+   top fields and submit button unreachable: overlay never scrolled and the
+   card had no height cap. margin:auto centers short modals and lets tall
+   ones scroll inside the card. */
+.modal-overlay{overflow-y:auto}
+.modal-card{margin:auto;max-height:calc(100dvh - 40px);overflow-y:auto}
+/* Board card footer: employee name touched/ran under the move buttons */
+.board-card>div:last-child{gap:12px}
+.board-card>div:last-child>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board-card>div:last-child>div{flex:none}
+@media (max-width:860px){
+  /* Sign out wrapped onto two lines beside the language button */
+  .nav_logout{white-space:nowrap;flex:none}
+  .sidebar-tools{min-width:0}
+  /* Presence chips were clipped mid-name; wrap them fully visible */
+  .presence-list{flex-wrap:wrap;overflow-x:visible}
+  .presence-chip{max-width:100%}
+  /* Members table forced a 560px scroll with the role badge cut off and no
+     visible scrollbar; fit it to the phone instead */
+  .members-table{min-width:0;font-size:.8rem!important}
+  .members-table th,.members-table td{padding:10px 6px!important;word-break:break-word}
+  /* Nav row: fade the trailing edge so a clipped item reads as scrollable */
+  [dir="ltr"] .nav_tabs{mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
+  [dir="rtl"] .nav_tabs{mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent)}
+}
+/* Entrance animations used fill:forwards ending at translateY(0), which
+   keeps a transform on .section forever and makes it the containing block
+   for position:fixed modal overlays inside it — modals were confined to
+   the section box instead of the viewport. End at transform:none. */
+@keyframes fadeSlideIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes fadeSlideInRight{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+/* fill:forwards kept the (identity) transform alive after the entrance,
+   which still traps fixed overlays; backwards keeps the delayed-start
+   hidden state without retaining a transform afterwards. */
+.section,.card,.company-card,.provider-card,.employee-card,.task-card,.tool-card,
+.sidebar-section,.modal-card,.page-center .card,
+.companies-list>*,.providers-list>*,.employees-list>*,.tasks-list>*{animation-fill-mode:backwards}
+@media (max-width:860px){
+  /* Members table header wrapped word-by-word; give columns fixed shares */
+  .members-table{table-layout:fixed}
+  .members-table th:nth-child(1){width:38%}
+  .members-table th:nth-child(2){width:18%}
+  .members-table th:nth-child(3){width:24%}
+  .members-table th:nth-child(4){width:20%}
+}
+@media (max-width:860px){
+  /* Join-date column starves name/actions on a phone; drop it there */
+  .members-table th:nth-child(3),.members-table td:nth-child(3){display:none}
+  .members-table th:nth-child(1){width:44%}
+  .members-table th:nth-child(2){width:20%}
+  .members-table th:nth-child(4){width:36%}
+  .members-table td:nth-child(4) span{display:block}
+}
+@media (max-width:860px){
+  .members-table td{overflow:hidden}
+  .members-table .status-badge{display:inline-block;max-width:100%;padding:2px 8px;font-size:.72rem;white-space:normal;text-align:center}
+  .members-table td:nth-child(4)>div{flex-direction:column;align-items:flex-end;gap:4px}
+  .members-table td:nth-child(2) select{min-width:0!important;width:100%}
+}
+@media (max-width:860px){
+  .members-table th:nth-child(1){width:38%}
+  .members-table th:nth-child(2){width:24%}
+  .members-table th:nth-child(4){width:38%}
+  .members-table .status-badge{white-space:nowrap;padding:2px 7px}
+}

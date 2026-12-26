@@ -1298,13 +1298,13 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
     _host = (_up(endpoint).hostname or "").lower()
     if _host in ("localhost",) or _host.endswith((".local", ".internal")):
         raise ValidationError("Push endpoint host not allowed")
-    try:
-        import ipaddress as _ipa
+    # literal_ip also catches inet_aton forms (2130706433, 0x7f000001,
+    # 0177.0.0.1) that ipaddress rejects but resolvers accept.
+    from app.netenv import literal_ip as _literal_ip
 
-        if not _ipa.ip_address(_host).is_global:
-            raise ValidationError("Push endpoint host not allowed")
-    except ValueError:
-        pass  # hostname, not an IP literal
+    _ip = _literal_ip(_host)
+    if _ip is not None and not _ip.is_global:
+        raise ValidationError("Push endpoint host not allowed")
     endpoint_hash = hashlib.sha256(endpoint.encode()).hexdigest()
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)

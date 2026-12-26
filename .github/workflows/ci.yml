@@ -9,6 +9,10 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: '22'
   PYTHON_VERSION: '3.12'
@@ -106,7 +110,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: frontend-build
-          path: dist/
+          # upload-artifact paths are relative to the workspace root,
+          # not to defaults.run.working-directory.
+          path: frontend/dist/
+          if-no-files-found: error
           retention-days: 7
 
   lint:
@@ -141,7 +148,7 @@ jobs:
   full-test:
     name: Full Test Suite
     runs-on: ubuntu-latest
-    needs: [backend-test, frontend-test, frontend-build]
+    needs: [backend-test, frontend-test, frontend-build, lint]
 
     steps:
       - name: Checkout code

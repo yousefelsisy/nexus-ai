@@ -19,7 +19,12 @@ export function UpdatesSection() {
   const check = useCallback(async () => {
     setBusy('check')
     try { setInfo(await checkForUpdate()); setError(null) }
-    catch (e) { setError(friendlyError(e, t("تعذر التحقق من التحديثات"))) }
+    catch (e) {
+      // Update checks are admin-only on the backend; a non-admin opening
+      // this page must not be greeted with a red error banner.
+      if ((e as { status?: number })?.status === 403) setError(null)
+      else setError(friendlyError(e, t("تعذر التحقق من التحديثات")))
+    }
     finally { setBusy('') }
   }, [])
 

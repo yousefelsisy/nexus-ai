@@ -62,6 +62,21 @@ export function buildBackendEnv({ dataDir, frontendDist, port, lan }) {
     NEXUS_LAN: lan ? '1' : '0'
   };
 }
+// The window may only ever show the local backend UI. Parse the URL
+// and compare host+port exactly: a string prefix check is bypassed by
+// http://127.0.0.1:8000@evil.example/ (userinfo, host is evil.example).
+export function isBackendUrl(url, backendPort) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:'
+      && parsed.hostname === '127.0.0.1'
+      && parsed.port === String(backendPort)
+      && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
 export function tryPort(port, host = '0.0.0.0') {
   return new Promise(resolve => {
     const server = net.createServer();

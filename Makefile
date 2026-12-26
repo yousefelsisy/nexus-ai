@@ -30,7 +30,7 @@ backend-install:
 
 frontend-install:
 	@echo "Installing frontend dependencies..."
-	cd frontend && npm install
+	cd frontend && npm ci
 
 # Development servers
 dev:
@@ -97,7 +97,7 @@ build:
 # Clean artifacts
 clean:
 	@echo "Cleaning build artifacts..."
-	rm -rf frontend/dist
+	rm -rf frontend/dist desktop/dist desktop/sidecar
 	rm -rf backend/.pytest_cache
 	rm -rf frontend/node_modules/.vite
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
@@ -109,7 +109,7 @@ health:
 	curl -s http://127.0.0.1:8000/health || echo "Backend not running"
 # Phase 8 desktop packaging (Electron + PyInstaller sidecar)
 package: package-frontend package-sidecar
-	cd desktop && npm install --no-audit --no-fund && npx electron-builder --linux AppImage deb --publish never
+	cd desktop && npm ci --no-audit --no-fund && npx electron-builder --linux AppImage deb --publish never
 	@ls -lh desktop/dist/
 
 package-frontend:

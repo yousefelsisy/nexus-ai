@@ -291,6 +291,11 @@ async def search_skills_store(
     cached = _cache.get(key)
     if cached and not refresh and now - cached[0] < CACHE_TTL_SECONDS:
         return {**cached[1], "cached": True, "stale": False}
+    # Bound locks too: failed/rate-limited distinct queries never reach
+    # the cache eviction below, so prune idle uncached locks here.
+    if len(_locks) > 64:
+        for stale in [k for k, lk in _locks.items() if k not in _cache and not lk.locked()]:
+            del _locks[stale]
     lock = _locks.setdefault(key, asyncio.Lock())
     async with lock:
         now = time.monotonic()

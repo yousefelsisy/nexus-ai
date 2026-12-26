@@ -1,6 +1,7 @@
 # NEXUS AI Desktop (Phase 8)
 
-Electron shell (`desktop/`) wrapping the unchanged Arabic RTL frontend, with
+Electron shell (`desktop/`) wrapping the frontend (English by default,
+57 UI languages with RTL support), with
 the FastAPI backend bundled as a PyInstaller sidecar (`nexus-backend`).
 Shell decision: ADR-013 in `docs/DECISIONS.md` (Electron now; Tauri remains a
 drop-in future option because frontend+sidecar are shell-agnostic).
@@ -31,7 +32,7 @@ internet. See `docs/MOBILE_PAIRING.md` for QR pairing.
 
 ```bash
 # Linux / macOS
-NEXUS_LAN=1 NEXUS_PORT=8000 ./NEXUS-AI.AppImage
+NEXUS_LAN=1 NEXUS_PORT=8000 ./NEXUS-AI-<version>-x86_64.AppImage
 ```
 
 ```powershell
@@ -43,7 +44,7 @@ $env:NEXUS_LAN = "1"; $env:NEXUS_PORT = "8000"; & ".\NEXUS AI.exe"
 
 ```bash
 make package        # frontend build + PyInstaller sidecar + AppImage/.deb
-ls desktop/dist/    # NEXUS AI-0.1.0.AppImage, nexus-ai-desktop_0.1.0_amd64.deb
+ls desktop/dist/    # NEXUS-AI-<version>-x86_64.AppImage, NEXUS-AI-<version>-amd64.deb
 ```
 
 ## Windows installer
@@ -58,7 +59,7 @@ A Windows `.exe` cannot be built on the Linux VM. Two options:
   `py -m venv backend\.venv`, `backend\.venv\Scripts\pip install -e backend pyinstaller`,
   build frontend with `VITE_API_BASE=` empty, run PyInstaller with
   `packaging\backend\nexus-backend.spec --distpath desktop\sidecar`,
-  then in `desktop\`: `npm install` and `npx electron-builder --win nsis`.
+  then in `desktop\`: `npm ci` and `npx electron-builder --win nsis --publish never`.
 
 ## Auto-update & signing (honest status)
 

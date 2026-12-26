@@ -63,7 +63,12 @@ def db_path() -> Path | None:
     m = re.match(r"sqlite(?:\+aiosqlite)?:///(.+)", url)
     if not m or m.group(1) == ":memory:":
         return None
-    return Path(m.group(1)).expanduser()
+    # The desktop sidecar percent-quotes the path (spaces in
+    # "...\NEXUS AI\data" etc.); unquote or the DB silently vanishes
+    # from backups on exactly those installs.
+    from urllib.parse import unquote
+
+    return Path(unquote(m.group(1))).expanduser()
 
 
 def _is_secret(p: Path) -> bool:
@@ -182,7 +187,9 @@ def validate_backup(path: Path) -> dict:
         raise ValueError("Backup contains duplicate entries")
     for i in infos:
         name = i.filename
-        if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+        # Backslashes are separators on Windows: a name like
+        # data\..\..\evil must not slip past the POSIX ".." check.
+        if name.startswith(("/", "\\")) or "\\" in name or ".." in Path(name).parts:
             raise ValueError(f"Unsafe path in backup: {name}")
         if (i.external_attr >> 16) & 0o170000 == 0o120000:
             raise ValueError("Symlinks are not allowed in backups")
@@ -206,7 +213,10 @@ def validate_backup(path: Path) -> dict:
     if "database/nexus.db" in names:
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "nexus.db"
-            p.write_bytes(z.read("database/nexus.db"))
+            # Stream: the entry may be up to MAX_UNCOMPRESSED, never
+            # buffer it whole in memory.
+            with z.open("database/nexus.db") as src, open(p, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
             con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
             try:
                 ok = con.execute("PRAGMA integrity_check").fetchone()[0]

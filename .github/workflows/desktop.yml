@@ -46,7 +46,7 @@ jobs:
         env:
           VITE_API_BASE: ""
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
 
       - name: Build backend sidecar (PyInstaller)

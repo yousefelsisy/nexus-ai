@@ -11,7 +11,7 @@ export interface UpdateCheck {
 
 export async function checkForUpdate(): Promise<UpdateCheck> {
   const r = await apiFetch('/updates/check')
-  if (!r.ok) throw new Error('update check failed')
+  if (!r.ok) throw Object.assign(new Error('update check failed'), { status: r.status })
   return r.json()
 }
 

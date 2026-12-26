@@ -351,6 +351,18 @@ async def discover_mcp_tools(
             raise ValidationError("stdio transport requires 'command'")
         if server.transport == "http" and not server.url:
             raise ValidationError("http transport requires 'url'")
+        if server.transport == "http":
+            # Re-check at call time: rows created before the URL rule
+            # (or a public name now resolving to loopback/LAN) must not
+            # become an SSRF channel for a company admin. A server the
+            # instance admin owns may legitimately be local.
+            from app.netenv import outbound_url_error, resolved_host_is_nonpublic
+
+            _owner = await session.get(User, server.owner_user_id) if server.owner_user_id else None
+            _allow_local = bool(getattr(user, "is_admin", False) or (_owner and _owner.is_admin))
+            _url_err = outbound_url_error(server.url or "", allow_local=_allow_local, label="MCP server")
+            if _url_err or (not _allow_local and await resolved_host_is_nonpublic(server.url or "")):
+                raise ValidationError(_url_err or "MCP server URL resolves to a non-public address")
 
         try:
             from app.secret_store import retrieve_secret as _rs
@@ -447,7 +459,7 @@ async def create_grant(
 
             for _path in (grant_in.constraints or {}).get("paths", []):
                 _resolved = _P(_path).expanduser().resolve()
-                if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows"):
+                if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows") or _resolved == _P(_resolved.anchor):
                     raise ValidationError("Filesystem grant path is too broad; choose a specific folder")
 
         # Check if grant already exists
@@ -648,6 +660,19 @@ async def create_mcp_server(
             raise ValidationError("stdio transport requires 'command'")
         if server_in.transport == "http" and not server_in.url:
             raise ValidationError("http transport requires 'url'")
+        if server_in.transport == "http":
+            # A company admin must not point the backend at loopback/LAN
+            # services (SSRF) or send a bearer secret over plaintext
+            # http; same rule as provider base URLs.
+            from app.netenv import outbound_url_error
+
+            _url_err = outbound_url_error(
+                server_in.url or "",
+                allow_local=bool(getattr(user, "is_admin", False)),
+                label="MCP server",
+            )
+            if _url_err:
+                raise ValidationError(_url_err)
 
         if server_in.employee_id:
             emp = await session.get(Employee, server_in.employee_id)
@@ -767,6 +792,19 @@ async def update_mcp_server(
             and not getattr(user, "is_admin", False)
         ):
             raise ValidationError("stdio/secret-bearing MCP changes require the instance admin")
+        if "url" in _touched or "transport" in _touched:
+            _eff_transport = server_in.transport or server.transport
+            _eff_url = server_in.url if server_in.url is not None else server.url
+            if _eff_transport == "http":
+                from app.netenv import outbound_url_error
+
+                _url_err = outbound_url_error(
+                    _eff_url or "",
+                    allow_local=bool(getattr(user, "is_admin", False)),
+                    label="MCP server",
+                )
+                if _url_err:
+                    raise ValidationError(_url_err)
         if server_in.name is not None and server_in.name != server.name:
             _dup = (
                 await session.execute(
@@ -830,8 +868,8 @@ async def delete_mcp_server(
         server = (await session.execute(stmt)).scalar_one_or_none()
         if not server:
             raise NotFoundError("MCP server not found")
-        if server.transport == "stdio" and not getattr(user, "is_admin", False):
-            raise ValidationError("Deleting stdio MCP servers requires the instance admin")
+        if (server.transport == "stdio" or server.secret_ref) and not getattr(user, "is_admin", False):
+            raise ValidationError("Deleting stdio/secret-bearing MCP servers requires the instance admin")
         if server.secret_ref:
             from app.secret_store import delete_secret
 

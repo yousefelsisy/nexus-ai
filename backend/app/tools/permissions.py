@@ -81,18 +81,46 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
     except ValueError:
         return False, "Path traversal attempt detected", grant
 
+    # Credential files are blocked wherever they live: reading
+    # jwt.secret forges instance-admin tokens, and writing it plants a
+    # known secret for the next restart. Same for the app database.
+    _name = requested_path.name.lower()
+    if (
+        _name in ("jwt.secret", "secrets.json", "secret.key", ".env")
+        or _name.startswith(".env.")
+        or _name.endswith((".pem", ".key", ".keystore", ".pfx", ".p12"))
+        or _name.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
+    ):
+        return False, "Path is a credential file", grant
+    import os as _os
+    import re as _re
+
+    from app.config import settings as _settings
+
+    _db_match = _re.match(r"sqlite(?:\+aiosqlite)?:///(.+)", _settings.DATABASE_URL or "")
+    if _db_match and _db_match.group(1) != ":memory:":
+        from urllib.parse import unquote as _unquote
+
+        _db_path = Path(_unquote(_db_match.group(1))).expanduser().resolve()
+        if requested_path in (_db_path, Path(str(_db_path) + "-wal"), Path(str(_db_path) + "-shm")):
+            return False, "Path is the application database", grant
+
     _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg"]
+    # The packaged desktop app keeps jwt.secret/secrets.json/nexus.db
+    # under its userData data dir (NEXUS_SECRET_DIR/NEXUS_DATA_DIR),
+    # not ~/.nexus-ai; those locations are just as sensitive.
+    for _env in ("NEXUS_SECRET_DIR", "NEXUS_DATA_DIR"):
+        if _os.environ.get(_env):
+            _sensitive.append(Path(_os.environ[_env]).expanduser())
     # Managed project folders live under ~/.nexus-ai/projects and are a
     # legitimate grant target; the rest of ~/.nexus-ai (jwt.secret,
     # secrets.json, secret.key) stays blocked.
-    import os as _os
-
     _projects_root = Path(_os.environ.get("NEXUS_PROJECTS_DIR") or Path.home() / ".nexus-ai" / "projects").expanduser().resolve()
     _in_projects = requested_path == _projects_root or _projects_root in requested_path.parents
     for _sp in _sensitive:
         try:
             requested_path.relative_to(_sp.resolve())
-            if _in_projects and _sp.name == ".nexus-ai":
+            if _in_projects and _sp.resolve() in (_projects_root, *_projects_root.parents):
                 continue
             return False, "Path is in a sensitive directory", grant
         except ValueError:

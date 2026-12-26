@@ -103,7 +103,7 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   if (!response.ok) {
     let msg = `Request failed ${response.status}`
     try { const e = await response.json(); msg = e?.error?.message || e?.detail || msg } catch { /* ignore */ }
-    throw new Error(msg)
+    throw Object.assign(new Error(msg), { status: response.status })
   }
   return response
 }

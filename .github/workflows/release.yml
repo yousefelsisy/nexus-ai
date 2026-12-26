@@ -57,7 +57,7 @@ jobs:
         env:
           VITE_API_BASE: ""
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
 
       - name: Build backend sidecar (PyInstaller)
@@ -123,14 +123,18 @@ jobs:
       - name: Create source code zip
         run: |
           mkdir -p artifacts
+          # Fail the release if anything secret-looking slipped into the
+          # tracked tree (private keys / credential files). Match actual
+          # secret filenames only: a broad *secret* pattern also matches
+          # legitimate source such as backend/app/secret_store.py and
+          # would block every release. .env.example is the one allowed
+          # env file.
+          if git ls-files | grep -Ei '(^|/)(\.env(\.[^/]+)?|[^/]+\.(pem|key|p12|pfx)|id_rsa[^/]*|id_ed25519[^/]*|credentials[^/]*\.json|secrets\.json|jwt\.secret)$' | grep -vE '(^|/)\.env\.example$'; then
+            echo "Refusing to publish: secret-looking tracked file found"; exit 1
+          fi
           git archive --format=zip \
             --prefix="nexus-ai-${{ github.ref_name }}/" \
             -o "artifacts/nexus-ai-${{ github.ref_name }}-source.zip" HEAD
-          # Fail the release if anything secret-looking slipped into the
-          # tracked tree (private keys / credential files).
-          if git ls-files | grep -Ev '^backend/app/secret_store\.py$' | grep -Ei '(^|/)(\.env|.*\.pem|.*\.key|id_rsa.*|credentials.*|.*secret.*)$'; then
-            echo "Refusing to publish: secret-looking tracked file found"; exit 1
-          fi
           unzip -l "artifacts/nexus-ai-${{ github.ref_name }}-source.zip" | tail -3
 
       - name: Checksums

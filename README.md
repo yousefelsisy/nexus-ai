@@ -19,7 +19,7 @@ office is one interface onto it. Everything is user-defined — no fixed
 company type, department list, employee count, or set of job titles. Your
 data, company memory, and provider keys stay on your own machine.
 
-> Status: early development (v0.7.1). Phases 0–8 are implemented:
+> Status: early development (v0.7.2). Phases 0–8 are implemented:
 > foundation, companies/employees/tasks, approvals & budgets, tools/MCP/
 > sandbox, memory, 2D office, collaboration/LAN, 3D office, and desktop
 > packaging — plus live meetings, autonomous workday schedules with a
@@ -119,9 +119,10 @@ Then open <http://127.0.0.1:5173>, register the first (owner) account, add a
 provider, and create your first company.
 
 ```bash
-make test          # backend pytest + frontend vitest
+make test          # backend pytest + frontend vitest + desktop tests
 make test-backend  # backend only
 make test-frontend # frontend only
+make test-desktop  # desktop shell only
 make build         # production frontend build
 make health        # check the backend health endpoint
 make dev-lan       # opt-in LAN hosting (local network only — never port-forward)

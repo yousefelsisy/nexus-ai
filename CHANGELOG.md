@@ -3,6 +3,35 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.7.2] - 2026-12-25
+
+Second full-program sweep (security, bugs, UI, user journey, internet
+features, CI, docs), verified with 80 screenshots across light/dark,
+mobile and collapsed sidebar. README screenshots refreshed again with
+clean English-default captures.
+
+### Security
+- Installed-app secrets can no longer be read through filesystem tool
+  grants: `jwt.secret`, `secrets.json` and the database in the desktop
+  data directory are blocked (a company admin could previously forge
+  primary-admin access), and grants on a drive root are refused.
+- HTTP MCP SSRF closed: local/private MCP endpoints are primary-admin
+  only, public endpoints must be HTTPS, and targets are re-checked at
+  execution time.
+- Electron navigation bypass with a local-looking external link closed.
+- `.env.example` is safe by default (no open registration, no known
+  placeholder secret).
+
+### Fixed
+- Backup no longer drops the database when its path contains a space
+  (e.g. Windows user folders).
+- Release workflow secret-file scan narrowed and tested so it cannot
+  match legitimate source files and block every release.
+- All modals were trapped/clipped — the create-employee form lost its
+  top and bottom; modals now fit the viewport with internal scrolling.
+- Mobile: members table, badge, presence chips and sign-out fixed;
+  the Updates page no longer shows a red error to non-admins.
+
 ## [0.7.1] - 2026-12-25
 
 Full-program sweep fixes (security, bugs, UI, user journey, internet
@@ -24,7 +53,11 @@ features), verified with 99 screenshots and a fresh-user journey.
 - Mobile navigation clipping, black text on dark surfaces, blank page
   from shortcuts, ignored deep links, stale errors not clearing,
   silent forms, and misleading English translations.
-- Desktop tests now run in CI.
+- Desktop tests now run in CI; the frontend build artifact path and the
+  release workflow's secret-file scan were fixed (the scan's broad
+  `*secret*` pattern matched `backend/app/secret_store.py` and would
+  have blocked every release), and `.env.example` no longer ships an
+  open-registration flag or a known placeholder secret key.
 - Every release now attaches a visible `nexus-ai-vX.Y.Z-source.zip`
   (tracked files only) next to the installers and SHA256SUMS.
 - README screenshots replaced with fresh clean English-default captures

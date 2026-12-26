@@ -5,7 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
-import { choosePort, waitForHealth, resolveSidecarPath, buildBackendEnv } from './lib.js';
+import { choosePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl } from './lib.js';
 
 let mainWindow = null;
 let tray = null;
@@ -166,7 +166,7 @@ function createWindow() {
 
   // The window may only ever show the local backend UI.
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('http://127.0.0.1:')) event.preventDefault();
+    if (!isBackendUrl(url, backendPort)) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));

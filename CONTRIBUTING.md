@@ -18,7 +18,7 @@ Prerequisites: Python 3.12+, Node.js 22.12+ (or 20.19+), npm, GNU make.
 
 ```bash
 git clone https://github.com/yousefelsisy/nexus-ai.git
-cd REPO
+cd nexus-ai
 make install   # creates backend/.venv
 make dev        # backend 127.0.0.1:8000 + frontend 127.0.0.1:5173
 ```
@@ -26,8 +26,8 @@ make dev        # backend 127.0.0.1:8000 + frontend 127.0.0.1:5173
 ## Before you open a pull request
 
 ```bash
-make test       # backend pytest + frontend vitest — must pass
-make lint       # backend ruff
+make test       # backend pytest + frontend vitest + desktop node tests — must pass
+make lint       # backend ruff + frontend eslint
 python3 frontend/scripts/i18n-audit.py   # 57 locales, key parity
 cd frontend && npm run typecheck
 ```
@@ -38,7 +38,7 @@ cd frontend && npm run typecheck
 - Keep the app local-first: default bind stays `127.0.0.1`; LAN exposure
   stays explicit opt-in with warnings.
 - Update the relevant doc in `docs/` when behavior or architecture changes.
-- UI text: the interface is multi-language (57 languages, 638 keys, full parity (machine-assisted; native review welcome)). Add new
+- UI text: the interface is multi-language (57 languages, 905 keys, full parity (machine-assisted; native review welcome)). Add new
   strings through the i18n layer rather than hardcoding them, and keep RTL
   layouts working.
 
@@ -46,7 +46,8 @@ cd frontend && npm run typecheck
 
 1. Fork, branch from `main`, and make your change.
 2. Fill in the PR template: what changed, why, and how you tested it.
-3. CI (backend tests, frontend tests, frontend build, lint) must be green.
+3. CI (backend tests, frontend tests + typecheck, desktop tests, i18n
+   audit, frontend build, lint) must be green.
 
 ## Reporting bugs / requesting features
 
