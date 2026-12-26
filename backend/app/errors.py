@@ -1,7 +1,10 @@
 from typing import Any
 
 from fastapi import HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.logging import get_correlation_id
 
@@ -109,6 +112,10 @@ def error_response(
     details: dict[str, Any] | None = None,
 ) -> dict:
     return {
+        # Mirror of error.message: most frontend api modules read
+        # `error.detail` (FastAPI convention), so without this every
+        # backend message degraded to a generic fallback in the UI.
+        "detail": message,
         "error": {
             "code": code,
             "message": message,
@@ -141,6 +148,7 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         404: ErrorCodes.NOT_FOUND,
         409: ErrorCodes.CONFLICT,
         410: ErrorCodes.NOT_FOUND,
+        405: ErrorCodes.VALIDATION_FAILED,
         413: ErrorCodes.VALIDATION_FAILED,
         422: ErrorCodes.VALIDATION_FAILED,
         429: ErrorCodes.RATE_LIMITED,
@@ -157,6 +165,46 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     )
 
 
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Default FastAPI 422 echoes the submitted `input` back, which leaks
+    # e.g. a rejected password into responses/logs. Return loc+msg only.
+    errors = [
+        {"loc": [str(part) for part in e.get("loc", [])], "msg": e.get("msg", "Invalid value"), "type": e.get("type")}
+        for e in exc.errors()
+    ]
+    first = errors[0] if errors else {"loc": [], "msg": "Validation failed"}
+    field = ".".join(part for part in first["loc"] if part not in ("body", "query", "path"))
+    message = f"{field}: {first['msg']}" if field else first["msg"]
+    return JSONResponse(
+        status_code=422,
+        content=error_response(
+            status_code=422,
+            code=ErrorCodes.VALIDATION_FAILED,
+            message=message,
+            details={"errors": errors},
+        ),
+    )
+
+
+async def integrity_exception_handler(request: Request, exc: IntegrityError) -> JSONResponse:
+    # FK/unique violations (production runs PRAGMA foreign_keys=ON) are
+    # conflicts, not 500s: e.g. deleting a row other rows still reference.
+    # Never echo the SQL/parameters.
+    return JSONResponse(
+        status_code=409,
+        content=error_response(
+            status_code=409,
+            code=ErrorCodes.CONFLICT,
+            message="This item is still referenced by other data or conflicts with an existing item.",
+        ),
+    )
+
+
 def add_exception_handlers(app):
     app.add_exception_handler(NexusException, nexus_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
+    # Routing raises the Starlette class (404/405), which the FastAPI
+    # subclass handler above does not catch.
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(IntegrityError, integrity_exception_handler)

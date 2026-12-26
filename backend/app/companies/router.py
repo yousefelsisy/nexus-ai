@@ -2,7 +2,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/companies", tags=["companies"])
 class CompanyCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     description: str | None = None
 
     @field_validator("name")
@@ -43,10 +43,10 @@ class CompanyCreate(BaseModel):
 class CompanyUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=255)
     description: str | None = None
     status: str | None = None
-    monthly_budget_usd: float | None = None
+    monthly_budget_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @field_validator("name")
     @classmethod

@@ -30,6 +30,15 @@ def test_engine(test_db_path):
         f"sqlite+aiosqlite:///{test_db_path}",
         connect_args={"check_same_thread": False},
     )
+    # Match production (app/db.py): foreign_keys=ON. Without this, tests
+    # passed deletes that 500 in the real app on FK constraint failure.
+    from sqlalchemy import event as _event
+
+    @_event.listens_for(engine.sync_engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
 
     async def init_db():
         async with engine.begin() as conn:

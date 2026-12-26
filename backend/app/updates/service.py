@@ -1,13 +1,35 @@
 """Update check + backup/export/import for NEXUS AI.
 
+What a backup contains: a consistent SQLite snapshot (users, companies,
+employees, projects, tasks, provider connections, office layout and
+every other DB-backed setting), the data-dir files (visual memories,
+uploads) and the managed project folders. User-supplied project folders
+outside the managed root are NOT copied; they are listed in the
+manifest as ``external_project_folders`` so the gap is visible, and
+browser-local UI preferences (theme/language/sidebar) stay on the
+device by design.
+
 Safety rules:
-- Exported backups NEVER contain secrets (jwt.secret, secrets.json, keys).
-- A local pre-update backup may include the encrypted secret store so a
-  same-machine restore keeps provider keys; it stays on this device (0600)
-  and is never offered as a download.
-- Import validates the manifest, rejects zip-slip / symlinks / secret
-  entries, checks SQLite integrity, snapshots current data first, then
-  stages the restore to apply on next startup (before tables are used).
+- Exported backups NEVER contain secrets (jwt.secret, secrets.json,
+  secret.key, .env). Provider keys live only in the encrypted secret
+  store (Fernet; secrets.json + secret.key), so after importing an
+  export on a new device the owner re-enters provider keys and logs in
+  again with their existing password (password hashes are in the DB;
+  refresh tokens are cleared on restore so sessions never carry over).
+- A local backup (pre-update / pre-import, under <data>/backups, 0600,
+  never offered as a download) also includes the encrypted secret
+  store and jwt.secret under ``secrets/`` so a same-machine restore
+  keeps provider keys. Because it contains secrets it is refused by
+  the upload Import endpoint; it is restored through the admin-only
+  local-restore endpoint, which only reads files already in the
+  backups directory.
+- Import/restore validates the manifest, rejects zip-slip / symlinks
+  (and secret entries for uploads), requires the database entry,
+  checks SQLite integrity, snapshots current data first, then stages
+  the restore to apply on next startup (before tables are used).
+  Applying replaces the data/projects trees (stale files from the
+  previous install do not survive), preserving the backups directory
+  and, when the backup carries no secrets, the existing secret store.
 """
 import contextlib
 import hashlib
@@ -86,6 +108,32 @@ def _sqlite_snapshot(src: Path, dest: Path) -> None:
         s.close()
 
 
+def _external_project_folders(snapshot_db: Path) -> list[str]:
+    """folder_path values in the snapshot DB outside the managed root."""
+    if not snapshot_db.exists():
+        return []
+    root = projects_root().resolve(strict=False)
+    try:
+        con = sqlite3.connect(f"file:{snapshot_db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("SELECT folder_path FROM projects").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []  # no projects table (very old DB): nothing to list
+    external = []
+    for (folder,) in rows:
+        if not folder:
+            continue
+        try:
+            if Path(folder).expanduser().resolve(strict=False).is_relative_to(root):
+                continue
+        except (OSError, RuntimeError):
+            pass
+        external.append(folder)
+    return sorted(external)
+
+
 def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     files: list[str] = []
@@ -111,7 +159,11 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
                     continue
                 if p.name.endswith(("-wal", "-shm")):
                     continue
-                if _is_secret(p) and not include_secrets:
+                # Secrets are never copied as data/ entries (the restore
+                # path skips secret-named data files); a local backup
+                # adds them canonically under secrets/ below, even when
+                # the secret dir IS the data dir (desktop layout).
+                if _is_secret(p):
                     continue
                 arc = Path("data") / rel
                 target = stage / arc
@@ -132,11 +184,34 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(p, target)
                     files.append(arc.as_posix())
+        # Legacy dev layout: visual memories used to live directly
+        # under ~/.nexus-ai/visual_memory, outside the data dir, so
+        # backups silently missed them. Capture them as
+        # data/visual_memory when they are not already covered.
+        if not os.environ.get("NEXUS_DATA_DIR"):
+            legacy_vm = Path.home() / ".nexus-ai" / "visual_memory"
+            if legacy_vm.is_dir() and not (
+                dd.exists() and legacy_vm.resolve().is_relative_to(dd.resolve())
+            ):
+                for p in sorted(legacy_vm.rglob("*")):
+                    if (
+                        p.is_file()
+                        and not p.is_symlink()
+                        and not _is_secret(p)
+                        and p.resolve().is_relative_to(legacy_vm.resolve())
+                    ):
+                        arc = Path("data") / "visual_memory" / p.relative_to(legacy_vm)
+                        if arc.as_posix() in files:
+                            continue
+                        target = stage / arc
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(p, target)
+                        files.append(arc.as_posix())
         if include_secrets:
             sd = secret_dir()
             for name in ("secrets.json", "jwt.secret", "secret.key"):
                 p = sd / name
-                if p.exists() and f"data/{name}" not in files:
+                if p.exists():
                     arc = Path("secrets") / name
                     target = stage / arc
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +222,17 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
             "version": APP_VERSION,
             "created_at": datetime.now(UTC).isoformat(),
             "includes_secrets": include_secrets,
+            # Project folders the user pointed at outside the managed
+            # root are referenced by the DB but not copied into the
+            # backup; listing them keeps that gap explicit instead of
+            # silently losing track of them on a new device.
+            "external_project_folders": _external_project_folders(
+                stage / "database" / "nexus.db"
+            ),
+            # Managed project rows store absolute folder_path values;
+            # recording the root lets a restore on another device (or
+            # another data dir) rewrite them to the new root.
+            "projects_root": str(projects_root()),
             "files": sorted(files),
         }
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -172,7 +258,10 @@ def local_backup(kind: str = "pre-update") -> dict:
     return create_backup(dest, include_secrets=True, kind=kind)
 
 
-def validate_backup(path: Path) -> dict:
+def validate_backup(path: Path, *, allow_secrets: bool = False) -> dict:
+    """Validate a backup zip. Uploads (allow_secrets=False) must not
+    carry secret entries; only a local backup already sitting in the
+    backups directory may be validated with allow_secrets=True."""
     if path.stat().st_size > MAX_IMPORT_BYTES:
         raise ValueError("Backup file is too large")
     try:
@@ -193,12 +282,26 @@ def validate_backup(path: Path) -> dict:
             raise ValueError(f"Unsafe path in backup: {name}")
         if (i.external_attr >> 16) & 0o170000 == 0o120000:
             raise ValueError("Symlinks are not allowed in backups")
-        if (
+        is_secret_entry = (
             Path(name).name in SECRET_NAMES
             or Path(name).suffix in SECRET_SUFFIXES
             or name.startswith("secrets/")
+        )
+        if is_secret_entry and not allow_secrets:
+            raise ValueError(
+                "This backup contains secret files (it is a local backup). "
+                "Upload import refuses secrets; restore it from the local "
+                "backups list on the device where it was created, or use "
+                "Export for a file you can import anywhere."
+            )
+        if is_secret_entry and not (
+            Path(name).name in SECRET_NAMES
+            and (name.startswith("secrets/") or Path(name).parent.as_posix() == "data")
         ):
-            raise ValueError("Backup contains secret files; import refused")
+            # Even a local backup may only carry the known secret
+            # files, in the canonical secrets/ location (or the legacy
+            # data/ root location older desktop backups used).
+            raise ValueError(f"Unexpected secret entry in backup: {name}")
         names.append(name)
     if "manifest.json" not in names:
         raise ValueError("Missing manifest.json — not a NEXUS backup")
@@ -210,6 +313,20 @@ def validate_backup(path: Path) -> dict:
         raise ValueError("Unreadable manifest.json") from e
     if manifest.get("app") != "nexus-ai" or manifest.get("format") != 1:
         raise ValueError("Not a NEXUS AI backup (format 1)")
+    if manifest.get("includes_secrets") and not allow_secrets:
+        raise ValueError(
+            "This backup contains secret files (it is a local backup). "
+            "Upload import refuses secrets; restore it from the local "
+            "backups list on the device where it was created, or use "
+            "Export for a file you can import anywhere."
+        )
+    listed = manifest.get("files")
+    if isinstance(listed, list) and not set(listed).issubset(set(names)):
+        raise ValueError("Backup is incomplete: manifest lists missing files")
+    if "database/nexus.db" not in names:
+        # Without the database a restore would replace files while
+        # keeping the old accounts/companies: refuse partial backups.
+        raise ValueError("Backup has no database — not a complete NEXUS backup")
     if "database/nexus.db" in names:
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "nexus.db"
@@ -229,8 +346,7 @@ def validate_backup(path: Path) -> dict:
     return manifest
 
 
-def stage_import(path: Path) -> dict:
-    manifest = validate_backup(path)
+def _stage(path: Path, manifest: dict) -> dict:
     snapshot = local_backup(kind="pre-import")
     dd = data_dir()
     dd.mkdir(parents=True, exist_ok=True)
@@ -242,28 +358,135 @@ def stage_import(path: Path) -> dict:
             "restart_required": True}
 
 
+def stage_import(path: Path) -> dict:
+    """Stage an UPLOADED backup. Secret entries are refused: an
+    uploaded file must never plant a jwt.secret / secret store."""
+    return _stage(path, validate_backup(path, allow_secrets=False))
+
+
+def list_local_backups() -> list[dict]:
+    backups = data_dir() / "backups"
+    if not backups.is_dir():
+        return []
+    out = []
+    for p in sorted(backups.glob("nexus-backup-*.zip"), reverse=True):
+        if p.is_file() and not p.is_symlink():
+            out.append({"name": p.name, "size_bytes": p.stat().st_size,
+                        "created_at": datetime.fromtimestamp(
+                            p.stat().st_mtime, UTC).isoformat()})
+    return out
+
+
+def stage_local_restore(name: str) -> dict:
+    """Stage a local backup (which may contain the encrypted secret
+    store) for restore. Only a plain file name inside the backups
+    directory is accepted — this is the same-machine counterpart of
+    stage_import, not a way to upload secrets."""
+    if not name or Path(name).name != name or not name.endswith(".zip"):
+        raise ValueError("Invalid local backup name")
+    path = data_dir() / "backups" / name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Local backup not found")
+    return _stage(path, validate_backup(path, allow_secrets=True))
+
+
+def _clear_tree(root: Path, keep: set[str]) -> None:
+    """Remove everything under root except top-level names in keep.
+    Symlinks are unlinked, never followed."""
+    if not root.is_dir() or root.is_symlink():
+        return
+    for child in root.iterdir():
+        if child.name in keep:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+
+
 def apply_pending_restore() -> bool:
-    """Apply a staged restore at startup. Returns True if applied."""
+    """Apply a staged restore at startup. Returns True if applied.
+
+    The pending file was validated when staged (uploads without
+    secrets; local backups with). Re-validating here with
+    allow_secrets=True only trusts a file already inside the data
+    dir, which an attacker would need local write access to plant.
+    """
     pending = data_dir() / PENDING_NAME
     if not pending.exists():
         return False
     try:
-        validate_backup(pending)
+        manifest = validate_backup(pending, allow_secrets=True)
     except ValueError:
         pending.rename(pending.with_suffix(".rejected.zip"))
         return False
     with tempfile.TemporaryDirectory() as td:
         with zipfile.ZipFile(pending) as z:
-            z.extractall(td)  # validated above: no slip/symlink/secrets
+            z.extractall(td)  # validated above: no slip/symlink entries
         stage = Path(td)
         db = db_path()
         src_db = stage / "database" / "nexus.db"
+        # Sessions never carry over a restore: refresh tokens from the
+        # backed-up install are cleared so everyone logs in again with
+        # their password (and, for an export on a new device, the old
+        # jwt.secret would not verify them anyway).
+        with contextlib.suppress(sqlite3.Error):
+            con = sqlite3.connect(src_db)
+            try:
+                con.execute("DELETE FROM refresh_tokens")
+                # Rewrite managed project folder_path values from the
+                # backup's projects root to this install's root, so
+                # restored projects point at the restored folders.
+                old_root = str(manifest.get("projects_root") or "").rstrip("/\\")
+                new_root = str(projects_root())
+                if old_root and old_root != new_root.rstrip("/\\"):
+                    rows = con.execute(
+                        "SELECT id, folder_path FROM projects"
+                    ).fetchall()
+                    for pid, folder in rows:
+                        for sep in ("/", "\\"):
+                            prefix = old_root + sep
+                            if folder == old_root or folder.startswith(prefix):
+                                rel = folder[len(old_root):].lstrip("/\\")
+                                con.execute(
+                                    "UPDATE projects SET folder_path = ? WHERE id = ?",
+                                    (str(Path(new_root) / rel) if rel else new_root, pid),
+                                )
+                                break
+                con.commit()
+            finally:
+                con.close()
+        dd = data_dir()
+        has_secrets = bool(manifest.get("includes_secrets")) or (
+            stage / "secrets"
+        ).is_dir()
+        # Replace, don't merge: files from the previous install that
+        # the restored DB does not reference must not survive. Keep
+        # the backups directory (it holds the pre-import snapshot),
+        # the pending file itself, the DB when it lives in the data
+        # dir (replaced below), and — when this backup carries no
+        # secrets — the existing secret store, so importing an export
+        # on the same machine keeps provider keys.
+        keep = {"backups", PENDING_NAME}
+        if db and db.parent.resolve(strict=False) == dd.resolve(strict=False):
+            keep.add(db.name)
+            keep.add(db.name + "-wal")
+            keep.add(db.name + "-shm")
+        if not has_secrets:
+            keep |= SECRET_NAMES
+        dd.mkdir(parents=True, exist_ok=True)
+        _clear_tree(dd, keep)
+        pr = projects_root()
+        # Never clear a projects root that contains the data dir
+        # (pathological env layout): the copy below still restores
+        # managed project files, stale ones are the lesser evil.
+        if not dd.resolve(strict=False).is_relative_to(pr.resolve(strict=False)):
+            _clear_tree(pr, set())
         if db and src_db.exists():
             db.parent.mkdir(parents=True, exist_ok=True)
             for suffix in ("-wal", "-shm"):
                 Path(str(db) + suffix).unlink(missing_ok=True)
             shutil.copy2(src_db, db)
-        dd = data_dir()
         for sub, target_root in (("data", dd), ("projects", projects_root())):
             src = stage / sub
             if src.exists():
@@ -279,5 +502,25 @@ def apply_pending_restore() -> bool:
                         ):
                             continue
                         shutil.copy2(p, target)
+        # Secrets from a local backup (canonical secrets/, or the
+        # legacy data/ root) go back to the secret dir, 0600.
+        sd = secret_dir()
+        secret_sources = []
+        if (stage / "secrets").is_dir():
+            secret_sources += sorted((stage / "secrets").iterdir())
+        if (stage / "data").is_dir():
+            secret_sources += [
+                p for p in sorted((stage / "data").iterdir())
+                if p.is_file() and p.name in SECRET_NAMES
+            ]
+        for p in secret_sources:
+            if p.is_file() and p.name in SECRET_NAMES:
+                sd.mkdir(parents=True, exist_ok=True)
+                target = sd / p.name
+                if target.is_symlink():
+                    target.unlink()
+                shutil.copy2(p, target)
+                with contextlib.suppress(OSError):
+                    os.chmod(target, 0o600)
     pending.unlink(missing_ok=True)
     return True

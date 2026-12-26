@@ -3,6 +3,45 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.7.3] - 2026-12-26
+
+UI fixes reported from the installed app, a verified
+backup → fresh install → import round trip, and a full backend
+endpoint sweep. README screenshots refreshed with clean
+English-default captures.
+
+### Fixed
+- Backend endpoint sweep: deleting referenced providers/departments/
+  tasks no longer 500s on foreign keys (employee with history gets a
+  clean 409); NaN/Infinity money values are rejected; validation
+  errors use one envelope and never echo the submitted password;
+  unknown routes return the same error shape; non-members cannot
+  probe company ownership through member endpoints; memory links are
+  normalized to their scope; over-long company names are rejected.
+- Registration/login no longer lock out a fresh install with "too many
+  attempts": only failed attempts count (a successful registration and
+  validation errors never did deserve to), a successful login clears
+  earlier failures, register failures have their own generous cap, and
+  the lockout message says how many minutes to wait (with
+  `Retry-After`). Login/register errors from the server are now shown
+  instead of a generic "failed".
+- Backup restore actually restores everything: local backups (with the
+  encrypted secret store) can be restored from the local backups list
+  in Updates & Backup — upload Import still refuses secret-carrying
+  files; secrets are stored canonically under `secrets/` (desktop
+  layout previously lost them on restore); visual memories in the
+  legacy dev location are included; restore replaces stale data/project
+  files instead of merging; managed project paths are rewritten to the
+  new install's root; external user project folders are listed in the
+  manifest instead of silently skipped; sessions are cleared on
+  restore; partial backups without a database are refused.
+- Login/register pages follow the theme across the whole page (not
+  just the small card); the create-account / sign-in switch links no
+  longer sit in a fixed grey box.
+- Language menu opens anchored to its button (flipping up when there
+  is no room below), its close X is centered and works, and opening /
+  closing is animated (respecting reduced-motion).
+
 ## [0.7.2] - 2026-12-25
 
 Second full-program sweep (security, bugs, UI, user journey, internet

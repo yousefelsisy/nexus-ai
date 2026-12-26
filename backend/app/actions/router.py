@@ -337,16 +337,14 @@ async def execute_agent_action(
 ):
     """Execute an agent action. Checks permissions, executes or creates proposal."""
     async with db.async_session_factory() as session:
-        # Get the employee being acted upon
-        stmt = select(Employee).where(Employee.id == action_req.employee_id, Employee.company_id == company_id)
-        employee = (await session.execute(stmt)).scalar_one_or_none()
-
-        if not employee:
-            raise NotFoundError("Employee not found")
-
         # Payload employee_id is untrusted: a member must not impersonate
         # a privileged employee. Executing agent actions requires ADMIN+.
+        # Authorize first so non-members cannot probe employee existence.
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+        stmt = select(Employee).where(Employee.id == action_req.employee_id, Employee.company_id == company_id)
+        employee = (await session.execute(stmt)).scalar_one_or_none()
+        if not employee:
+            raise NotFoundError("Employee not found")
 
         actor = employee  # payload employee_id is the acting employee
 

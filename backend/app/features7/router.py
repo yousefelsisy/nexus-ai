@@ -970,8 +970,18 @@ def _detect_image(data: bytes) -> tuple[str, str] | None:
 
 
 def visual_memory_dir() -> Path:
-    base = Path(os.environ.get("NEXUS_DATA_DIR", Path.home() / ".nexus-ai")).expanduser()
-    return base / "visual_memory"
+    env = os.environ.get("NEXUS_DATA_DIR")
+    if env:
+        return Path(env).expanduser() / "visual_memory"
+    # Default must match the backup data dir (~/.nexus-ai/data) or
+    # visual memories silently fall outside every backup. Installs
+    # that already have files in the legacy ~/.nexus-ai/visual_memory
+    # keep using it (backups capture that legacy dir explicitly).
+    current = Path.home() / ".nexus-ai" / "data" / "visual_memory"
+    legacy = Path.home() / ".nexus-ai" / "visual_memory"
+    if legacy.is_dir() and not current.is_dir():
+        return legacy
+    return current
 
 
 class VisualMemoryCreate(BaseModel):
@@ -1004,6 +1014,9 @@ def _visual_public(v: VisualMemory) -> dict:
 async def create_visual_memory(
     company_id: str, body: VisualMemoryCreate, user: User = Depends(get_current_user)
 ):
+    # Authorize before decoding up to 5MB of attacker-supplied base64.
+    async with db.async_session_factory() as _auth_session:
+        await require_company_role(_auth_session, company_id, user, CompanyRole.MEMBER)
     encoded = body.content_base64
     if body.image_data_url:
         m = re.fullmatch(r"data:image/[a-zA-Z0-9.+-]+;base64,(.+)", body.image_data_url.strip(), re.S)
@@ -1290,6 +1303,8 @@ async def mark_all_notifications_read(company_id: str, user: User = Depends(get_
 async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depends(get_current_user)):
     """Store a Web Push subscription. Stored only: this backend never sends
     push messages (no VAPID keys configured), notifications stay in-app."""
+    async with db.async_session_factory() as _auth_session:
+        await require_company_role(_auth_session, company_id, user, CompanyRole.VIEWER)
     endpoint = body.endpoint.strip()
     if not endpoint.startswith("https://"):
         raise ValidationError("Push endpoint must be an https URL")
@@ -1384,7 +1399,7 @@ def _score_option(option: Any) -> dict:
     # Deterministic, explainable scoring (no provider, no execution).
     risk = max(5, min(95, 35 + 15 * risk_hits + 5 * cost_hits - 10 * safe_hits))
     impact = max(5, min(95, 40 + 15 * impact_hits + 5 * safe_hits - 5 * risk_hits))
-    if isinstance(given_cost, int | float) and given_cost >= 0:
+    if isinstance(given_cost, int | float) and 0 <= given_cost < float('inf'):
         cost_usd = float(given_cost)
         cost_level = "low" if cost_usd == 0 else "medium" if cost_usd <= 50 else "high"
     else:

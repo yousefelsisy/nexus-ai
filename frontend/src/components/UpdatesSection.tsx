@@ -3,7 +3,8 @@ import { t } from '../i18n'
 import { friendlyError } from '../shared/errors'
 import { notify } from './Toasts'
 import {
-  UpdateCheck, backupBeforeUpdate, checkForUpdate, exportBackup, importBackup,
+  LocalBackup, UpdateCheck, backupBeforeUpdate, checkForUpdate, exportBackup, importBackup,
+  listLocalBackups, restoreLocalBackup,
 } from '../api/updates'
 
 const fmtMB = (n?: number) => n ? `${Math.round(n / 1048576)} MB` : ''
@@ -14,6 +15,7 @@ export function UpdatesSection() {
   const [error, setError] = useState<string | null>(null)
   const [backupPath, setBackupPath] = useState('')
   const [imported, setImported] = useState(false)
+  const [localBackups, setLocalBackups] = useState<LocalBackup[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
 
   const check = useCallback(async () => {
@@ -29,6 +31,23 @@ export function UpdatesSection() {
   }, [])
 
   useEffect(() => { check() }, [check])
+
+  useEffect(() => {
+    // Local backups (with the encrypted secret store) restore from
+    // this list; upload Import refuses secret-carrying files.
+    listLocalBackups().then(setLocalBackups).catch(() => setLocalBackups([]))
+  }, [backupPath])
+
+  const doRestoreLocal = async (name: string) => {
+    if (!window.confirm(t("استيراد هذه النسخة سيستبدل بياناتك الحالية بعد إعادة التشغيل. سيتم حفظ نسخة احتياطية من بياناتك الحالية أولًا. متابعة؟"))) return
+    setBusy('import')
+    try {
+      await restoreLocalBackup(name)
+      setImported(true)
+      notify('success', t("تم الاستيراد، أعد تشغيل البرنامج"))
+    } catch (e) { setError(friendlyError(e, t("فشل الاستيراد"))) }
+    finally { setBusy('') }
+  }
 
   const backup = async () => {
     setBusy('backup')
@@ -132,6 +151,19 @@ export function UpdatesSection() {
             onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = '' }} />
         </div>
         <p className="muted">{t("عند الاستيراد يتم فحص الملف وحفظ نسخة من بياناتك الحالية أولًا، ثم تُطبق البيانات بعد إعادة تشغيل البرنامج.")}</p>
+        {localBackups.length > 0 && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {localBackups.map(b => (
+              <div key={b.name} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className="muted">{b.name} {fmtMB(b.size_bytes)}</span>
+                <button className="btn btn-secondary" disabled={busy === 'import'}
+                  onClick={() => doRestoreLocal(b.name)}>
+                  {t("استيراد (Import)")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

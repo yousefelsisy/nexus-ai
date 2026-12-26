@@ -70,7 +70,14 @@ import asyncio as _asyncio
 _register_lock = _asyncio.Lock()
 
 
-def _auth_rate_check(key: str) -> None:
+def _auth_rate_check(key: str, limit: int) -> None:
+    """Reject when `limit` FAILED attempts already sit in the window.
+
+    Only failures are recorded (see _auth_rate_record callers) and a
+    success clears the key, so a legitimate owner who fumbles on a
+    fresh install is not locked out by their own successful or
+    validation-error attempts.
+    """
     now = _time.time()
     window = settings.LOCKOUT_DURATION_MINUTES * 60
     # Prune globally so attacker-chosen keys cannot grow the dict unbounded.
@@ -83,12 +90,27 @@ def _auth_rate_check(key: str) -> None:
             _auth_attempts.pop(next(iter(_auth_attempts)))
     hits = [t for t in _auth_attempts.get(key, []) if now - t < window]
     _auth_attempts[key] = hits
-    if len(hits) >= settings.MAX_LOGIN_ATTEMPTS:
-        raise HTTPException(status_code=429, detail="Too many attempts; try again later")
+    if len(hits) >= limit:
+        retry_after = max(1, int(window - (now - hits[0])) + 1)
+        minutes = max(1, -(-retry_after // 60))
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Too many failed attempts. "
+                f"Try again in about {minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 def _auth_rate_record(key: str) -> None:
+    """Record one FAILED attempt. Never call this for a success or a
+    request rejected by input validation (422) before the handler."""
     _auth_attempts.setdefault(key, []).append(_time.time())
+
+
+def _auth_rate_clear(key: str) -> None:
+    _auth_attempts.pop(key, None)
 
 
 class HealthResponse(BaseModel):
@@ -307,24 +329,30 @@ async def register(user_in: UserCreate, request: Request):
 
 async def _register_locked(user_in: UserCreate, request: Request):
     email = user_in.email.strip().lower()
-    _auth_rate_check(f"register:{request.client.host if request.client else '?'}:{email}")
-    _auth_rate_record(f"register:{request.client.host if request.client else '?'}:{email}")
+    _host = request.client.host if request.client else "?"
+    _rate_key = f"register:{_host}:{email}"
+    _auth_rate_check(_rate_key, settings.MAX_REGISTER_ATTEMPTS)
     async with db.async_session_factory() as _count_session:
         from sqlalchemy import func as _func
         from sqlalchemy import select as _sel
 
         _existing_count = (await _count_session.execute(_sel(_func.count()).select_from(User))).scalar() or 0
     if _existing_count > 0 and not settings.OPEN_REGISTRATION:
+        # A failed attempt, but not credential guessing: it counts
+        # against the generous register cap, never the login cap, so
+        # an owner re-submitting the form is not locked out quickly.
+        _auth_rate_record(_rate_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Registration is closed",
+            detail="Registration is closed. Log in with the existing account instead.",
         )
 
     existing_user = await get_user_by_email(email)
     if existing_user:
+        _auth_rate_record(_rate_key)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered",
+            detail="Email already registered. Log in instead.",
         )
 
     from app.auth import get_password_hash
@@ -359,6 +387,10 @@ async def _register_locked(user_in: UserCreate, request: Request):
         session.add(rt)
         await session.commit()
 
+    # Success is never counted and wipes earlier fumbles for this
+    # email, including any login failures recorded before registering.
+    _auth_rate_clear(_rate_key)
+    _auth_rate_clear(f"login:{_host}:{email}")
     logger.info("user_registered", user_id=str(user.id))
 
     return TokensResponse(access_token=access_token, refresh_token=refresh_token)
@@ -367,7 +399,7 @@ async def _register_locked(user_in: UserCreate, request: Request):
 @app.post("/auth/login", response_model=TokensResponse)
 async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
     _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username.strip().lower()}"
-    _auth_rate_check(_rate_key)
+    _auth_rate_check(_rate_key, settings.MAX_LOGIN_ATTEMPTS)
     user = await authenticate_user(form_data.username.strip().lower(), form_data.password)
     if not user:
         _auth_rate_record(_rate_key)
@@ -396,6 +428,10 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
         session.add(rt)
         await session.commit()
 
+    # A correct password proves the earlier failures were fumbles,
+    # not an ongoing guess: reset the counter instead of letting one
+    # later typo trip a lockout earned before this success.
+    _auth_rate_clear(_rate_key)
     logger.info("user_login", user_id=str(user.id))
 
     return TokensResponse(access_token=access_token, refresh_token=refresh_token)

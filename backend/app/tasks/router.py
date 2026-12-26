@@ -69,7 +69,7 @@ class TaskCreate(BaseModel):
     employee_id: str
     priority: int = Field(default=0, ge=-100, le=100)
     requires_approval: bool = False
-    estimated_cost_usd: float | None = Field(default=None, ge=0)
+    estimated_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     max_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
@@ -284,6 +284,20 @@ async def delete_task(
         if not task:
             raise NotFoundError("Task not found")
 
+        # Derived board cards go with the task; history rows keep
+        # existing with a nulled task reference (FK-safe delete).
+        from sqlalchemy import update as _update
+
+        from app.features7.models import VisualMemory
+        from app.models.approval_request import ApprovalRequest
+        from app.models.board_card import BoardCard
+        from app.models.memory import Memory
+        from app.models.skill import SkillUsage
+        from app.models.tool_execution import ToolExecution
+
+        await session.execute(delete(BoardCard).where(BoardCard.task_id == task_id))
+        for _model in (ApprovalRequest, Memory, ToolExecution, SkillUsage, VisualMemory):
+            await session.execute(_update(_model).where(_model.task_id == task_id).values(task_id=None))
         stmt = delete(Task).where(Task.id == task_id)
         await session.execute(stmt)
         await session.commit()

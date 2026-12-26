@@ -261,12 +261,23 @@ async def delete_provider(provider_id: str, user: User = Depends(get_current_use
         if not provider:
             raise NotFoundError("Provider not found")
 
-        if provider.secret_ref:
-            delete_secret(provider.secret_ref)
+        # Detach employees using this provider, else the FK constraint
+        # (foreign_keys=ON in production) makes the delete fail.
+        from sqlalchemy import update as _update
 
+        from app.models.employee import Employee as _Employee
+
+        await session.execute(
+            _update(_Employee)
+            .where(_Employee.provider_connection_id == provider_id)
+            .values(provider_connection_id=None, provider_model_id=None)
+        )
+        secret_ref = provider.secret_ref
         stmt = delete(ProviderConnection).where(ProviderConnection.id == provider_id)
         await session.execute(stmt)
         await session.commit()
+        if secret_ref:
+            delete_secret(secret_ref)
 
     logger.info("provider_deleted", provider_id=provider_id, user_id=user.id)
     return {"message": "Provider deleted"}

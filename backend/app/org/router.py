@@ -241,8 +241,17 @@ async def delete_department(
         if not department:
             raise NotFoundError("Department not found")
 
-        from sqlalchemy import delete
+        # Detach members/hiring requests, else FK constraint fails.
+        from sqlalchemy import delete, update
 
+        from app.models.hiring_request import HiringRequest
+
+        await session.execute(
+            update(Employee).where(Employee.department_id == department_id).values(department_id=None)
+        )
+        await session.execute(
+            update(HiringRequest).where(HiringRequest.department_id == department_id).values(department_id=None)
+        )
         stmt = delete(Department).where(Department.id == department_id)
         await session.execute(stmt)
         await session.commit()

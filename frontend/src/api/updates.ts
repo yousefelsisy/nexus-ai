@@ -38,7 +38,23 @@ export async function importBackup(file: File): Promise<{ restart_required: bool
   const r = await apiFetch('/updates/import', { method: 'POST', body: form })
   if (!r.ok) {
     const d = await r.json().catch(() => ({}))
-    throw new Error(d.detail || 'import failed')
+    throw new Error(d?.error?.message || d.detail || 'import failed')
   }
+  return r.json()
+}
+
+export interface LocalBackup { name: string; size_bytes: number; created_at: string }
+
+export async function listLocalBackups(): Promise<LocalBackup[]> {
+  const r = await apiFetch('/updates/backups')
+  if (!r.ok) throw new Error('backups list failed')
+  return (await r.json()).backups ?? []
+}
+
+export async function restoreLocalBackup(name: string): Promise<{ restart_required: boolean }> {
+  const r = await apiFetch('/updates/restore-local', {
+    method: 'POST', body: JSON.stringify({ name }),
+  })
+  if (!r.ok) throw new Error('restore failed')
   return r.json()
 }

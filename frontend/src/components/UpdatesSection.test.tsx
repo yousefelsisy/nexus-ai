@@ -12,6 +12,10 @@ vi.mock('../api/updates', () => ({
   backupBeforeUpdate: vi.fn(async () => ({ path: '/tmp/backup.zip', size_bytes: 10 })),
   exportBackup: vi.fn(async () => {}),
   importBackup: vi.fn(async () => ({ restart_required: true })),
+  listLocalBackups: vi.fn(async () => ([
+    { name: 'nexus-backup-pre-update-20261226.zip', size_bytes: 2048, created_at: '2026-12-26T00:00:00Z' },
+  ])),
+  restoreLocalBackup: vi.fn(async () => ({ restart_required: true })),
 }))
 
 describe('UpdatesSection', () => {
@@ -21,6 +25,12 @@ describe('UpdatesSection', () => {
     const win = screen.getByRole('button', { name: /Download Windows|تنزيل ويندوز/ })
     expect((win as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('button', { name: /Export|تصدير/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Import|استيراد/ })).toBeTruthy()
+    // Local backups restore from the list (upload Import refuses
+    // secret-carrying local backups), so there are two Import buttons:
+    // file upload + the local backup entry.
+    await waitFor(() => expect(
+      screen.getByText(/nexus-backup-pre-update-20261226\.zip/)).toBeTruthy())
+    expect(screen.getAllByRole('button', { name: /Import|استيراد/ }).length)
+      .toBeGreaterThanOrEqual(2)
   })
 })

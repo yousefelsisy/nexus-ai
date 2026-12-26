@@ -203,10 +203,18 @@ async def get_employee_chat_thread(
             employee = (await session.execute(select(Employee).where(Employee.id == employee_id))).scalar_one_or_none()
 
         # Find existing thread
-        thread_stmt = select(ChatThread).where(
-            ChatThread.employee_id == employee_id, ChatThread.company_id == company_id, ChatThread.is_active == True
+        thread_stmt = (
+            select(ChatThread)
+            .where(
+                ChatThread.employee_id == employee_id,
+                ChatThread.company_id == company_id,
+                ChatThread.is_active == True,
+            )
+            .order_by(ChatThread.created_at.asc())
         )
-        thread = (await session.execute(thread_stmt)).scalar_one_or_none()
+        # .first(): concurrent first-opens can create duplicates; that
+        # must not turn every later open into a 500.
+        thread = (await session.execute(thread_stmt)).scalars().first()
 
         if not thread:
             # Create new thread

@@ -249,7 +249,11 @@ async def list_tools(
             emp = await session.get(Employee, employee_id)
             if emp is None:
                 raise NotFoundError("Employee not found")
-            await require_company_role(session, emp.company_id, user, CompanyRole.VIEWER)
+            try:
+                await require_company_role(session, emp.company_id, user, CompanyRole.VIEWER)
+            except Exception:
+                # Same 404 as a nonexistent employee (no existence leak).
+                raise NotFoundError("Employee not found") from None
             # Get employee's grants
             grant_stmt = select(ToolGrant).where(ToolGrant.employee_id == employee_id)
             grants = (await session.execute(grant_stmt)).scalars().all()

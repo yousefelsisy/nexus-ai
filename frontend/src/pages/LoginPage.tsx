@@ -59,12 +59,13 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           <div className="card">
             <h2 className="card-title">{showRegister ? t("إنشاء حساب جديد") : t("تسجيل الدخول")}</h2>
 
+            <div key={showRegister ? 'register' : 'login'} className="auth-switch">
             {!showRegister ? (
               <>
                 <LoginForm onLoginSuccess={() => onLogin()} />
                 <div className="page-footer">
                   <span>{t("ليس لديك حساب؟")} </span>
-                  <button className="link-button" onClick={() => setShowRegister(true)}>
+                  <button type="button" className="link-button" onClick={() => setShowRegister(true)}>
                     {t("التسجيل")}
                   </button>
                 </div>
@@ -74,12 +75,13 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 <RegisterForm onRegisterSuccess={() => onLogin()} />
                 <div className="page-footer">
                   <span>{t("لديك حساب بالفعل؟")} </span>
-                  <button className="link-button" onClick={() => setShowRegister(false)}>
+                  <button type="button" className="link-button" onClick={() => setShowRegister(false)}>
                     {t("تسجيل الدخول")}
                   </button>
                 </div>
               </>
             )}
+            </div>
           </div>
         </div>
       </div>

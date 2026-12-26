@@ -427,7 +427,20 @@ async def join_by_invite(
                 updated_at=existing.updated_at,
             )
 
-        if invite.use_count >= invite.max_uses:
+        # Atomically claim one use: a read-then-increment race let
+        # concurrent joins exceed max_uses.
+        from sqlalchemy import update as _update
+
+        claimed = await session.execute(
+            _update(CompanyInvite)
+            .where(
+                CompanyInvite.id == invite.id,
+                CompanyInvite.use_count < CompanyInvite.max_uses,
+                CompanyInvite.revoked == False,
+            )
+            .values(use_count=CompanyInvite.use_count + 1)
+        )
+        if claimed.rowcount != 1:
             raise HTTPException(status_code=410, detail="Invite has reached maximum uses")
 
         # Create membership
@@ -438,10 +451,6 @@ async def join_by_invite(
             invited_by=invite.created_by,
         )
         session.add(membership)
-
-        # Increment use count
-        invite.use_count += 1
-        session.add(invite)
 
         # Audit log
         await log_membership_event(
@@ -486,16 +495,14 @@ async def update_member_role(
     """
     async with db.async_session_factory() as session:
         # Get company and verify permissions
+        # Authorize first: a non-member gets the IDOR-safe 404 and
+        # cannot probe whether user_id is the company owner.
+        requester_membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         company = await session.get(Company, company_id)
         if not company:
             raise NotFoundError("Company not found")
-
-        # Cannot change owner
         if user_id == company.owner_user_id:
             raise ValidationError("Cannot change owner's role")
-
-        # Check requester permissions
-        requester_membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
         # Get target membership
         stmt = select(CompanyMembership).where(
@@ -587,16 +594,12 @@ async def remove_member(
     Owner can remove anyone except self/owner.
     """
     async with db.async_session_factory() as session:
+        requester_membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         company = await session.get(Company, company_id)
         if not company:
             raise NotFoundError("Company not found")
-
-        # Cannot remove owner
         if user_id == company.owner_user_id:
             raise ValidationError("Cannot remove company owner")
-
-        # Check requester permissions
-        requester_membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
         # Get target membership
         stmt = select(CompanyMembership).where(

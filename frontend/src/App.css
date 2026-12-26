@@ -1278,18 +1278,6 @@ html[dir="rtl"] .language-dropdown {
   font-size: var(--text-small);
 }
 
-/* Dropdown opens upward when near bottom of viewport */
-.language-switcher-container:has(.language-dropdown:open) .language-dropdown {
-  top: auto;
-  bottom: calc(100% + 8px);
-  inset-inline-start: 0;
-  right: 0;
-}
-
-html[dir="rtl"] .language-switcher-container:has(.language-dropdown:open) .language-dropdown {
-  left: 0;
-  right: auto;
-}
 
 /* Defects 1-3 fix: office fills viewport, furnished feel */
 .office-section { width: 100%; }
@@ -1302,9 +1290,7 @@ html[dir="rtl"] .language-switcher-container:has(.language-dropdown:open) .langu
 .office-sidebar { flex: 0 0 300px; }
 @media (max-width: 1100px) { .office-main { flex-direction: column !important; } .office-sidebar { flex-basis: auto; width: 100%; } .office-canvas-container, .office-3d-container { height: 520px; width: 100%; } }
 
-/* Language dropdown: fixed inside viewport, opens upward */
-.language-dropdown { position: fixed !important; bottom: 96px; inset-inline-end: 16px; inset-inline-start: auto !important; left: auto !important; right: 16px !important; top: auto !important; width: min(320px, 90vw); max-height: min(420px, 70vh); z-index: 1000; }
-html[dir="ltr"] .language-dropdown { right: auto !important; left: 16px !important; }
+/* Language dropdown positioning: anchored to the button, see final section */
 .language-btn { gap: 8px; white-space: nowrap; }
 .sidebar-tools .language-switcher-container { flex: none; }
 
@@ -2162,4 +2148,120 @@ input[type="text"],input[type="email"],input[type="password"],input[type="number
   .members-table th:nth-child(2){width:24%}
   .members-table th:nth-child(4){width:38%}
   .members-table .status-badge{white-space:nowrap;padding:2px 7px}
+}
+
+/* ============================================================
+   UI fix 2026-12-26: login page follows the theme (whole page,
+   not only the small card), language menu anchored to its
+   button, centered clear (x) button, theme-true small
+   login/register switch link, smooth open/close animation.
+   ============================================================ */
+:root{
+  --login-bg:radial-gradient(900px 500px at 85% -10%, rgba(34,211,238,.16), transparent 60%),
+    linear-gradient(160deg,#f7f9fc 0%,#e7edf4 70%);
+  --login-brand-text:var(--color-text-primary);
+  --login-brand-muted:var(--color-text-secondary);
+  --login-feature-text:#33475e;
+  --login-mark-bg:var(--color-bg-primary);
+  --login-mark-border:rgba(34,211,238,.45);
+  --login-feature-icon-bg:rgba(34,211,238,.12);
+  --login-feature-icon-border:rgba(34,211,238,.35);
+  --login-feature-icon-color:#0e7490;
+  --auth-link:var(--amber-dark);
+  --auth-link-hover-bg:rgba(233,161,59,.14);
+}
+:root[data-theme="dark"]{
+  --login-bg:radial-gradient(900px 500px at 85% -10%, rgba(34,211,238,.18), transparent 60%),
+    linear-gradient(160deg,var(--ink) 0%,var(--ink-2) 70%);
+  --login-brand-text:#ffffff;
+  --login-brand-muted:#9fb0c3;
+  --login-feature-text:#c4d2e2;
+  --login-mark-bg:rgba(255,255,255,.06);
+  --login-mark-border:rgba(34,211,238,.35);
+  --login-feature-icon-bg:rgba(34,211,238,.1);
+  --login-feature-icon-border:rgba(34,211,238,.25);
+  --login-feature-icon-color:var(--cyan);
+  --auth-link:var(--amber);
+  --auth-link-hover-bg:rgba(233,161,59,.16);
+}
+.page{background:var(--login-bg);color:var(--color-text-primary);
+  transition:background-color .25s ease,color .25s ease}
+.login-brand{color:var(--login-brand-text);transition:color .25s ease}
+.login-brand .brand-mark{background:var(--login-mark-bg);border-color:var(--login-mark-border);
+  transition:background-color .25s ease,border-color .25s ease}
+.login-brand-title{color:var(--login-brand-text);transition:color .25s ease}
+.login-brand-tagline{color:var(--login-brand-muted);transition:color .25s ease}
+.login-features li{color:var(--login-feature-text);transition:color .25s ease}
+.login-features .feature-icon{background:var(--login-feature-icon-bg);
+  border-color:var(--login-feature-icon-border);color:var(--login-feature-icon-color);
+  transition:background-color .25s ease,border-color .25s ease,color .25s ease}
+.page-center .card{background:var(--color-bg-primary);color:var(--color-text-primary);
+  border:1px solid var(--color-border);
+  transition:background-color .25s ease,color .25s ease,border-color .25s ease}
+.page-title{color:var(--login-brand-text)}
+.page-footer{color:var(--color-text-secondary)}
+/* Small "create account / sign in" switch below the form: a real
+   text link in theme colours, not the browser's default grey box. */
+.page-footer .link-button{
+  background:transparent;border:0;box-shadow:none;appearance:none;
+  color:var(--auth-link);font:inherit;font-weight:700;cursor:pointer;
+  padding:4px 10px;margin-inline-start:2px;border-radius:8px;line-height:1.5;
+  transition:background-color .15s ease,color .15s ease}
+.page-footer .link-button:hover{background:var(--auth-link-hover-bg);text-decoration:underline;
+  text-underline-offset:3px}
+.page-footer .link-button:active{transform:scale(.97)}
+.page-footer .link-button:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(34,211,238,.5)}
+/* Login tools (theme + language) sit on the page, so they use the
+   page surface colours in both themes. */
+.login-panel-tools .language-btn{background:var(--color-bg-primary);
+  color:var(--color-text-primary);border-color:var(--color-border)}
+.login-panel-tools .language-btn:hover{background:var(--color-bg-secondary)}
+/* Gentle swap when switching between sign-in and create-account. */
+@keyframes authSwitchIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.auth-switch{animation:authSwitchIn .22s ease-out}
+
+/* Language menu: fixed + anchored to its button by JS (left/top or
+   bottom/width/max-height inline), so it opens right next to the
+   button on the login page and in the sidebar, flips up near the
+   bottom edge, and never leaves the viewport. */
+.language-btn{font-family:inherit;font-weight:600;min-height:44px;
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .1s ease}
+.language-btn:active{transform:scale(.98)}
+.language-dropdown{position:fixed;top:auto;bottom:auto;inset-inline-start:auto;inset-inline-end:auto;
+  min-width:0;max-width:calc(100vw - 24px);z-index:1000;
+  background:var(--color-bg-primary);color:var(--color-text-primary);
+  border:1px solid var(--color-border);border-radius:16px;
+  box-shadow:0 24px 50px -18px rgba(11,20,32,.4)}
+html[dir="rtl"] .language-dropdown{left:auto;right:auto}
+.language-dropdown-down{transform-origin:top center;animation:languageMenuInDown .18s ease-out}
+.language-dropdown-up{transform-origin:bottom center;animation:languageMenuInUp .18s ease-out}
+.language-dropdown.is-closing{pointer-events:none;animation:languageMenuOut .16s ease-in forwards}
+@keyframes languageMenuInDown{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes languageMenuInUp{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes languageMenuOut{to{opacity:0;transform:translateY(4px) scale(.98)}}
+.language-search-group{align-items:center}
+.language-search-input{min-width:0}
+/* Clear-search (x): its own square button, icon dead-centre.
+   (It used to inherit .btn padding/min-height, making a tall
+   off-centre pill.) */
+.language-search-group .language-clear-btn{
+  flex:none;width:38px;height:38px;min-height:38px;padding:0;margin:0;
+  display:grid;place-items:center;border-radius:10px;cursor:pointer;
+  background:var(--color-bg-secondary);color:var(--color-text-secondary);
+  border:1px solid var(--color-border);font:inherit;line-height:1;
+  transition:background-color .15s ease,color .15s ease,border-color .15s ease,transform .1s ease}
+.language-search-group .language-clear-btn svg{display:block}
+.language-search-group .language-clear-btn:hover{
+  background:var(--color-bg-primary);color:var(--color-text-primary);border-color:var(--cyan)}
+.language-search-group .language-clear-btn:active{transform:scale(.94)}
+.language-search-group .language-clear-btn:focus-visible{
+  outline:none;box-shadow:0 0 0 3px rgba(34,211,238,.5)}
+@media (prefers-reduced-motion:reduce){
+  .auth-switch,.language-dropdown-down,.language-dropdown-up,
+  .language-dropdown.is-closing{animation:none}
+  .page,.login-brand,.login-brand-title,.login-brand-tagline,.login-features li,
+  .login-features .feature-icon,.page-center .card,.language-btn,
+  .page-footer .link-button,.language-search-group .language-clear-btn{transition:none}
+  .language-btn:active,.page-footer .link-button:active,
+  .language-search-group .language-clear-btn:active{transform:none}
 }

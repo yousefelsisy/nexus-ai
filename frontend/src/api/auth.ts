@@ -37,7 +37,7 @@ export async function login(email: string, password: string): Promise<AuthRespon
 
   if (!response.ok) {
     const error = await response.json()
-    throw new Error(error.detail || 'Login failed')
+    throw new Error(error?.error?.message || error.detail || 'Login failed')
   }
 
   const data: AuthResponse = await response.json()
@@ -57,7 +57,7 @@ export async function register(email: string, password: string): Promise<AuthRes
 
   if (!response.ok) {
     const error = await response.json()
-    throw new Error(error.detail || 'Registration failed')
+    throw new Error(error?.error?.message || error.detail || 'Registration failed')
   }
 
   const data: AuthResponse = await response.json()

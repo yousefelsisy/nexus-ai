@@ -266,6 +266,10 @@ async def delete_skill(skill_id: str, company_id: str = Query(...), user: User =
             (await session.execute(select(EmployeeSkill).where(EmployeeSkill.skill_id == skill_id))).scalars().all()
         ):
             await session.delete(es)
+        for usage in (
+            (await session.execute(select(SkillUsage).where(SkillUsage.skill_id == skill_id))).scalars().all()
+        ):
+            await session.delete(usage)
         await session.delete(s)
         await session.commit()
         return {"message": "deleted"}

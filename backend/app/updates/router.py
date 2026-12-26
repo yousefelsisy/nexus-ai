@@ -84,6 +84,28 @@ async def make_backup(user: User = Depends(_admin)):
             "created_at": info["created_at"], "files": len(info["files"])}
 
 
+@router.get("/backups")
+async def list_backups(user: User = Depends(_admin)):
+    """Local backups on this device (they may contain the encrypted
+    secret store, so they are listed by name only, never downloaded)."""
+    return {"backups": service.list_local_backups()}
+
+
+@router.post("/restore-local")
+async def restore_local(body: dict, user: User = Depends(_admin)):
+    """Restore a local backup by name. Unlike upload import, this may
+    restore the encrypted secret store, because the file already sits
+    in this device's backups directory."""
+    try:
+        result = service.stage_local_restore(str(body.get("name") or ""))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"ok": True, "restart_required": True,
+            "version": result["manifest"].get("version"),
+            "created_at": result["manifest"].get("created_at"),
+            "pre_import_backup": result["pre_import_backup"]}
+
+
 @router.get("/export")
 async def export_backup(user: User = Depends(_admin)):
     fd, name = tempfile.mkstemp(suffix=".zip", prefix="nexus-export-")

@@ -51,6 +51,15 @@ class MemoryCreate(BaseModel):
             raise ValueError("Content cannot be empty")
         return v.strip()
 
+    @field_validator("source")
+    @classmethod
+    def validate_source(cls, v: str) -> str:
+        try:
+            MemorySource(v)
+        except ValueError:
+            raise ValueError(f"Invalid source: {v}") from None
+        return v
+
     @field_validator("scope")
     @classmethod
     def validate_scope(cls, v: str) -> str:
@@ -125,97 +134,70 @@ async def create_memory(
     memory_in: MemoryCreate,
     user: User = Depends(get_current_user),
 ):
-    """Create a new memory with access validation."""
-    # Validate scope-specific requirements and permissions
-    if memory_in.scope == MemoryScope.COMPANY.value:
-        if not memory_in.company_id:
-            raise HTTPException(400, "company_id required for company scope")
-        async with db.async_session_factory() as session:
+    """Create a new memory with access validation.
+
+    References are normalized to the scope: user-scope memories carry no
+    company/employee/task links, and employee/task-scope memories inherit
+    (and must match) their owner's company. Previously a caller could
+    plant cross-company links (e.g. employee scope in company A with
+    company_id of B), which later read/update checks keyed off.
+    """
+    async with db.async_session_factory() as session:
+        company_id = employee_id = task_id = None
+        if memory_in.scope == MemoryScope.USER.value:
+            pass  # private to the owner; drop any supplied links
+        elif memory_in.scope == MemoryScope.COMPANY.value:
+            if not memory_in.company_id:
+                raise HTTPException(400, "company_id required for company scope")
             await require_company_role(session, memory_in.company_id, user, CompanyRole.MEMBER)
-            memory = await MemoryService.create_memory(
-                session,
-                owner_user_id=user.id,
-                title=memory_in.title,
-                content=memory_in.content,
-                scope=memory_in.scope,
-                company_id=memory_in.company_id,
-                employee_id=memory_in.employee_id,
-                task_id=memory_in.task_id,
-                pinned=memory_in.pinned,
-                expires_at=memory_in.expires_at,
-                source=memory_in.source,
-            )
-            await session.commit()
-            await session.refresh(memory)
-    elif memory_in.scope == MemoryScope.EMPLOYEE.value:
-        if not memory_in.employee_id:
-            raise HTTPException(400, "employee_id required for employee scope")
-        async with db.async_session_factory() as session:
-            # Get employee's company
-            stmt = select(Employee).where(Employee.id == memory_in.employee_id)
-            employee = (await session.execute(stmt)).scalar_one_or_none()
+            company_id = memory_in.company_id
+            employee_id, task_id = memory_in.employee_id, memory_in.task_id
+        elif memory_in.scope == MemoryScope.EMPLOYEE.value:
+            if not memory_in.employee_id:
+                raise HTTPException(400, "employee_id required for employee scope")
+            employee = await session.get(Employee, memory_in.employee_id)
             if not employee:
                 raise HTTPException(404, "Employee not found")
-            await require_company_role(session, employee.company_id, user, CompanyRole.MEMBER)
-            memory = await MemoryService.create_memory(
-                session,
-                owner_user_id=user.id,
-                title=memory_in.title,
-                content=memory_in.content,
-                scope=memory_in.scope,
-                company_id=memory_in.company_id,
-                employee_id=memory_in.employee_id,
-                task_id=memory_in.task_id,
-                pinned=memory_in.pinned,
-                expires_at=memory_in.expires_at,
-                source=memory_in.source,
-            )
-            await session.commit()
-            await session.refresh(memory)
-    elif memory_in.scope == MemoryScope.TASK.value:
-        if not memory_in.task_id:
-            raise HTTPException(400, "task_id required for task scope")
-        async with db.async_session_factory() as session:
-            # Get task's company
-            stmt = select(Task).where(Task.id == memory_in.task_id)
-            task = (await session.execute(stmt)).scalar_one_or_none()
+            try:
+                await require_company_role(session, employee.company_id, user, CompanyRole.MEMBER)
+            except Exception:
+                raise HTTPException(404, "Employee not found") from None
+            company_id, employee_id, task_id = employee.company_id, employee.id, memory_in.task_id
+        elif memory_in.scope == MemoryScope.TASK.value:
+            if not memory_in.task_id:
+                raise HTTPException(400, "task_id required for task scope")
+            task = await session.get(Task, memory_in.task_id)
             if not task:
                 raise HTTPException(404, "Task not found")
-            await require_company_role(session, task.company_id, user, CompanyRole.MEMBER)
-            memory = await MemoryService.create_memory(
-                session,
-                owner_user_id=user.id,
-                title=memory_in.title,
-                content=memory_in.content,
-                scope=memory_in.scope,
-                company_id=memory_in.company_id,
-                employee_id=memory_in.employee_id,
-                task_id=memory_in.task_id,
-                pinned=memory_in.pinned,
-                expires_at=memory_in.expires_at,
-                source=memory_in.source,
-            )
-            await session.commit()
-            await session.refresh(memory)
-    else:
-        # USER scope - no company membership required
-        async with db.async_session_factory() as session:
-            memory = await MemoryService.create_memory(
-                session,
-                owner_user_id=user.id,
-                title=memory_in.title,
-                content=memory_in.content,
-                scope=memory_in.scope,
-                company_id=memory_in.company_id,
-                employee_id=memory_in.employee_id,
-                task_id=memory_in.task_id,
-                pinned=memory_in.pinned,
-                expires_at=memory_in.expires_at,
-                source=memory_in.source,
-            )
-            await session.commit()
-            await session.refresh(memory)
-
+            try:
+                await require_company_role(session, task.company_id, user, CompanyRole.MEMBER)
+            except Exception:
+                raise HTTPException(404, "Task not found") from None
+            company_id, employee_id, task_id = task.company_id, memory_in.employee_id, task.id
+        # Any secondary link must belong to the same company.
+        if employee_id and memory_in.scope != MemoryScope.EMPLOYEE.value:
+            emp = await session.get(Employee, employee_id)
+            if not emp or emp.company_id != company_id:
+                raise HTTPException(404, "Employee not found in this company")
+        if task_id and memory_in.scope != MemoryScope.TASK.value:
+            t = await session.get(Task, task_id)
+            if not t or t.company_id != company_id:
+                raise HTTPException(404, "Task not found in this company")
+        memory = await MemoryService.create_memory(
+            session,
+            owner_user_id=user.id,
+            title=memory_in.title,
+            content=memory_in.content,
+            scope=memory_in.scope,
+            company_id=company_id,
+            employee_id=employee_id,
+            task_id=task_id,
+            pinned=memory_in.pinned,
+            expires_at=memory_in.expires_at,
+            source=memory_in.source,
+        )
+        await session.commit()
+        await session.refresh(memory)
     logger.info("memory_created", memory_id=memory.id, user_id=user.id, scope=memory_in.scope)
     return MemoryPublic.model_validate(memory)
 

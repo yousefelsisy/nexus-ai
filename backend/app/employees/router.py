@@ -2,7 +2,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,12 +32,12 @@ router = APIRouter(prefix="/employees", tags=["employees"])
 class EmployeeCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str
-    role: str
+    name: str = Field(min_length=1, max_length=255)
+    role: str = Field(min_length=1, max_length=255)
     system_prompt: str | None = None
     provider_connection_id: str | None = None
     provider_model_id: str | None = None
-    per_task_cap_usd: float | None = None
+    per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # New fields
     department_id: str | None = None
     rank: str = EmployeeRank.MEMBER.value
@@ -91,12 +91,12 @@ class EmployeeCreate(BaseModel):
 class EmployeeUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str | None = None
-    role: str | None = None
+    name: str | None = Field(default=None, max_length=255)
+    role: str | None = Field(default=None, max_length=255)
     system_prompt: str | None = None
     provider_connection_id: str | None = None
     provider_model_id: str | None = None
-    per_task_cap_usd: float | None = None
+    per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     status: str | None = None
     # New fields
     department_id: str | None = None
@@ -512,10 +512,20 @@ async def delete_employee(
             raise NotFoundError("Employee not found")
 
         from sqlalchemy import delete
+        from sqlalchemy.exc import IntegrityError
+
+        from app.errors import ConflictError
 
         stmt = delete(Employee).where(Employee.id == employee_id)
-        await session.execute(stmt)
-        await session.commit()
+        try:
+            await session.execute(stmt)
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise ConflictError(
+                "Employee has tasks, chats or other history and cannot be deleted. "
+                "Set the employee status to inactive/archived instead."
+            ) from None
 
     logger.info("employee_deleted", employee_id=employee_id, user_id=user.id)
     return {"message": "Employee deleted"}

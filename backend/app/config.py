@@ -34,8 +34,14 @@ class Settings(BaseSettings):
     # Security
     Bcrypt_ROUNDS: int = 12
 
-    # Rate limiting
-    MAX_LOGIN_ATTEMPTS: int = 5
+    # Rate limiting: only FAILED attempts count, and a success clears
+    # the counter. Login failures are credential guesses, so the cap
+    # is tighter; register failures (closed registration / duplicate
+    # email) are usually the owner re-submitting on a fresh install,
+    # so that cap only bounds probing. Both are per source IP + email
+    # over LOCKOUT_DURATION_MINUTES.
+    MAX_LOGIN_ATTEMPTS: int = 10
+    MAX_REGISTER_ATTEMPTS: int = 20
     LOCKOUT_DURATION_MINUTES: int = 15
 
     # Registration: the FIRST account may always register (it becomes the
