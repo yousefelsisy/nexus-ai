@@ -12,6 +12,8 @@ class ApprovalStatus(str, Enum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    # Task cancelled/deleted before a decision: no longer waiting.
+    CANCELLED = "cancelled"
 
 
 class ApprovalType(str, Enum):

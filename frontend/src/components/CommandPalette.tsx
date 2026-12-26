@@ -3,7 +3,7 @@ import { listCompanies } from '../api/companies'
 import { listEmployees } from '../api/employees'
 import { listTasks } from '../api/tasks'
 import { listDepartments } from '../api/org'
-import { t } from '../i18n'
+import { t, tDynamic } from '../i18n'
 
 interface Item { kind: string; label: string; hint: string; view: string; companyId?: string }
 
@@ -18,22 +18,24 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
 
   useEffect(() => {
     if (!open) return
-    setQ(''); setSel(0)
+    let alive = true
+    setQ(''); setSel(0); setItems([])
     setTimeout(() => inputRef.current?.focus(), 30)
     const jobs: Promise<Item[]>[] = [
       listCompanies().then(cs => cs.map(c => ({ kind: t("شركة"), label: c.name, hint: c.description || '', view: 'dashboard', companyId: c.id }))).catch(() => []),
     ]
     if (companyId) {
       jobs.push(listEmployees(companyId).then(es => es.map(e => ({ kind: t("موظف"), label: e.name, hint: (e as any).role || '', view: 'employees' }))).catch(() => []))
-      jobs.push(listTasks(companyId).then(ts => ts.map(x => ({ kind: t("مهمة"), label: x.title, hint: x.status, view: 'tasks' }))).catch(() => []))
+      jobs.push(listTasks(companyId).then(ts => ts.map(x => ({ kind: t("مهمة"), label: x.title, hint: tDynamic(x.status), view: 'tasks' }))).catch(() => []))
       jobs.push(listDepartments(companyId).then(ds => ds.map(d => ({ kind: t("قسم"), label: d.name, hint: '', view: 'departments' }))).catch(() => []))
     }
-    Promise.all(jobs).then(r => setItems(r.flat()))
+    Promise.all(jobs).then(r => { if (alive) setItems(r.flat()) })
+    return () => { alive = false }
   }, [open, companyId])
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const pageNames: Record<string,string> = { dashboard: t("نظرة عامة"), companies: t("الشركات"), projects: t("المشاريع"), employees: t("الموظفون"), departments: t("الأقسام"), tasks: t("المهام"), boards: t("اللوحات"), approvals: t("الموافقات"), adminboard: t("لوحة الأدمن"), office: t("المكتب"), chat: t("المحادثات"), memory: t("الذاكرة"), skills: t("المهارات وMCP"), tools: t("الأدوات"), budgets: t("الميزانية"), team: t("الفريق"), providers: t("مزودو الخدمة") }
+    const pageNames: Record<string,string> = { dashboard: t("نظرة عامة"), companies: t("الشركات"), projects: t("المشاريع"), employees: t("الموظفون"), departments: t("الأقسام"), tasks: t("المهام"), boards: t("اللوحات"), approvals: t("الموافقات"), adminboard: t("لوحة الأدمن"), office: t("المكتب"), chat: t("المحادثات"), memory: t("الذاكرة"), skills: t("المهارات وMCP"), tools: t("الأدوات"), budgets: t("الميزانية"), team: t("الفريق"), providers: t("مزودو الخدمة"), features7: t("الاجتماعات والنمو"), pair: t("الشبكة المحلية"), updates: t("التحديثات والنسخ الاحتياطي") }
     const pages: Item[] = Object.entries(pageNames).map(([v, label]) => ({ kind: t("صفحة"), label, hint: v, view: v }))
     const all = [...items, ...pages]
     return (needle ? all.filter(i => (i.label + i.hint + i.kind).toLowerCase().includes(needle)) : all).slice(0, 12)

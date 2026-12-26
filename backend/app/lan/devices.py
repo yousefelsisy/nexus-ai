@@ -13,6 +13,7 @@ into each company the user owns (notifications are company-scoped in
 this codebase; a user with no company gets the log + the devices list,
 there is no instance-level notification channel to use).
 """
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -125,6 +126,13 @@ async def _notify_new_device(user: User, row: RefreshToken) -> None:
                         ),
                         related_type="refresh_token",
                         related_id=row.id,
+                        data=json.dumps({"device_id": row.id}),
+                        action=json.dumps({
+                            "type": "open_devices",
+                            "label": "Review devices",
+                            "route": "lan_devices",
+                            "params": {"company_id": company_id, "device_id": row.id},
+                        }),
                     )
                 )
             if company_ids:

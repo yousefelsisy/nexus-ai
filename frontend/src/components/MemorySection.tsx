@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { notify } from './Toasts'
+import { notify, undoableDelete } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
   MemoryPublic,
@@ -274,11 +274,21 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 </button>
                 <button
                   className="btn btn-danger"
-                  onClick={async () => {
-                    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
-                    await deleteMemory(m.id)
-      notify('success', t("تم حذف الذاكرة"))
-                    load()
+                  onClick={() => {
+                    const index = memories.findIndex(x => x.id === m.id)
+                    setMemories(prev => prev.filter(x => x.id !== m.id))
+                    undoableDelete({
+                      message: t("حُذفت الذاكرة «{0}».", { 0: m.title }),
+                      commit: async () => { await deleteMemory(m.id); notify('success', t("تم حذف الذاكرة")) },
+                      // Re-insert only this memory at its old spot;
+                      // a snapshot restore would wipe intervening edits.
+                      onRestore: () => setMemories(prev => {
+                        if (prev.some(x => x.id === m.id)) return prev
+                        const next = [...prev]
+                        next.splice(Math.min(Math.max(index, 0), next.length), 0, m)
+                        return next
+                      }),
+                    })
                   }}
                 >
                   {t("حذف")}

@@ -26,6 +26,12 @@ const Features7Section = lazy(() => import('./components/Features7Section').then
 const ProjectsSection = lazy(() => import('./components/ProjectsSection').then(m => ({ default: m.ProjectsSection })))
 const UpdatesSection = lazy(() => import('./components/UpdatesSection').then(m => ({ default: m.UpdatesSection })))
 import { CommandPalette } from './components/CommandPalette'
+import { CustomizePanel, InteractiveTour, ShortcutsHelp } from './components/UxChrome'
+import { DailyReportPrompt } from './components/UxPanels'
+import { ADVANCED_ONLY_VIEWS, ESSENTIAL_NAV, applyOrder, useUiPrefs } from './shared/uxPrefs'
+import { requestNewTask } from './shared/newTask'
+import { startCompanySync, notificationActionLabel, notificationTitle, notificationView, stashNotificationFocus, type ActionableNotification } from './api/ux'
+import { notifyAction } from './components/Toasts'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
 import { ThemeToggle } from './components/ThemeToggle'
@@ -265,6 +271,10 @@ function App() {
   const [myRole, setMyRole] = useState('viewer')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [customizeOpen, setCustomizeOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
+  const [prefs, setPrefs] = useUiPrefs(user?.id)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [wizardInitialStep, setWizardInitialStep] = useState<number | undefined>(undefined)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('collapsedNavGroups') || '{}') } catch { return {} } })
@@ -351,6 +361,34 @@ function App() {
     return () => clearInterval(interval)
   }, [user])
 
+  // Device sync (feature 14): one SSE subscription per selected
+  // company (polling fallback inside startCompanySync). Pages are
+  // broadcast to the work-status strip / notifications center; a
+  // genuinely new notification also gets an actionable toast.
+  const syncCompanyId = selectedCompany || (() => {
+    try { return JSON.parse(localStorage.getItem('selectedCompany') || 'null') } catch { return null }
+  })()
+  useEffect(() => {
+    if (!user || !syncCompanyId) return
+    const seen = new Set<string>()
+    const stop = startCompanySync(syncCompanyId, user.id, ({ page, snapshot }) => {
+      for (const event of page.events) {
+        if (event.type !== 'notification.created') continue
+        if (snapshot || seen.has(event.entity_id)) { seen.add(event.entity_id); continue }
+        seen.add(event.entity_id)
+        const n = event.data as unknown as ActionableNotification
+        const view = notificationView(n)
+        if (view) {
+          notifyAction(notificationTitle(n), notificationActionLabel(n), () => {
+            stashNotificationFocus(n)
+            setView(view as View)
+          }, 'info', 10000)
+        }
+      }
+    })
+    return stop
+  }, [user, syncCompanyId])
+
   useEffect(() => {
     if (!user) return
     // Check GitHub releases once on open; silent when up to date/offline.
@@ -369,19 +407,54 @@ function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o) }
-      if (e.altKey && /^[1-9]$/.test(e.key)) {
-        const flat = NAV_GROUPS.flatMap(g => g.items)
-        const item = flat[Number(e.key) - 1]
-        // Company-only sections must not open to a blank page when no
-        // company is selected yet (same rule as the disabled nav buttons).
+      const target = e.target as HTMLElement | null
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      // While any overlay is open, navigation shortcuts must not act
+      // on the page behind it (and '?' must not stack a second modal).
+      const overlayOpen = paletteOpen || customizeOpen || shortcutsOpen || tourOpen || wizardOpen
+        || !!document.querySelector('.modal-overlay, .drawer-overlay')
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (!overlayOpen || paletteOpen) { e.preventDefault(); setPaletteOpen(o => !o) }
+        return
+      }
+      if (typing || overlayOpen) return
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setShortcutsOpen(o => !o); return }
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const hasCompany = !!localStorage.getItem('selectedCompany')
-        if (item && (!item.requiresCompany || hasCompany)) setView(item.id)
+        const go = (v: View, needsCompany = true) => {
+          if (!needsCompany || hasCompany) { e.preventDefault(); setView(v) }
+        }
+        switch (e.key.toLowerCase()) {
+          case 'n':
+            // Only stash the intent when the form can actually open;
+            // otherwise it would pop up unexpectedly much later.
+            if (hasCompany) { go('tasks'); requestNewTask() }
+            break
+          case 'd': go('dashboard'); break
+          case 't': go('tasks'); break
+          case 'a': go('approvals'); break
+          case 'c': go('chat'); break
+          case 'o': go('office'); break
+        }
+        if (/^[1-9]$/.test(e.key)) {
+          // Numbers follow the sidebar as the user actually sees it:
+          // their order, their hidden items, simple-mode filtering.
+          const visible = NAV_GROUPS.flatMap(group => applyOrder(
+            group.items.filter(item =>
+              (ESSENTIAL_NAV.includes(item.id) || !prefs.hiddenNav.includes(item.id)) &&
+              (prefs.mode !== 'simple' || !ADVANCED_ONLY_VIEWS.includes(item.id))),
+            prefs.sidebarOrder,
+          ))
+          const item = visible[Number(e.key) - 1]
+          // Company-only sections must not open to a blank page when no
+          // company is selected yet (same rule as the disabled nav buttons).
+          if (item && (!item.requiresCompany || hasCompany)) { e.preventDefault(); setView(item.id) }
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [prefs, paletteOpen, customizeOpen, shortcutsOpen, tourOpen, wizardOpen])
 
   const checkAuth = async () => {
     try {
@@ -422,7 +495,13 @@ function App() {
   const handleLogout = () => {
     logout()
     setUser(null)
+    // Close every overlay so the next account does not inherit an
+    // open tour/customize/palette from the previous one.
     setWizardOpen(false)
+    setCustomizeOpen(false)
+    setShortcutsOpen(false)
+    setTourOpen(false)
+    setPaletteOpen(false)
     setView('login')
   }
 
@@ -526,8 +605,16 @@ function App() {
           {!sidebarCollapsed && <kbd className="kbd">Ctrl K</kbd>}
         </button>
         <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
-        <nav className="nav_tabs" aria-label={t("أقسام التطبيق")}>
-          {NAV_GROUPS.map((group, groupIndex) => (
+        <nav className="nav_tabs" data-tour="nav" aria-label={t("أقسام التطبيق")}>
+          {NAV_GROUPS.map((group, groupIndex) => {
+            const visibleItems = applyOrder(
+              group.items.filter(item =>
+                (ESSENTIAL_NAV.includes(item.id) || !prefs.hiddenNav.includes(item.id)) &&
+                (prefs.mode !== 'simple' || !ADVANCED_ONLY_VIEWS.includes(item.id))),
+              prefs.sidebarOrder,
+            )
+            if (visibleItems.length === 0) return null
+            return (
             <div key={group.label} className={`nav-group ${collapsedGroups[group.label] && !sidebarCollapsed ? 'collapsed' : ''}`}>
               {!sidebarCollapsed && (
                 <button type="button" className="nav-group-label nav-group-header" aria-expanded={!collapsedGroups[group.label]}
@@ -537,7 +624,7 @@ function App() {
                 </button>
               )}
               <div className="nav-group-items">
-              {group.items.map(item => {
+              {visibleItems.map(item => {
                 const isActive = view === item.id
                 const isDisabled = item.requiresCompany && !currentCompanyId
                 const showBadge = item.badge || (item.id === 'adminboard' && adminCount > 0)
@@ -565,7 +652,8 @@ function App() {
               })}
               </div>
             </div>
-          ))}
+            )
+          })}
         </nav>
 
         <div className="sidebar-tools"><ThemeToggle /><LanguageSwitcher collapsed={sidebarCollapsed} /></div>
@@ -581,6 +669,35 @@ function App() {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
           </span>
           {!sidebarCollapsed && <span className="nav_label">{t("البدء")}</span>}
+        </button>
+
+        <button type="button" className="nav_button" data-tour="tour"
+          onClick={() => setTourOpen(true)}
+          title={sidebarCollapsed ? t("جولة تعريفية") : undefined}
+          aria-label={t("جولة تعريفية")}>
+          <span className="nav_icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+          </span>
+          {!sidebarCollapsed && <span className="nav_label">{t("جولة تعريفية")}</span>}
+        </button>
+        <button type="button" className="nav_button" data-tour="customize"
+          onClick={() => setCustomizeOpen(true)}
+          title={sidebarCollapsed ? t("تخصيص الواجهة") : undefined}
+          aria-label={t("تخصيص الواجهة")}>
+          <span className="nav_icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>
+          </span>
+          {!sidebarCollapsed && <span className="nav_label">{t("تخصيص الواجهة")}</span>}
+        </button>
+        <button type="button" className="nav_button"
+          onClick={() => setShortcutsOpen(true)}
+          title={sidebarCollapsed ? t("اختصارات لوحة المفاتيح") : undefined}
+          aria-label={t("اختصارات لوحة المفاتيح")}>
+          <span className="nav_icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>
+          </span>
+          {!sidebarCollapsed && <span className="nav_label">{t("اختصارات لوحة المفاتيح")}</span>}
+          {!sidebarCollapsed && <kbd className="kbd">?</kbd>}
         </button>
 
         <button
@@ -637,6 +754,9 @@ function App() {
         {currentCompanyId && view !== 'office' && (
           <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
         )}
+        {currentCompanyId && (
+          <DailyReportPrompt companyId={currentCompanyId} userId={user?.id} />
+        )}
 
         {!currentCompanyId && NAV_GROUPS.flatMap(g => g.items).some(i => i.id === view && i.requiresCompany) && (
           <div className="section"><div className="empty-state">
@@ -646,11 +766,11 @@ function App() {
         )}
 
         {view === 'dashboard' && currentCompanyId && (
-          <div className="section"><DashboardSection companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} /></div>
+          <div className="section"><DashboardSection companyId={currentCompanyId} userId={user?.id} onNavigate={(v) => setView(v as View)} /></div>
         )}
         {view === 'companies' && (
           <div className="section">
-            <CompaniesSection onSelect={handleCompanySelect} />
+            <CompaniesSection onSelect={handleCompanySelect} userId={user?.id} />
           </div>
         )}
 
@@ -671,7 +791,7 @@ function App() {
 
         {view === 'tasks' && currentCompanyId && (
           <div className="section">
-            <TasksSection companyId={currentCompanyId} />
+            <TasksSection companyId={currentCompanyId} userId={user?.id} />
           </div>
         )}
 
@@ -746,6 +866,37 @@ function App() {
       <footer className="app-footer">
         <p>{t("نيكسوس آي يعمل على جهازك. بياناتك تبقى عندك.")}</p>
       </footer>
+      {customizeOpen && (
+        <CustomizePanel
+          prefs={prefs}
+          onChange={setPrefs}
+          navItems={NAV_GROUPS.flatMap(g => g.items).map(i => ({ id: i.id, label: t(i.label) }))}
+          navGroups={NAV_GROUPS.map(g => ({
+            label: t(g.label),
+            items: g.items.map(i => ({ id: i.id, label: t(i.label) })),
+          }))}
+          cards={[
+            { id: 'employees', label: t("الموظفون") },
+            { id: 'running', label: t("مهام جارية") },
+            { id: 'completed', label: t("مهام مكتملة") },
+            { id: 'approvals', label: t("موافقات معلقة") },
+            { id: 'admin', label: t("يحتاج ردك") },
+            { id: 'spent', label: t("المنفق هذا الشهر") },
+          ]}
+          onClose={() => setCustomizeOpen(false)}
+        />
+      )}
+      {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
+      {tourOpen && (
+        <InteractiveTour
+          userId={user?.id}
+          onNavigate={(v) => {
+            const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
+            if (item && (!item.requiresCompany || currentCompanyId)) setView(v as View)
+          }}
+          onClose={() => setTourOpen(false)}
+        />
+      )}
       {wizardOpen && (
         <GettingStartedWizard
           userId={user?.id}

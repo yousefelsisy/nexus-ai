@@ -2504,3 +2504,127 @@ html[dir="rtl"] .language-dropdown{left:auto;right:auto}
   .wizard-footer .btn { flex: 1 1 auto; justify-content: center; min-height: 48px; }
   .wizard-step-chip { min-height: 40px; }
 }
+
+/* ============================================================
+   UX bundle (features 3-15): actionable notifications, live
+   work status, undo toasts, drafts, tour, shortcuts, simple
+   mode, daily report, plan preview, usage, customization.
+   Generous spacing, theme variables only, responsive.
+   ============================================================ */
+.ux-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.ux-note{color:var(--color-text-secondary);font-size:.88rem;line-height:1.7;margin-top:14px}
+.ux-modal{background:var(--color-bg-primary);color:var(--color-text-primary);border:1px solid var(--color-border);border-radius:18px;box-shadow:0 24px 60px -20px rgba(11,20,32,.45);width:min(760px,100%);max-height:88vh;overflow:auto;padding:26px 28px}
+.ux-modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.ux-modal-head h3{margin:0}
+.ux-modal h4{margin:22px 0 10px}
+.ux-stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px;margin:16px 0}
+.ux-stat{background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.ux-stat-value{font-size:1.35rem;font-weight:700;overflow-wrap:anywhere}
+.ux-stat-label{color:var(--color-text-secondary);font-size:.85rem;line-height:1.5}
+.ux-table-wrap{overflow-x:auto;border:1px solid var(--color-border);border-radius:14px}
+.ux-table{width:100%;border-collapse:collapse;font-size:.92rem}
+.ux-table th,.ux-table td{padding:11px 14px;text-align:start;border-bottom:1px solid var(--color-border);vertical-align:top}
+.ux-table th{color:var(--color-text-secondary);font-weight:600;background:var(--color-bg-secondary)}
+.ux-table tr:last-child td{border-bottom:0}
+.ux-panel{padding:22px 24px;margin-top:24px}
+.ux-panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.ux-panel-head h3{margin:0}
+.ux-panel-head select{padding:9px 14px;border-radius:999px;border:1px solid var(--color-border);background:var(--color-bg-primary);color:var(--color-text-primary);font:inherit}
+.ux-report-prompt{padding:18px 22px;margin-bottom:24px;display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ux-report-prompt .ux-actions{margin-top:0}
+.ux-report-prompt p{margin-top:6px}
+.ux-plan{margin-top:18px}
+.ux-plan-steps{list-style:none;display:grid;gap:14px;margin:16px 0;padding:0}
+.ux-plan-step{border:1px solid var(--color-border);border-radius:14px;padding:16px 18px;background:var(--color-bg-secondary)}
+.ux-plan-step-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ux-plan-step p{margin-top:8px;line-height:1.7}
+.ux-warnings{margin:10px 0 0;padding-inline-start:20px;line-height:1.8;color:var(--color-text-secondary)}
+.ux-approval-note{border:1px solid var(--color-warning);border-radius:14px;padding:16px 18px;margin-top:16px;background:var(--color-bg-secondary)}
+.ux-draft-note{display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--color-text-secondary);font-size:.9rem;margin:14px 0;line-height:1.6}
+.ux-focused{outline:2px solid var(--amber);outline-offset:2px}
+.ux-shortcut-hint{display:flex;gap:8px;align-items:center;margin:8px 0 16px}
+
+/* Actionable notifications */
+.notif-panel-wide{width:min(420px,92vw);max-height:min(78vh,720px);overflow:auto}
+.notif-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.notif-head h4{margin:0}
+.notif-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.notif-item{border:1px solid var(--color-border);border-radius:14px;padding:14px 16px;background:var(--color-bg-secondary)}
+.notif-item.unread{border-inline-start:4px solid var(--amber)}
+.notif-what{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap}
+.notif-what time{margin-inline-start:auto;color:var(--color-text-secondary);font-size:.78rem}
+.notif-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--amber);align-self:center}
+.notif-body{margin-top:8px;line-height:1.65;color:var(--color-text-secondary);overflow-wrap:anywhere}
+.notif-needed{margin-top:8px;line-height:1.65;font-weight:600}
+.notif-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+
+/* Live sync indicator in the work-status strip */
+.presence-summary.sync-live .presence-dot{background:var(--color-success);animation:pulse 1.6s ease-in-out infinite}
+.presence-summary.sync-polling .presence-dot{background:var(--color-warning)}
+.presence-summary.sync-offline .presence-dot{background:var(--color-error)}
+.presence-summary{display:inline-flex;gap:7px;align-items:center}
+
+/* Undo / action toasts */
+.toast-message{flex:1;line-height:1.55}
+.toast-action{background:var(--amber);color:#16202e;border:0;border-radius:9px;padding:7px 14px;font:inherit;font-weight:700;cursor:pointer;flex:none}
+.toast-action:hover{filter:brightness(1.08)}
+
+/* Simple mode: advanced-only controls disappear (nav filtered in JS) */
+html[data-ui-mode="simple"] .advanced-only{display:none !important}
+
+/* Customize panel */
+.ux-custom-group{margin-top:24px}
+.ux-custom-group h4{margin:0 0 12px}
+.ux-segmented{display:inline-flex;border:1px solid var(--color-border);border-radius:999px;overflow:hidden}
+.ux-segmented button{border:0;background:var(--color-bg-secondary);color:var(--color-text-primary);padding:10px 22px;font:inherit;font-weight:600;cursor:pointer}
+.ux-segmented button.active{background:var(--amber);color:#16202e}
+.ux-swatches{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.ux-swatch{width:38px;height:38px;border-radius:50%;border:2px solid var(--color-border);cursor:pointer;padding:0}
+.ux-swatch[aria-pressed="true"]{outline:3px solid var(--color-text-primary);outline-offset:2px}
+.ux-color-input{display:inline-flex;gap:9px;align-items:center;color:var(--color-text-secondary);font-size:.9rem}
+.ux-color-input input{width:44px;height:38px;border:1px solid var(--color-border);border-radius:10px;background:none;padding:2px;cursor:pointer}
+.ux-font-row{display:flex;gap:14px;align-items:center}
+.ux-font-row input[type="range"]{flex:1;accent-color:var(--amber)}
+.ux-order-list{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.ux-order-list li{display:flex;gap:12px;align-items:center;justify-content:space-between;border:1px solid var(--color-border);border-radius:12px;padding:9px 14px;background:var(--color-bg-secondary)}
+.ux-order-list li.is-hidden{opacity:.55}
+.ux-order-label{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.ux-order-controls{display:flex;gap:8px;flex:none}
+
+/* Interactive tour */
+.tour-card{position:fixed;bottom:22px;inset-inline-end:22px;z-index:260;width:min(400px,calc(100vw - 32px));background:var(--color-bg-primary);color:var(--color-text-primary);border:1px solid var(--color-border);border-radius:18px;box-shadow:0 24px 60px -18px rgba(11,20,32,.5);padding:22px 24px;animation:paletteIn .18s ease}
+.tour-card h3{margin:6px 0 10px}
+.tour-card p{line-height:1.75;color:var(--color-text-secondary)}
+.tour-progress{font-size:.82rem;font-weight:700;color:var(--amber-dark,#b97a1a)}
+.tour-highlight{outline:3px solid var(--amber) !important;outline-offset:3px;border-radius:14px}
+:root[data-theme="dark"] .tour-progress{color:var(--amber)}
+
+@media (max-width:720px){
+  .ux-modal{padding:20px 16px;max-height:92vh}
+  .ux-stat-grid{grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px}
+  .ux-report-prompt{flex-direction:column;align-items:stretch}
+  .ux-report-prompt .ux-actions .btn{flex:1}
+  .tour-card{bottom:12px;inset-inline:12px;width:auto;max-height:calc(100dvh - 24px);overflow-y:auto}
+  .notif-panel-wide{position:fixed;top:12px;inset-inline:12px;width:auto;max-height:86vh}
+  .ux-order-list li{flex-wrap:wrap}
+}
+@media (prefers-reduced-motion:reduce){
+  .tour-card{animation:none}
+  .presence-summary.sync-live .presence-dot{animation:none}
+}
+
+/* Long nav labels wrap instead of truncating (e.g. Keyboard shortcuts) */
+.nav_label{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;text-align:start}
+.ux-panel-head select{max-width:280px}
+
+/* Mobile: sidebar tool buttons (tour/customize/shortcuts) wrap cleanly */
+@media (max-width:860px){
+  .sidebar-tools{grid-column:1/-1;flex-wrap:wrap}
+  .app-header > .nav_button{width:100%;justify-content:flex-start}
+  .nav_logout{width:100%}
+}
+
+/* Notification panel head buttons keep natural width (panel .btn rule
+   stretches action buttons, which made the close X full-width). */
+.notif-head .btn{width:auto;flex:none}
+.notif-head h4{flex:1;min-width:0}

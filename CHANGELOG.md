@@ -3,6 +3,49 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.9.0] - 2026-12-26
+
+User-experience bundle: actionable notifications, live work status,
+undo, autosave drafts, an interactive tour, keyboard shortcuts,
+simple/advanced modes, a daily report prompt on open, plan preview
+with token accounting, device sync, and UI customization. README
+screenshots refreshed with clean English-default captures.
+
+### Added
+- Actionable notifications: what happened, what is needed, and a
+  direct action button opening the relevant screen highlighted.
+- Live work-status strip: waiting-on-you first, working employees,
+  active tasks, unread notifications, Live/Periodic/Offline state.
+- Undo for board cards, memory, projects, budget and project-status
+  edits where a safe restore path exists.
+- Autosave drafts for task creation, chat composer and company
+  creation, restored after reopening.
+- Six-step interactive tour through the real app, reopenable from
+  the sidebar; keyboard shortcuts with a `?` help overlay.
+- Simple/advanced modes; simple hides advanced navigation while
+  pages stay reachable through search and shortcuts.
+- Daily report on open: once per local day the app asks whether to
+  view last day's report, with completed/failed/pending counts.
+- Plan preview before creating/running tasks: steps, estimated
+  input/output/total tokens, estimated cost when pricing is known,
+  blockers and approval reasons. Usage panel totals by AI model and
+  employee; provider remaining quota shows Unknown where the
+  provider does not expose it — no figures are invented.
+- Device sync over SSE with polling fallback for work status,
+  notifications and approvals across LAN devices.
+- UI customization: sidebar and dashboard-card order/visibility,
+  accent color, font size and mode, persisted per user on device.
+
+### Fixed
+- Pre-release sweep of the new UX features and backend: draft
+  leakage/loss across users, companies and threads; undo no longer
+  clobbers newer work; shortcuts guarded while typing or behind
+  modals; stale company data cleared on switch; notifications
+  localized and task failures now notify; sync delivers deletions
+  (tombstones) and SSE revalidates its token; usage/token math
+  hardened against stale, negative or absurd values; membership
+  checked before validation so non-members always get 404.
+
 ## [0.8.0] - 2026-12-26
 
 In-app LAN server so any device on the local network can open and

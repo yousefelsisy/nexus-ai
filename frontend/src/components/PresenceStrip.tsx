@@ -1,13 +1,19 @@
-import { useEffect, useState } from 'react'
-import { getOfficePresence, type PresenceItem } from '../api/office'
-import { t } from '../i18n'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PresenceItem } from '../api/office'
+import {
+  getSyncStatus, getWorkStatus, SYNC_EVENT, SYNC_STATUS_EVENT,
+  type SyncStatus, type WorkStatusSummary,
+} from '../api/ux'
+import { t, formatNumber } from '../i18n'
 
 /**
- * Always-on team presence (Gather-style mini roster, honest AI states).
- * Data comes from the existing office presence endpoint — the same real
- * task/approval-derived state the 2D office renders. No new API.
- * "Waiting on you" employees are pinned first; clicking a chip jumps to
- * the page where that state is acted on.
+ * Live work-status strip (feature 4): who is working on what, what is
+ * waiting on you, active tasks and unread notifications, from
+ * GET /companies/{id}/work-status (same presence derivation as the
+ * office). Refresh is driven by the device-sync stream (feature 14);
+ * polling every 5s is only the fallback while the stream is down.
+ * "Waiting on you" employees are pinned first; clicking a chip jumps
+ * to the page where that state is acted on.
  */
 const ORDER: Record<PresenceItem['status'], number> = {
   waiting_approval: 0,
@@ -35,27 +41,60 @@ function targetView(status: PresenceItem['status']): string {
 
 export function PresenceStrip({ companyId, onNavigate }: { companyId: string; onNavigate: (v: string) => void }) {
   const [people, setPeople] = useState<PresenceItem[] | null>(null)
-  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null)
+  const [summary, setSummary] = useState<WorkStatusSummary | null>(null)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus(companyId))
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('presenceStripCollapsed') === '1' } catch { return false }
   })
+  const syncRef = useRef<SyncStatus>(getSyncStatus(companyId))
+  const seqRef = useRef(0)
+
+  const load = useCallback(() => {
+    const seq = ++seqRef.current
+    getWorkStatus(companyId)
+      .then(r => {
+        if (seqRef.current !== seq) return
+        setPeople(r.employees); setSummary(r.summary)
+      })
+      .catch(() => { if (seqRef.current === seq) setPeople(prev => prev ?? []) })
+  }, [companyId])
 
   useEffect(() => {
-    let alive = true
-    const load = () => getOfficePresence(companyId)
-      .then(r => { if (alive) { setPeople(r.employees); setPendingApprovals(r.summary?.pending_approvals ?? null) } })
-      .catch(() => { if (alive) setPeople(prev => prev ?? []) })
+    // Company switch: never keep showing the previous company's
+    // people/counts (or its sync state) while the new one loads.
+    seqRef.current += 1
+    setPeople(null)
+    setSummary(null)
+    const status = getSyncStatus(companyId)
+    syncRef.current = status
+    setSyncStatus(status)
     load()
-    const i = setInterval(load, 5000)
-    return () => { alive = false; clearInterval(i) }
-  }, [companyId])
+    const onSync = (e: Event) => {
+      if ((e as CustomEvent).detail?.companyId === companyId) load()
+    }
+    const onStatus = (e: Event) => {
+      const d = (e as CustomEvent).detail
+      if (d?.companyId === companyId) { syncRef.current = d.status; setSyncStatus(d.status) }
+    }
+    window.addEventListener(SYNC_EVENT, onSync)
+    window.addEventListener(SYNC_STATUS_EVENT, onStatus)
+    // Fallback poll only while SSE is not live.
+    const i = setInterval(() => { if (syncRef.current !== 'live') load() }, 5000)
+    return () => {
+      window.removeEventListener(SYNC_EVENT, onSync)
+      window.removeEventListener(SYNC_STATUS_EVENT, onStatus)
+      clearInterval(i)
+    }
+  }, [companyId, load])
 
   if (!people) return null
   const sorted = [...people].sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name))
   // Same pending-approval count the dashboard card shows (backend summary),
   // not a locally derived employee count that could disagree with it.
-  const waiting = pendingApprovals ?? people.filter(p => p.status === 'waiting_approval').length
-  const working = people.filter(p => p.status === 'working').length
+  const waiting = summary?.pending_approvals ?? people.filter(p => p.status === 'waiting_approval').length
+  const working = summary?.working ?? people.filter(p => p.status === 'working').length
+  const activeTasks = summary?.active_tasks ?? 0
+  const unread = summary?.unread_notifications ?? 0
 
   const toggle = () => {
     const next = !collapsed
@@ -64,15 +103,30 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
   }
 
   return (
-    <section className="presence-strip" aria-label={t("حضور الفريق")}>
+    <section className="presence-strip" data-tour="presence" aria-label={t("حالة العمل المباشرة")}>
       <div className="presence-head">
-        <span className="presence-title">{t("حضور الفريق")}</span>
+        <span className="presence-title">{t("حالة العمل المباشرة")}</span>
         {waiting > 0 && (
           <button type="button" className="presence-summary presence-summary-waiting" onClick={() => onNavigate('approvals')}>
-            {t("ينتظر ردك")}: <bdi>{waiting}</bdi>
+            {t("ينتظر ردك")}: <bdi>{formatNumber(waiting)}</bdi>
           </button>
         )}
-        {working > 0 && <span className="presence-summary">{t("يعمل الآن")}: <bdi>{working}</bdi></span>}
+        {working > 0 && <span className="presence-summary">{t("يعمل الآن")}: <bdi>{formatNumber(working)}</bdi></span>}
+        {activeTasks > 0 && (
+          <button type="button" className="presence-summary" onClick={() => onNavigate('tasks')}>
+            {t("مهام جارية")}: <bdi>{formatNumber(activeTasks)}</bdi>
+          </button>
+        )}
+        {unread > 0 && (
+          <button type="button" className="presence-summary" onClick={() => onNavigate('adminboard')}>
+            {t("إشعارات غير مقروءة")}: <bdi>{formatNumber(unread)}</bdi>
+          </button>
+        )}
+        <span className={`presence-summary sync-${syncStatus}`} role="status"
+          title={syncStatus === 'live' ? t("مزامنة مباشرة بين أجهزتك") : t("المزامنة بالاستطلاع الدوري")}>
+          <span className="presence-dot" aria-hidden="true" />
+          {syncStatus === 'live' ? t("مباشر") : syncStatus === 'polling' ? t("مزامنة دورية") : t("غير متصل")}
+        </span>
         <button
           type="button"
           className="presence-toggle"

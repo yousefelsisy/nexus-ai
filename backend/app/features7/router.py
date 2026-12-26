@@ -82,6 +82,55 @@ async def _employees_in_company(session, company_id: str, employee_ids: list[str
     return employees
 
 
+def notification_action(
+    company_id: str,
+    kind: str,
+    related_type: str | None = None,
+    related_id: str | None = None,
+    data: dict | None = None,
+) -> dict | None:
+    """Primary in-app action for a notification, as a semantic route.
+
+    The backend deliberately returns {type,label,route,params} rather than
+    an SPA href: the frontend owns its URL layout and maps `route` to a
+    screen. Returns None when there is nothing meaningful to open.
+    """
+    data = data or {}
+    if related_type == "approval" and related_id:
+        return {
+            "type": "open_approval",
+            "label": "Review approval",
+            "route": "approvals",
+            "params": {
+                "company_id": company_id,
+                "approval_id": related_id,
+                "task_id": data.get("task_id"),
+            },
+        }
+    if related_type == "task" and related_id:
+        return {
+            "type": "open_task",
+            "label": "Open task",
+            "route": "tasks",
+            "params": {"company_id": company_id, "task_id": related_id},
+        }
+    if related_type == "refresh_token" or kind == "new_device":
+        return {
+            "type": "open_devices",
+            "label": "Review devices",
+            "route": "lan_devices",
+            "params": {"company_id": company_id, "device_id": related_id},
+        }
+    if kind == "test":
+        return {
+            "type": "open_notifications",
+            "label": "Open notifications",
+            "route": "notifications",
+            "params": {"company_id": company_id},
+        }
+    return None
+
+
 async def create_notification(
     session,
     *,
@@ -92,10 +141,23 @@ async def create_notification(
     body: str = "",
     related_type: str | None = None,
     related_id: str | None = None,
+    data: dict | None = None,
+    action: dict | None = None,
 ) -> Notification:
     """Add an in-app notification to the caller's session (no commit, no
     external send). Hooks in tasks/router.py call this inside their own
-    transaction so the notification lands atomically with the event."""
+    transaction so the notification lands atomically with the event.
+
+    `data` is the structured payload clients need to render/act without
+    parsing `body`; `action` defaults to the semantic route implied by
+    related_type/kind (see notification_action).
+    """
+    payload = dict(data or {})
+    if related_type and related_id:
+        payload.setdefault(f"{related_type}_id", related_id)
+    resolved_action = action if action is not None else notification_action(
+        company_id, kind, related_type, related_id, payload
+    )
     note = Notification(
         company_id=company_id,
         user_id=user_id,
@@ -104,6 +166,8 @@ async def create_notification(
         body=body,
         related_type=related_type,
         related_id=related_id,
+        data=json.dumps(payload, default=str),
+        action=json.dumps(resolved_action, default=str) if resolved_action else None,
     )
     session.add(note)
     return note
@@ -1221,7 +1285,14 @@ class SubscribeIn(BaseModel):
     keys: dict = Field(default_factory=dict)
 
 
-def _notification_public(n: Notification) -> dict:
+def notification_public(n: Notification) -> dict:
+    data = _loads(getattr(n, "data", None), {})
+    action = _loads(getattr(n, "action", None), {})
+    if not action:
+        # Rows created before data/action existed still get the action
+        # their related_type/kind implies, so old notifications stay
+        # actionable after upgrade.
+        action = notification_action(n.company_id, n.kind, n.related_type, n.related_id, data)
     return {
         "id": n.id,
         "company_id": n.company_id,
@@ -1232,8 +1303,15 @@ def _notification_public(n: Notification) -> dict:
         "is_read": n.is_read,
         "related_type": n.related_type,
         "related_id": n.related_id,
+        "data": data,
+        "action": action,
         "created_at": n.created_at,
+        "updated_at": getattr(n, "updated_at", None) or n.created_at,
     }
+
+
+# Back-compat alias (existing call sites in this module).
+_notification_public = notification_public
 
 
 @router.get("/companies/{company_id}/notifications")
@@ -1271,8 +1349,12 @@ async def mark_notification_read(
         note = await session.get(Notification, notification_id)
         if not note or note.company_id != company_id or note.user_id != user.id:
             raise NotFoundError("Notification not found")
-        note.is_read = True
-        await session.commit()
+        if not note.is_read:
+            # Idempotent: re-marking a read notification must not bump
+            # updated_at, or device sync redelivers it as a change.
+            note.is_read = True
+            note.updated_at = _now()
+            await session.commit()
         return _notification_public(note)
 
 
@@ -1295,6 +1377,7 @@ async def mark_all_notifications_read(company_id: str, user: User = Depends(get_
         )
         for note in rows:
             note.is_read = True
+            note.updated_at = _now()
         await session.commit()
         return {"marked_read": len(rows), "unread_count": 0}
 

@@ -59,6 +59,7 @@ from app.skills.router import router as skills_router
 from app.tasks import router as tasks_router
 from app.tools.router import router as tools_router
 from app.updates.router import router as updates_router
+from app.ux.router import router as ux_router
 from app.version import APP_VERSION
 
 logger = structlog.get_logger()
@@ -244,6 +245,7 @@ app.include_router(admin_board_router)
 app.include_router(projects_router)
 app.include_router(updates_router)
 app.include_router(lan_router)
+app.include_router(ux_router)
 
 
 @app.on_event("startup")

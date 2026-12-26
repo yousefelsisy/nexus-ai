@@ -35,6 +35,7 @@ from app.models.project import Project, ProjectStatus
 from app.models.proposal import Proposal, ProposalStatus
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
 from app.models.skill import EmployeeSkill, Skill, SkillSource, SkillUsage, SkillVettingStatus
+from app.models.sync_tombstone import SyncTombstone
 from app.models.task import Task, TaskStatus
 from app.models.tool_execution import ToolExecution
 from app.models.tool_grant import ToolGrant
@@ -82,6 +83,7 @@ __all__ = [
     "SkillSource",
     "SkillUsage",
     "SkillVettingStatus",
+    "SyncTombstone",
     "Task",
     "TaskStatus",
     "ToolExecution",

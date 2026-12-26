@@ -61,6 +61,73 @@ _task_semaphore = asyncio.Semaphore(max(1, _settings.TASK_CONCURRENCY))
 MAX_AGENT_ITERATIONS = 5
 
 
+def _now() -> datetime:
+    """Naive UTC, matching every stored timestamp in this codebase.
+
+    Aware datetimes in naive DateTime columns happen to round-trip on
+    SQLite but shift by the server offset on Postgres, which would
+    move tasks across daily-report/usage windows.
+    """
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+async def _cancel_pending_approvals(session, task_id: str) -> None:
+    """Resolve pending approvals for a task that will never run.
+
+    Without this, cancelling/deleting a waiting task leaves a pending
+    approval behind: work-status keeps reporting "waiting on you" for
+    a task that no longer exists, and the approval can still be
+    actioned. Status becomes "cancelled" (reviewed_at stamps the sync
+    event); it is neither an approval nor a rejection.
+    """
+    from sqlalchemy import update as _update
+
+    from app.models.approval_request import ApprovalStatus
+
+    await session.execute(
+        _update(ApprovalRequest)
+        .where(
+            ApprovalRequest.task_id == task_id,
+            ApprovalRequest.status == ApprovalStatus.PENDING.value,
+        )
+        .values(status=ApprovalStatus.CANCELLED.value, reviewed_at=_now())
+    )
+
+
+async def _notify_task_failed(session, task, company_id: str, user_id: str) -> None:
+    """Actionable failure notification, mirroring task_completed.
+
+    Only terminal failures notify (never per-retry), so background runs
+    (workday, approval resume) do not fail silently.
+    """
+    await create_notification(
+        session, company_id=company_id, user_id=user_id, kind="task_failed",
+        title="Task failed", body=f'Task "{task.title}" failed.',
+        related_type="task", related_id=task.id,
+        data={"task_title": task.title, "employee_id": task.employee_id,
+              "status": TaskStatus.FAILED.value,
+              "provider_model_id": task.provider_model_id,
+              "error": (task.error or "")[:500]},
+    )
+
+
+async def _fail_task_at_gate(session, task, company_id: str, user_id: str, error: str):
+    """Terminal pre-run failure: stamp, clear stale run provenance/
+    usage (this attempt never reached a provider), notify, commit."""
+    task.status = TaskStatus.FAILED.value
+    task.error = error
+    task.finished_at = _now()
+    task.prompt_tokens = None
+    task.completion_tokens = None
+    task.cost_usd = None
+    task.provider_connection_id = None
+    task.provider_model_id = None
+    session.add(task)
+    await _notify_task_failed(session, task, company_id, user_id)
+    await session.commit()
+    return TaskPublic.model_validate(task)
+
+
 class TaskCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -106,6 +173,8 @@ class TaskPublic(BaseModel):
     status: str
     result_text: str | None = None
     error: str | None = None
+    provider_connection_id: str | None = None
+    provider_model_id: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cost_usd: float | None = None
@@ -172,6 +241,7 @@ async def create_task(
         is_valid, error = validate_status_transition(TaskStatus.DRAFT.value, TaskStatus.QUEUED.value)
         if not is_valid:
             task.status = TaskStatus.CANCELLED.value
+            task.finished_at = _now()
             session.add(task)
             await session.commit()
             raise ConflictError(error)
@@ -261,6 +331,14 @@ async def update_task(
         if task_in.prompt is not None:
             task.prompt = task_in.prompt
         if task_in.status is not None:
+            if (
+                task_in.status == TaskStatus.CANCELLED.value
+                and task.status != TaskStatus.CANCELLED.value
+            ):
+                # Terminal transition: stamp it, or daily-report/usage
+                # (which window on finished_at) never see the cancel.
+                task.finished_at = _now()
+                await _cancel_pending_approvals(session, task.id)
             task.status = task_in.status
 
         session.add(task)
@@ -295,11 +373,32 @@ async def delete_task(
         from app.models.skill import SkillUsage
         from app.models.tool_execution import ToolExecution
 
+        await _cancel_pending_approvals(session, task_id)
         await session.execute(delete(BoardCard).where(BoardCard.task_id == task_id))
         for _model in (ApprovalRequest, Memory, ToolExecution, SkillUsage, VisualMemory):
             await session.execute(_update(_model).where(_model.task_id == task_id).values(task_id=None))
         stmt = delete(Task).where(Task.id == task_id)
         await session.execute(stmt)
+        # Device-sync tombstone, same transaction: incremental clients
+        # otherwise keep showing the deleted task forever. deleted_at
+        # is strictly after the task's last update so the deletion
+        # event sorts after (and is not cursor-filtered behind) the
+        # task's final task.updated event.
+        from datetime import timedelta as _timedelta
+
+        from app.models.sync_tombstone import SyncTombstone
+
+        deleted_at = _now()
+        if task.updated_at is not None and deleted_at <= task.updated_at:
+            deleted_at = task.updated_at + _timedelta(microseconds=1)
+        session.add(
+            SyncTombstone(
+                company_id=company_id,
+                entity_type="task",
+                entity_id=task_id,
+                deleted_at=deleted_at,
+            )
+        )
         await session.commit()
 
     logger.info("task_deleted", task_id=task_id, user_id=user.id)
@@ -472,39 +571,19 @@ async def run_task(
         # Get the employee
         employee = await get_employee_in_company(task.employee_id, company_id)
         if not employee:
-            task.status = TaskStatus.FAILED.value
-            task.error = "Employee not found"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, "Employee not found")
 
         if employee.status in ("inactive", "archived"):
-            task.status = TaskStatus.FAILED.value
-            task.error = "Employee is inactive"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, "Employee is inactive")
 
         if not employee.provider_connection_id or not employee.provider_model_id:
-            task.status = TaskStatus.FAILED.value
-            task.error = "Employee has no provider connection or model assigned"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, "Employee has no provider connection or model assigned")
 
         # Get the provider connection (execution uses employee's provider regardless of runner)
         prov_stmt = select(ProviderConnection).where(ProviderConnection.id == employee.provider_connection_id)
         provider = (await session.execute(prov_stmt)).scalar_one_or_none()
         if not provider:
-            task.status = TaskStatus.FAILED.value
-            task.error = "Provider connection not found"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, "Provider connection not found")
 
         # Manual approval gate
         if task.requires_approval and task.approved_at is None:
@@ -520,6 +599,8 @@ async def run_task(
                 session, company_id=company_id, user_id=user.id, kind="approval_requested",
                 title="Approval required", body=f"Task \"{task.title}\" is waiting for your approval.",
                 related_type="approval", related_id=approval.id,
+                data={"task_id": task.id, "task_title": task.title, "employee_id": employee.id,
+                      "approval_type": "manual"},
             )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
             task.approval_request_id = approval.id
@@ -553,12 +634,7 @@ async def run_task(
         )
 
         if not budget_result.allowed:
-            task.status = TaskStatus.FAILED.value
-            task.error = f"BudgetExceeded: {budget_result.reason}"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, f"BudgetExceeded: {budget_result.reason}")
 
         # Handle budget auto-pause (company budget exceeded)
         if budget_result.should_pause and task.approved_at is None:
@@ -575,6 +651,8 @@ async def run_task(
                 session, company_id=company_id, user_id=user.id, kind="approval_requested",
                 title="Approval required (budget)", body=f"Task \"{task.title}\" paused for budget review.",
                 related_type="approval", related_id=approval.id,
+                data={"task_id": task.id, "task_title": task.title, "employee_id": employee.id,
+                      "approval_type": "budget"},
             )
             task.status = TaskStatus.WAITING_FOR_APPROVAL.value
             task.approval_request_id = approval.id
@@ -588,12 +666,7 @@ async def run_task(
 
         # Check employee per-task cap
         if employee.per_task_cap_usd is not None and estimated_cost > employee.per_task_cap_usd:
-            task.status = TaskStatus.FAILED.value
-            task.error = f"BudgetExceeded: Estimated cost ${estimated_cost:.4f} exceeds employee cap ${employee.per_task_cap_usd:.4f}"
-            task.finished_at = datetime.now(UTC)
-            session.add(task)
-            await session.commit()
-            return TaskPublic.model_validate(task)
+            return await _fail_task_at_gate(session, task, company_id, user.id, f"BudgetExceeded: Estimated cost ${estimated_cost:.4f} exceeds employee cap ${employee.per_task_cap_usd:.4f}")
 
         # Extract all needed data before session closes
         provider_secret_ref = provider.secret_ref
@@ -619,7 +692,29 @@ async def run_task(
                 Task.id == task_id,
                 Task.status.in_([TaskStatus.QUEUED.value, TaskStatus.WAITING_FOR_INPUT.value]),
             )
-            .values(status=TaskStatus.RUNNING.value, started_at=datetime.now(UTC))
+            .values(
+                status=TaskStatus.RUNNING.value,
+                started_at=_now(),
+                # A re-run must not carry the previous run's tokens,
+                # cost or finished_at: they would be re-attributed to
+                # the new model stamp and re-counted in usage/daily
+                # windows while this run is still going (or if it
+                # fails). Provenance below describes THIS run only.
+                finished_at=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                cost_usd=None,
+                provider_connection_id=employee.provider_connection_id,
+                provider_model_id=model_id,
+                # Only store a server estimate when pricing is actually
+                # known; an unknown model must not read as a $0 estimate.
+                estimated_cost_usd=(
+                    estimated_cost
+                    if CostCalculator.has_known_pricing(model_id)
+                    else task.estimated_cost_usd
+                ),
+                cost_estimated=CostCalculator.has_known_pricing(model_id),
+            )
         )
         await session.commit()
         if _claim.rowcount != 1:
@@ -737,15 +832,26 @@ async def run_task(
                             model=model_id,
                         )
 
-                    # Extract usage tokens (provider payload is untrusted)
+                    # Extract usage tokens (provider payload is untrusted):
+                    # accept integral floats (some providers emit 10.0),
+                    # ignore bools/strings/negatives, and clamp absurd
+                    # values so a hostile/buggy provider cannot overflow
+                    # the token columns or fabricate a giant cost.
                     if isinstance(completion.usage, dict):
                         for _k in ("prompt_tokens", "completion_tokens"):
                             _v = completion.usage.get(_k, 0)
-                            if isinstance(_v, int) and _v > 0:
-                                if _k == "prompt_tokens":
-                                    total_prompt_tokens += _v
-                                else:
-                                    total_completion_tokens += _v
+                            if isinstance(_v, bool) or not isinstance(_v, (int, float)):
+                                continue
+                            if _v != _v or _v in (float("inf"), float("-inf")):
+                                continue
+                            _v = int(_v)
+                            if _v <= 0:
+                                continue
+                            _v = min(_v, 10_000_000)
+                            if _k == "prompt_tokens":
+                                total_prompt_tokens += _v
+                            else:
+                                total_completion_tokens += _v
 
                     # Get the assistant's response
                     if not completion.choices or not isinstance(completion.choices[0], dict):
@@ -874,10 +980,12 @@ async def run_task(
 
             db_task.status = TaskStatus.COMPLETED.value
             db_task.result_text = result_text
+            db_task.provider_connection_id = employee.provider_connection_id
+            db_task.provider_model_id = model_id
             db_task.prompt_tokens = total_prompt_tokens
             db_task.completion_tokens = total_completion_tokens
             db_task.cost_usd = cost_usd
-            db_task.finished_at = datetime.now(UTC)
+            db_task.finished_at = _now()
             session.add(db_task)
 
             # Record costs in budget tracking
@@ -920,6 +1028,9 @@ async def run_task(
                 session, company_id=company_id, user_id=user.id, kind="task_completed",
                 title="Task completed", body=f"Task \"{db_task.title}\" completed.",
                 related_type="task", related_id=db_task.id,
+                data={"task_title": db_task.title, "employee_id": employee.id, "status": db_task.status,
+                      "provider_model_id": model_id, "prompt_tokens": total_prompt_tokens,
+                      "completion_tokens": total_completion_tokens, "cost_usd": cost_usd},
             )
             await session.commit()
             await session.refresh(db_task)
@@ -952,8 +1063,9 @@ async def run_task(
                 db_task.status = TaskStatus.FAILED.value
                 db_task.dead_letter = True
                 db_task.error = str(e)
-                db_task.finished_at = datetime.now(UTC)
+                db_task.finished_at = _now()
                 session.add(db_task)
+                await _notify_task_failed(session, db_task, company_id, user.id)
                 await session.commit()
                 await session.refresh(db_task)
                 should_retry = False

@@ -132,6 +132,7 @@ from app.models.memory import Memory, MemoryScope, MemorySource
 from app.models.office_layout import OfficeLayout
 from app.models.project import Project, ProjectStatus
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
+from app.models.sync_tombstone import SyncTombstone
 from app.models.task import Task, TaskStatus
 from app.models.tool_execution import ToolExecution
 from app.models.tool_grant import ToolGrant
@@ -163,6 +164,7 @@ __all__ = [
     "PushSubscription",
     "RefreshToken",
     "Simulation",
+    "SyncTombstone",
     "Task",
     "TaskStatus",
     "ToolExecution",

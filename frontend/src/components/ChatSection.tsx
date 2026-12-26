@@ -13,6 +13,7 @@ import {
 import { listEmployees, EmployeePublic } from '../api/employees'
 import { executeAgentAction } from '../api/actions'
 import { t, formatTime } from '../i18n'
+import { draftKey, saveDraft, useDraftState } from '../shared/drafts'
 
 interface ChatSectionProps {
   companyId: string
@@ -36,38 +37,59 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [newMessage, setNewMessage] = useState('')
+  // Autosave draft (feature 6), separate per company+user+thread.
+  const [newMessage, setNewMessage, messageDraft] = useDraftState<string>(
+    draftKey(`chat-${activeThread?.id || 'none'}`, companyId, userId), '',
+  )
   const [employees, setEmployees] = useState<EmployeePublic[]>([])
   const [showNewChat, setShowNewChat] = useState(false)
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null)
 
+  const activeThreadRef = useRef<ChatThreadPublic | null>(null)
+  activeThreadRef.current = activeThread
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isTyping, setIsTyping] = useState(false)
 
+  // Company switch: clear the previous company's threads/messages at
+  // once (the composer draft is keyed per company+thread already).
+  useEffect(() => {
+    setThreads([])
+    setActiveThread(null)
+    setMessages([])
+    setEmployees([])
+    setShowNewChat(false)
+    setSelectedEmployeeId(null)
+    setError(null)
+  }, [companyId])
+
   // Load employees for new chat and CEO quick actions
   useEffect(() => {
+    let alive = true
     const fetchEmployees = async () => {
       try {
         const emps = await listEmployees(companyId)
-        setEmployees(emps)
+        if (alive) setEmployees(emps)
       } catch (err) {
         console.error('Failed to load employees:', err)
       }
     }
     fetchEmployees()
+    return () => { alive = false }
   }, [companyId])
 
   // Load threads
+  const threadsSeqRef = useRef(0)
   const loadThreads = useCallback(async () => {
+    const seq = ++threadsSeqRef.current
     try {
       setLoading(true)
       const ts = await listChatThreads(companyId)
-      setThreads(ts)
+      if (threadsSeqRef.current === seq) setThreads(ts)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل المحادثات")))
+      if (threadsSeqRef.current === seq) setError(friendlyError(err, t("فشل تحميل المحادثات")))
     } finally {
-      setLoading(false)
+      if (threadsSeqRef.current === seq) setLoading(false)
     }
   }, [companyId])
 
@@ -105,19 +127,31 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
     if (!newMessage.trim() || !activeThread || sending) return
 
     const content = newMessage.trim()
+    const sentCompanyId = companyId
+    const sentThread = activeThread
     setNewMessage('')
+    messageDraft.clear()
     setSending(true)
     simulateTyping()
 
     try {
-      const reply = await postMessage(companyId, activeThread.id, content)
+      const reply = await postMessage(sentCompanyId, sentThread.id, content)
       notify('success', t("وصل رد الموظف"))
-      setMessages(prev => [...prev, { id: `temp-${Date.now()}`, thread_id: activeThread.id, role: 'user', content, is_visible: true, created_at: new Date().toISOString() }, reply])
-      // Refresh thread to get updated message list
-      const updatedThread = await getChatThread(companyId, activeThread.employee_id)
-      setActiveThread(updatedThread)
-      setThreads(prev => prev.some(t => t.id === updatedThread.id) ? prev.map(t => t.id === updatedThread.id ? updatedThread : t) : [updatedThread, ...prev])
+      // Only paint into the thread/company the message belongs to;
+      // the user may have switched while it was sending.
+      if (activeThreadRef.current?.id === sentThread.id) {
+        setMessages(prev => [...prev, { id: `temp-${Date.now()}`, thread_id: sentThread.id, role: 'user', content, is_visible: true, created_at: new Date().toISOString() }, reply])
+        const updatedThread = await getChatThread(sentCompanyId, sentThread.employee_id)
+        if (activeThreadRef.current?.id === sentThread.id) {
+          setActiveThread(updatedThread)
+          setThreads(prev => prev.some(t => t.id === updatedThread.id) ? prev.map(t => t.id === updatedThread.id ? updatedThread : t) : [updatedThread, ...prev])
+        }
+      }
     } catch (err) {
+      // Restore into the original thread's draft, never into whatever
+      // composer happens to be open now.
+      if (activeThreadRef.current?.id === sentThread.id) setNewMessage(content)
+      else saveDraft(draftKey(`chat-${sentThread.id}`, sentCompanyId, userId), content)
       setError(friendlyError(err, t("فشل إرسال الرسالة")))
     } finally {
       setSending(false)
@@ -404,6 +438,14 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                     {sending ? t("جاري الإرسال...") : t("إرسال")}
                   </button>
                 </div>
+                {messageDraft.restored && newMessage && (
+                  <p className="ux-draft-note" role="status">
+                    {t("استُعيدت مسودة محفوظة تلقائيًا على هذا الجهاز.")}
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={messageDraft.discard}>
+                      {t("تجاهل المسودة")}
+                    </button>
+                  </p>
+                )}
               </div>
             </>
           ) : (() => {

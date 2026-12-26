@@ -32,6 +32,11 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
 
+def _now() -> datetime:
+    """Naive UTC, matching every stored timestamp in this codebase."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 class ApprovalRequestPublic(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), from_attributes=True)
 
@@ -126,7 +131,7 @@ async def approve_request(
 
         # Update approval status
         approval.status = ApprovalStatus.APPROVED.value
-        approval.reviewed_at = datetime.now(UTC)
+        approval.reviewed_at = _now()
         approval.reviewer_user_id = user.id
         approval.reviewer_note = action.reviewer_note
         session.add(approval)
@@ -138,7 +143,7 @@ async def approve_request(
 
             if task and task.status == TaskStatus.WAITING_FOR_APPROVAL.value:
                 task.status = TaskStatus.QUEUED.value
-                task.approved_at = datetime.now(UTC).replace(tzinfo=None)
+                task.approved_at = _now()
                 session.add(task)
                 resume_task_id = task.id
             else:
@@ -183,10 +188,14 @@ async def reject_request(
 
         # Update approval status
         approval.status = ApprovalStatus.REJECTED.value
-        approval.reviewed_at = datetime.now(UTC)
+        approval.reviewed_at = _now()
         approval.reviewer_user_id = user.id
         approval.reviewer_note = action.reviewer_note
-        approval.reason = action.reason
+        if action.reason:
+            # Keep the original request reason when the reviewer gave
+            # none; overwriting with None erases why approval was
+            # needed (and sync then propagates a null reason).
+            approval.reason = action.reason
         session.add(approval)
 
         # Cancel the task if it exists
@@ -197,6 +206,7 @@ async def reject_request(
             if task and task.status == TaskStatus.WAITING_FOR_APPROVAL.value:
                 task.status = TaskStatus.CANCELLED.value
                 task.error = action.reason or "Task rejected by approver"
+                task.finished_at = _now()
                 session.add(task)
 
         await session.commit()

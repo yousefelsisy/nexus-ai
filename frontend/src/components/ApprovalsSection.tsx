@@ -1,19 +1,73 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { notify } from './Toasts'
 import { listApprovals, approveRequest, rejectRequest, ApprovalRequest } from '../api/approvals'
 import {t, tDynamic } from '../i18n'
 import { EmptyState } from './uiStates'
+import { FOCUS_EVENT, SYNC_EVENT } from '../api/ux'
 
 export function ApprovalsSection({ companyId }: { companyId: string }) {
   const [items, setItems] = useState<ApprovalRequest[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(null)
 
+  const seqRef = useRef(0)
   const load = async () => {
-    try { setItems(await listApprovals(companyId)) }
-    catch { setError(t("تعذر تحميل طلبات الموافقة")) }
+    const seq = ++seqRef.current
+    try {
+      const r = await listApprovals(companyId)
+      if (seqRef.current === seq) setItems(r)
+    } catch { if (seqRef.current === seq) setError(t("تعذر تحميل طلبات الموافقة")) }
   }
-  useEffect(() => { load() }, [companyId])
+  useEffect(() => {
+    // Company switch: clear the previous company's requests at once,
+    // or A/R could act on a stale id under the new company.
+    seqRef.current += 1
+    setItems([])
+    setFocusId(null)
+    setError(null)
+    load()
+  }, [companyId])
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      if ((e as CustomEvent).detail?.companyId === companyId) load()
+    }
+    window.addEventListener(SYNC_EVENT, onSync)
+    return () => window.removeEventListener(SYNC_EVENT, onSync)
+  }, [companyId])
+  useEffect(() => {
+    const readFocus = () => {
+      try {
+        const focus = JSON.parse(sessionStorage.getItem('nexus-focus') || 'null')
+        if (focus?.view === 'approvals' && focus.approval_id) {
+          setFocusId(focus.approval_id)
+          sessionStorage.removeItem('nexus-focus')
+        }
+      } catch { /* ignore */ }
+    }
+    readFocus()
+    // Already standing on this page when a notification is clicked:
+    // the mount read above would miss it without this wake-up.
+    window.addEventListener(FOCUS_EVENT, readFocus)
+    return () => window.removeEventListener(FOCUS_EVENT, readFocus)
+  }, [])
+  // Keyboard (feature 8): A approves / R rejects the first pending
+  // request (or the notification-focused one) when not typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+      // Never approve/reject behind an open modal/tour/palette.
+      if (document.querySelector('.modal-overlay, .palette-backdrop, .tour-card, .drawer-overlay')) return
+      const first = items.find(a => a.id === focusId) || items[0]
+      if (!first || busy) return
+      if (e.key.toLowerCase() === 'a') { e.preventDefault(); act(first.id, 'approve') }
+      if (e.key.toLowerCase() === 'r') { e.preventDefault(); act(first.id, 'reject') }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [items, busy, focusId])
 
   const act = async (id: string, kind: 'approve' | 'reject') => {
     setBusy(id)
@@ -29,11 +83,12 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
   return (
     <div>
       <h2>{t("طلبات الموافقة")}</h2>
+      {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("موافقة")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
       {error && <div className="error-message">{error}</div>}
       {items.length === 0 && !error && <EmptyState title={t("لا توجد طلبات موافقة معلّقة.")} hint={t("عندما يطلب موظف موافقتك على مهمة أو ميزانية، سيظهر الطلب هنا لتقرر.")} />}
       <div className="approvals-list">
         {items.map((a) => (
-          <div key={a.id} className="card">
+          <div key={a.id} className={`card${a.id === focusId ? ' ux-focused' : ''}`}>
             <div style={{ marginBottom: 8 }}>
               <strong>{a.approval_type === 'budget' ? t("موافقة ميزانية") : t("موافقة يدوية")}</strong>
             </div>

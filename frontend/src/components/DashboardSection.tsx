@@ -8,12 +8,18 @@ import { t, tDynamic, formatDate } from '../i18n'
 import { SkeletonCards } from './uiStates'
 import { OnboardingWizard, ActivityFeed } from './Round4'
 import { listProviders } from '../api/providers'
+import { DailyReportButton } from './UxPanels'
+import { applyOrder, useUiPrefs } from '../shared/uxPrefs'
+import { requestNewTask } from '../shared/newTask'
 
-export function DashboardSection({ companyId, onNavigate }: { companyId: string; onNavigate: (v: string) => void }) {
+export function DashboardSection({ companyId, onNavigate, userId }: { companyId: string; onNavigate: (v: string) => void; userId?: string }) {
+  const [prefs] = useUiPrefs(userId)
   const [stats, setStats] = useState<{ employees: number; hasCeo: boolean; hasProvider: boolean; tasks: TaskPublic[]; approvals: number; admin: number; spent: number | null } | null>(null)
   useEffect(() => {
-    Promise.allSettled([listEmployees(companyId), listTasks(companyId), getOfficePresence(companyId), adminBoard(), getCompanyBudget(companyId), listProviders()])
-      .then(([e, tk, a, ab, b, pr]) => setStats({
+    let alive = true
+    setStats(null)
+    Promise.allSettled([listEmployees(companyId), listTasks(companyId), getOfficePresence(companyId), adminBoard(companyId), getCompanyBudget(companyId), listProviders()])
+      .then(([e, tk, a, ab, b, pr]) => { if (alive) setStats({
         hasCeo: e.status === 'fulfilled' && e.value.some((x: any) => x.rank === 'ceo'),
         hasProvider: pr.status === 'fulfilled' && pr.value.length > 0,
         employees: e.status === 'fulfilled' ? e.value.length : 0,
@@ -21,25 +27,29 @@ export function DashboardSection({ companyId, onNavigate }: { companyId: string;
         approvals: a.status === 'fulfilled' ? (a.value.summary?.pending_approvals ?? a.value.employees.filter(x => x.status === 'waiting_approval').length) : 0,
         admin: ab.status === 'fulfilled' ? ab.value.count : 0,
         spent: b.status === 'fulfilled' ? (b.value.current_month_costs_usd ?? null) : null,
-      }))
+      }) })
+    return () => { alive = false }
   }, [companyId])
   if (!stats) return <><div className="section-header"><h2>{t("نظرة عامة")}</h2></div><SkeletonCards count={4} /></>
   const by = (s: string[]) => stats.tasks.filter(x => s.includes(x.status)).length
-  const cards = [
-    { label: t("الموظفون"), value: stats.employees, view: 'employees' },
-    { label: t("مهام جارية"), value: by(['running', 'queued']), view: 'tasks' },
-    { label: t("مهام مكتملة"), value: by(['completed']), view: 'tasks' },
-    { label: t("موافقات معلقة"), value: stats.approvals, view: 'approvals' },
-    { label: t("يحتاج ردك"), value: stats.admin, view: 'adminboard' },
-    { label: t("المنفق هذا الشهر"), value: `$${(stats.spent ?? 0).toFixed(2)}`, view: 'budgets', isSpent: true },
+  const allCards = [
+    { id: 'employees', label: t("الموظفون"), value: stats.employees, view: 'employees' },
+    { id: 'running', label: t("مهام جارية"), value: by(['running', 'queued']), view: 'tasks' },
+    { id: 'completed', label: t("مهام مكتملة"), value: by(['completed']), view: 'tasks' },
+    { id: 'approvals', label: t("موافقات معلقة"), value: stats.approvals, view: 'approvals' },
+    { id: 'admin', label: t("يحتاج ردك"), value: stats.admin, view: 'adminboard' },
+    { id: 'spent', label: t("المنفق هذا الشهر"), value: `$${(stats.spent ?? 0).toFixed(2)}`, view: 'budgets', isSpent: true },
   ]
+  // UI customization (feature 15): user order + hidden cards.
+  const cards = applyOrder(allCards.filter(c => !prefs.hiddenCards.includes(c.id)), prefs.cardOrder)
   return (
     <>
       <div className="section-header"><h2>{t("نظرة عامة")}</h2>
         <div className="header-actions">
-          <button className="btn btn-primary" onClick={() => onNavigate('tasks')}>{t("مهمة جديدة")}</button>
+          <button className="btn btn-primary" onClick={() => { onNavigate('tasks'); requestNewTask() }}>{t("مهمة جديدة")}</button>
           <button className="btn" onClick={() => onNavigate('office')}>{t("افتح المكتب")}</button>
           <button className="btn" onClick={() => onNavigate('chat')}>{t("المحادثات")}</button>
+          <DailyReportButton companyId={companyId} />
         </div>
       </div>
       <OnboardingWizard hasCompany hasProvider={stats.hasProvider} hasCeo={stats.hasCeo} hasTask={stats.tasks.length > 0} onNavigate={onNavigate} />

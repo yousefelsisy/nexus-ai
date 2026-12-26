@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t, tDynamic, formatDateTime, formatDate } from '../i18n'
 import { adminBoard } from '../api/skills'
+import {
+  listActionableNotifications, markAllNotificationsRead, markNotificationReadUx,
+  notificationActionLabel, notificationBody, notificationNeeded, notificationTitle,
+  notificationView, stashNotificationFocus,
+  SYNC_EVENT, type ActionableNotification,
+} from '../api/ux'
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -131,11 +137,47 @@ export function ActivityFeed({ tasks, approvals }: { tasks: any[]; approvals: nu
   )
 }
 
+/**
+ * Actionable notifications (feature 3): each item says what happened,
+ * what is needed from you, and carries a direct button to the place
+ * where it is acted on (backend action.route -> app view, with the
+ * target id handed over via sessionStorage for highlight). Live
+ * refresh comes from the device-sync stream; 30s polling is fallback.
+ */
 export function NotificationsCenter({ companyId, onNavigate }: { companyId: string | null; onNavigate: (v: string) => void }) {
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<any[]>([])
+  const [items, setItems] = useState<ActionableNotification[]>([])
   const [count, setCount] = useState(0)
+  const [adminCount, setAdminCount] = useState(0)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const seqRef = useRef(0)
+
+  const load = () => {
+    if (!companyId) return
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    // A slow response for the previous company must never render
+    // (or be acted on) under the new one.
+    listActionableNotifications(forCompany)
+      .then(r => { if (seqRef.current === seq) { setItems(r.notifications); setCount(r.unread_count) } })
+      .catch(() => {})
+    adminBoard(forCompany)
+      .then((r: any) => { if (seqRef.current === seq) setAdminCount(r.count ?? 0) })
+      .catch(() => {})
+  }
+  useEffect(() => {
+    seqRef.current += 1
+    setItems([]); setCount(0); setAdminCount(0); setOpen(false)
+    if (!companyId) return
+    load()
+    const onSync = (e: Event) => {
+      if ((e as CustomEvent).detail?.companyId === companyId) load()
+    }
+    window.addEventListener(SYNC_EVENT, onSync)
+    const i = setInterval(load, 30000)
+    return () => { window.removeEventListener(SYNC_EVENT, onSync); clearInterval(i) }
+  }, [companyId])
+
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false) }
@@ -143,32 +185,80 @@ export function NotificationsCenter({ companyId, onNavigate }: { companyId: stri
     document.addEventListener('mousedown', onDoc); document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
   }, [open])
-  useEffect(() => {
+
+  const act = async (n: ActionableNotification) => {
+    const view = notificationView(n)
+    if (companyId && !n.is_read) {
+      markNotificationReadUx(companyId, n.id).then(load).catch(() => {})
+    }
+    if (view) {
+      stashNotificationFocus(n)
+      setOpen(false)
+      onNavigate(view)
+    }
+  }
+  const markAll = async () => {
     if (!companyId) return
-    const load = () => adminBoard(companyId).then((r: any) => {
-      setCount(r.count ?? (r.items?.length || 0))
-      setItems(r.items || r.pending || [])
-    }).catch(() => {})
-    load(); const i = setInterval(load, 30000); return () => clearInterval(i)
-  }, [companyId])
+    try { await markAllNotificationsRead(companyId); load() } catch { /* keep list */ }
+  }
+  const badge = count + adminCount
+
   return (
-    <div className="notif-wrap" ref={wrapRef}>
+    <div className="notif-wrap" ref={wrapRef} data-tour="notifications">
       <button type="button" className="nav_button" aria-label={t("الإشعارات")} aria-expanded={open}
         onClick={() => setOpen(o => !o)}>
         <span className="nav_icon" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>
         </span>
         <span className="nav_label">{t("الإشعارات")}</span>
-        {count > 0 && <span className="nav_badge">{count}</span>}
+        {badge > 0 && <span className="nav_badge">{badge}</span>}
       </button>
       {open && (
-        <div className="notif-panel" role="dialog" aria-label={t("الإشعارات")}>
-          <h4>{t("يحتاج ردك")}</h4>
+        <div className="notif-panel notif-panel-wide" role="dialog" aria-label={t("الإشعارات")}>
+          <div className="notif-head">
+            <h4>{t("يحتاج ردك")}</h4>
+            {count > 0 && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={markAll}>
+                {t("تعليم الكل كمقروء")}
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(false)} aria-label={t("إغلاق")}>×</button>
+          </div>
           {items.length === 0
-            ? <p className="muted">{count > 0 ? `${count}` : t("لا إشعارات جديدة")}</p>
-            : <ul>{items.slice(0, 8).map((x: any, i: number) => (
-                <li key={x.id || i}>{tDynamic(x.title) || x.summary || x.kind || t("يحتاج ردك")}</li>))}</ul>}
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => { setOpen(false); onNavigate('adminboard') }}>
+            ? <p className="muted">{t("لا إشعارات جديدة")}</p>
+            : (
+              <ul className="notif-list">
+                {items.slice(0, 10).map(n => {
+                  const needed = notificationNeeded(n)
+                  const view = notificationView(n)
+                  return (
+                    <li key={n.id} className={`notif-item${n.is_read ? '' : ' unread'}`}>
+                      <div className="notif-what">
+                        {!n.is_read && <span className="notif-dot" aria-label={t("غير مقروء")} />}
+                        <strong>{notificationTitle(n)}</strong>
+                        <time dir="auto">{formatDateTime(n.created_at)}</time>
+                      </div>
+                      {notificationBody(n) && <p className="notif-body">{notificationBody(n)}</p>}
+                      {needed && <p className="notif-needed">{needed}</p>}
+                      <div className="notif-actions">
+                        {view && (
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => act(n)}>
+                            {notificationActionLabel(n)}
+                          </button>
+                        )}
+                        {!n.is_read && companyId && (
+                          <button type="button" className="btn btn-secondary btn-sm"
+                            onClick={() => markNotificationReadUx(companyId, n.id).then(load).catch(() => {})}>
+                            {t("تعليم كمقروء")}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setOpen(false); onNavigate('adminboard') }}>
             {t("فتح لوحة الأدمن")}
           </button>
         </div>

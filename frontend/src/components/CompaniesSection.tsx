@@ -10,14 +10,20 @@ import {
 } from '../api/companies'
 import { t } from '../i18n'
 import { SkeletonCards } from './uiStates'
+import { draftKey, useDraftState } from '../shared/drafts'
 
-export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void } = {}) {
+export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string) => void; userId?: string } = {}) {
   const [companies, setCompanies] = useState<CompanyPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
-  const [newCompanyName, setNewCompanyName] = useState('')
-  const [newCompanyDesc, setNewCompanyDesc] = useState('')
+  const [companyDraft, setCompanyDraft, companyDraftMeta] = useDraftState(
+    draftKey('company-create', undefined, userId), { name: '', description: '' },
+  )
+  const newCompanyName = companyDraft.name
+  const newCompanyDesc = companyDraft.description
+  const setNewCompanyName = (name: string) => setCompanyDraft(d => ({ ...d, name }))
+  const setNewCompanyDesc = (description: string) => setCompanyDraft(d => ({ ...d, description }))
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editDesc, setEditDesc] = useState('')
@@ -50,8 +56,7 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
       notify('success', t("تم إنشاء الشركة"))
       setError(null)
       setCompanies([...companies, company])
-      setNewCompanyName('')
-      setNewCompanyDesc('')
+      companyDraftMeta.discard()
       setShowCreateForm(false)
       // Open the new company right away: otherwise every company-only nav
       // item stays disabled and the next step is not obvious.
@@ -121,6 +126,14 @@ export function CompaniesSection({ onSelect }: { onSelect?: (id: string) => void
               rows={3}
             />
           </div>
+          {companyDraftMeta.restored && (
+            <p className="ux-draft-note" role="status">
+              {t("استُعيدت مسودة محفوظة تلقائيًا على هذا الجهاز.")}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={companyDraftMeta.discard}>
+                {t("تجاهل المسودة")}
+              </button>
+            </p>
+          )}
           <button type="submit" className="btn btn-primary" disabled={submitting}>
             {t("إنشاء")}
           </button>

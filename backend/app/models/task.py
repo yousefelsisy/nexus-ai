@@ -34,6 +34,12 @@ class Task(Base):
     result_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     dead_letter: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Model/provider actually used for the run, stamped at claim time.
+    # Nullable: tasks recorded before this existed have unknown provenance
+    # and must not be attributed to the employee's *current* model.
+    # No FK on purpose: provenance must survive provider deletion.
+    provider_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    provider_model_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)

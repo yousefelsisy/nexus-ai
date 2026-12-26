@@ -41,8 +41,14 @@ PRICING_DATA: list[ModelPricing] = [
 ]
 
 
-def get_pricing_for_model(model_id: str) -> ModelPricing:
-    """Get pricing for a model, returning default (0 pricing) for unknown models."""
+def find_pricing_for_model(model_id: str | None) -> ModelPricing | None:
+    """Known pricing for a model, or None when pricing is unknown.
+
+    A known free model returns 0.0 prices; an unknown model returns None
+    so callers can say "unknown" instead of silently pricing it at $0.
+    """
+    if not model_id:
+        return None
     # Normalize model ID for comparison
     model_lower = model_id.lower()
 
@@ -57,11 +63,14 @@ def get_pricing_for_model(model_id: str) -> ModelPricing:
         )
         if matches and (best is None or len(pid) > len(best.model_id)):
             best = pricing
-    if best is not None:
-        return best
+    return best
 
-    # Default to unknown/free model (0 pricing)
-    return ModelPricing(model_id=model_id, prompt_price_per_1k=0.0, completion_price_per_1k=0.0)
+
+def get_pricing_for_model(model_id: str) -> ModelPricing:
+    """Get pricing for a model, returning default (0 pricing) for unknown models."""
+    return find_pricing_for_model(model_id) or ModelPricing(
+        model_id=model_id, prompt_price_per_1k=0.0, completion_price_per_1k=0.0
+    )
 
 
 def get_all_pricing() -> dict[str, ModelPricing]:
@@ -111,9 +120,16 @@ class CostCalculator:
 
     @staticmethod
     def is_model_priced(model_id: str) -> bool:
-        """Check if a model has known pricing."""
-        pricing = get_pricing_for_model(model_id)
-        return pricing.prompt_price_per_1k > 0 or pricing.completion_price_per_1k > 0
+        """Check if a model has known non-zero pricing."""
+        pricing = find_pricing_for_model(model_id)
+        return pricing is not None and (
+            pricing.prompt_price_per_1k > 0 or pricing.completion_price_per_1k > 0
+        )
+
+    @staticmethod
+    def has_known_pricing(model_id: str | None) -> bool:
+        """True when the pricing table knows this model (free counts)."""
+        return find_pricing_for_model(model_id) is not None
 
 
 class UsageTracker:

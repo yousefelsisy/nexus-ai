@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { t, formatDate } from '../i18n'
 import { friendlyError } from '../shared/errors'
-import { notify } from './Toasts'
+import { notify, undoableDelete, undoableEdit } from './Toasts'
 import {
   ProjectPublic, ProjectStatus, listProjects, createProject, updateProject, deleteProject,
 } from '../api/projects'
@@ -80,22 +80,35 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
   const changeStatus = async (p: ProjectPublic, next: ProjectStatus) => {
     try {
       await updateProject(p.id, { status: next })
-      notify('success', t("تم حفظ المشروع"))
       await load()
+      undoableEdit(t("تم حفظ المشروع"), async () => {
+        // Only revert if the status is still the one this edit set;
+        // a newer change must not be clobbered by an old Undo toast.
+        const current = (await listProjects()).find(x => x.id === p.id)
+        if (!current || current.status !== next) throw new Error('superseded')
+        await updateProject(p.id, { status: p.status })
+        await load()
+      })
     } catch (err) {
       setError(friendlyError(err, t("فشل حفظ المشروع")))
     }
   }
 
-  const remove = async (p: ProjectPublic) => {
-    if (!window.confirm(t("حذف هذا المشروع؟ لن يُحذف مجلده من الجهاز."))) return
-    try {
-      await deleteProject(p.id)
-      notify('success', t("تم حذف المشروع"))
-      await load()
-    } catch (err) {
-      setError(friendlyError(err, t("فشل حذف المشروع")))
-    }
+  const remove = (p: ProjectPublic) => {
+    // Undoable delete: the project (never its folder) is deleted via
+    // API only after the undo window closes.
+    const index = projects.findIndex(x => x.id === p.id)
+    setProjects(prev => prev.filter(x => x.id !== p.id))
+    undoableDelete({
+      message: t("حُذف المشروع «{0}». لن يُحذف مجلده من الجهاز.", { 0: p.name }),
+      commit: async () => { await deleteProject(p.id); notify('success', t("تم حذف المشروع")) },
+      onRestore: () => setProjects(prev => {
+        if (prev.some(x => x.id === p.id)) return prev
+        const next = [...prev]
+        next.splice(Math.min(Math.max(index, 0), next.length), 0, p)
+        return next
+      }),
+    })
   }
 
   const visible = projects.filter(p =>

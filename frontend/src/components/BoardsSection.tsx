@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { notify } from './Toasts'
+import { notify, undoableDelete } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
   getTaskBoard,
@@ -210,24 +210,36 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
     }
   }
 
-  const handleDeleteCard = async (card: BoardCardPublic) => {
-    if (!window.confirm(t("هل أنت متأكد من حذف هذه البطاقة؟"))) return
-    try {
-      await deleteBoardCard(companyId, card.id)
-      setTaskBoard(prev => {
-        if (!prev) return null
+  const handleDeleteCard = (card: BoardCardPublic) => {
+    // Undoable delete (feature 5): hidden now, API delete sent only
+    // after the undo window; Undo cancels before anything is deleted.
+    setTaskBoard(prev => {
+      if (!prev) return null
+      return {
+        ...prev,
+        columns: prev.columns.map(col => ({
+          ...col,
+          cards: col.cards.filter(c => c.id !== card.id),
+        })),
+      }
+    })
+    undoableDelete({
+      message: t("حُذفت البطاقة «{0}».", { 0: card.title }),
+      commit: () => deleteBoardCard(companyId, card.id),
+      // Re-insert only this card: restoring a whole-board snapshot
+      // would wipe cards created/moved during the undo window.
+      onRestore: () => setTaskBoard(prev => {
+        if (!prev) return prev
+        if (prev.columns.some(col => col.cards.some(c => c.id === card.id))) return prev
         return {
           ...prev,
-          columns: prev.columns.map(col => ({
-            ...col,
-            cards: col.cards.filter(c => c.id !== card.id),
-          })),
+          columns: prev.columns.map(col =>
+            col.column === card.column
+              ? { ...col, cards: [...col.cards, card].sort((a, b) => a.position - b.position) }
+              : col),
         }
-      })
-    } catch (err) {
-      setTaskBoardError(friendlyError(err, t("فشل حذف البطاقة")))
-      loadTaskBoard()
-    }
+      }),
+    })
   }
 
   // HR Board Actions

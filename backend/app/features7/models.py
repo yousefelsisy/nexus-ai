@@ -91,7 +91,16 @@ class Notification(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     related_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     related_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Structured, JSON-encoded payload for clients (ids/status/context) and
+    # the primary in-app action ({type,label,route,params}). Text keeps
+    # SQLite/Postgres behaviour identical, like the other JSON columns here.
+    # Nullable/defaulted so pre-existing rows upgrade in place.
+    data: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    action: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, nullable=False)
+    # Stamped when read state changes so device sync can propagate it;
+    # NULL on pre-existing rows means "never changed since creation".
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, onupdate=_now)
 
 
 class PushSubscription(Base):

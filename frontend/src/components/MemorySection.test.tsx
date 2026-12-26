@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react'
 import { MemorySection } from './MemorySection'
 
 const mockFetch = vi.fn()
@@ -107,8 +107,8 @@ describe('MemorySection', () => {
     })
   })
 
-  it('delete calls the API', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  it('delete is undoable: API call only after the undo window', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     routeFetch({
       'DELETE /memory/m1': { message: 'ok' },
       'GET /memory?company_id': [mem()],
@@ -116,6 +116,13 @@ describe('MemorySection', () => {
     })
     render(<MemorySection companyId="company-1" />)
     fireEvent.click(await screen.findByText('حذف'))
+    // Item is gone locally, but nothing was deleted on the server yet.
+    expect(
+      mockFetch.mock.calls.some(
+        ([u, o]) => String(u).includes('/memory/m1') && o?.method === 'DELETE',
+      ),
+    ).toBe(false)
+    await act(async () => { vi.advanceTimersByTime(9000) })
     await waitFor(() => {
       expect(
         mockFetch.mock.calls.some(
@@ -123,5 +130,6 @@ describe('MemorySection', () => {
         ),
       ).toBe(true)
     })
+    vi.useRealTimers()
   })
 })

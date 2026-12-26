@@ -463,23 +463,41 @@ PresenceStatusValues: dict[str, str] = {
 }
 
 
-async def _active_tasks_by_employee(session, company_id: str) -> dict:
-    """employee_id -> newest non-terminal Task, in ONE query.
+# Presence priority: a running task must not be masked by a newer
+# draft/queued task (the employee is working, whatever was created
+# last). Waiting states outrank queued/draft for the same reason:
+# "waiting on you" is the actionable signal.
+_PRESENCE_TASK_RANK = {
+    "running": 0,
+    "waiting_for_approval": 1,
+    "waiting_for_input": 2,
+    "blocked": 3,
+    "queued": 4,
+    "draft": 5,
+}
 
-    Presence used to run a query per employee fetching all of their tasks;
-    this scans the company's tasks newest-first once and keeps the first
-    (newest) non-terminal task seen per employee.
+
+async def _active_tasks_by_employee(session, company_id: str) -> dict:
+    """employee_id -> presence-defining non-terminal Task, in ONE query.
+
+    Highest-priority status wins (see _PRESENCE_TASK_RANK); ties go to
+    the most recently updated task.
     """
     stmt = (
         select(Task)
-        .where(Task.company_id == company_id, Task.employee_id.is_not(None))
+        .where(
+            Task.company_id == company_id,
+            Task.employee_id.is_not(None),
+            Task.status.in_(list(_PRESENCE_TASK_RANK)),
+        )
         .order_by(Task.updated_at.desc())
     )
     active: dict = {}
     for task in (await session.execute(stmt)).scalars().all():
-        if task.employee_id not in active and task.status not in (
-            "completed", "failed", "cancelled",
-        ):
+        current = active.get(task.employee_id)
+        if current is None or _PRESENCE_TASK_RANK[task.status] < _PRESENCE_TASK_RANK[
+            current.status
+        ]:
             active[task.employee_id] = task
     return active
 

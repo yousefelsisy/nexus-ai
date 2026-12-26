@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { notify } from './Toasts'
+import { useEffect, useRef, useState } from 'react'
+import { notify, undoableEdit } from './Toasts'
+import { UsagePanel } from './UxPanels'
 import { getCompanyBudget, updateCompanyBudget, BudgetInfo } from '../api/budgets'
 import { listTasks } from '../api/tasks'
 import { t } from '../i18n'
@@ -10,19 +11,56 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   const [taskCosts, setTaskCosts] = useState<{ title: string; cost: number }[]>([])
   const [error, setError] = useState<string | null>(null)
 
+  const seqRef = useRef(0)
+  // Latest budget value this section saved, so an Undo click cannot
+  // clobber a newer save made after the toast appeared.
+  const lastSavedRef = useRef<{ companyId: string; value: number } | null>(null)
   const load = async () => {
+    const seq = ++seqRef.current
     try {
-      setBudget(await getCompanyBudget(companyId))
+      const b = await getCompanyBudget(companyId)
+      if (seqRef.current !== seq) return
+      setBudget(b)
       const tasks = await listTasks(companyId)
-      setTaskCosts(tasks.filter((t) => t.cost_usd != null).map((t) => ({ title: t.title, cost: t.cost_usd as number })))
-    } catch { setError(t("تعذر تحميل الميزانية")) }
+      if (seqRef.current === seq) {
+        setTaskCosts(tasks.filter((t) => t.cost_usd != null).map((t) => ({ title: t.title, cost: t.cost_usd as number })))
+      }
+    } catch { if (seqRef.current === seq) setError(t("تعذر تحميل الميزانية")) }
   }
-  useEffect(() => { load() }, [companyId])
+  useEffect(() => {
+    seqRef.current += 1
+    setBudget(null)
+    setTaskCosts([])
+    setValue('')
+    setError(null)
+    load()
+  }, [companyId])
 
   const save = async () => {
     const v = parseFloat(value)
     if (isNaN(v) || v < 0) { setError(t("املأ جميع الحقول المطلوبة")); return }
-    try { setBudget(await updateCompanyBudget(companyId, v)); setValue(''); setError(null); notify('success', t("تم حفظ الميزانية")) }
+    const previous = budget?.monthly_budget_usd
+    const savedCompanyId = companyId
+    try {
+      const updated = await updateCompanyBudget(savedCompanyId, v)
+      lastSavedRef.current = { companyId: savedCompanyId, value: v }
+      if (companyId === savedCompanyId) { setBudget(updated); setValue(''); setError(null) }
+      if (previous != null && previous !== v) {
+        // Undoable edit (feature 5): revert through the same API, but
+        // only if this save is still the latest one for that company.
+        undoableEdit(t("تم حفظ الميزانية"), async () => {
+          const last = lastSavedRef.current
+          if (!last || last.companyId !== savedCompanyId || last.value !== v) {
+            throw new Error('superseded')
+          }
+          const reverted = await updateCompanyBudget(savedCompanyId, previous)
+          lastSavedRef.current = { companyId: savedCompanyId, value: previous }
+          if (companyId === savedCompanyId) setBudget(reverted)
+        })
+      } else {
+        notify('success', t("تم حفظ الميزانية"))
+      }
+    }
     catch { setError(t("تعذر حفظ الميزانية")) }
   }
 
@@ -59,6 +97,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
           </div>
         </div>
       )}
+      <UsagePanel companyId={companyId} />
     </div>
   )
 }

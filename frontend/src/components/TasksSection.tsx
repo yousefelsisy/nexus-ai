@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -11,53 +11,96 @@ import { listEmployees, EmployeePublic } from '../api/employees'
 import { t, formatDateTime } from '../i18n'
 import { SkeletonCards, EmptyState } from './uiStates'
 import { TaskDrawer, ErrorState } from './Round4'
+import { FOCUS_EVENT, planPreview, type PlanPreview } from '../api/ux'
+import { NEW_TASK_EVENT, consumeNewTaskRequest } from '../shared/newTask'
+import { PlanPreviewView } from './UxPanels'
+import { draftKey, useDraftState } from '../shared/drafts'
 
 interface TasksSectionProps {
   companyId: string
+  userId?: string | null
 }
 
-export function TasksSection({ companyId }: TasksSectionProps) {
+interface TaskDraft { title: string; prompt: string; employeeId: string; requiresApproval: boolean }
+
+export function TasksSection({ companyId, userId }: TasksSectionProps) {
   const [tasks, setTasks] = useState<TaskPublic[]>([])
   const [employees, setEmployees] = useState<EmployeePublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
-  const [newTitle, setNewTitle] = useState('')
-  const [newPrompt, setNewPrompt] = useState('')
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('')
+  // Autosave draft (feature 6): restored per company+user, cleared on
+  // successful create or explicit discard.
+  const [draft, setDraft, draftMeta] = useDraftState<TaskDraft>(
+    draftKey('task-create', companyId, userId),
+    { title: '', prompt: '', employeeId: '', requiresApproval: false },
+  )
+  const newTitle = draft.title
+  const newPrompt = draft.prompt
+  const selectedEmployeeId = draft.employeeId
+  const setNewTitle = (title: string) => setDraft(d => ({ ...d, title }))
+  const setNewPrompt = (prompt: string) => setDraft(d => ({ ...d, prompt }))
+  const setSelectedEmployeeId = (employeeId: string) => setDraft(d => ({ ...d, employeeId }))
+  const titleRef = useRef<HTMLInputElement>(null)
+  const [preview, setPreview] = useState<PlanPreview | null>(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [expectedTokens, setExpectedTokens] = useState(2000)
+  const [runPreview, setRunPreview] = useState<{ task: TaskPublic; preview: PlanPreview } | null>(null)
   const [detail, setDetail] = useState<TaskPublic | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [submitting, setSubmitting] = useState(false)
-  const [requiresApproval, setRequiresApproval] = useState(false)
+  const requiresApproval = draft.requiresApproval
+  const setRequiresApproval = (v: boolean) => setDraft(d => ({ ...d, requiresApproval: v }))
 
+  const seqRef = useRef(0)
   useEffect(() => {
+    // Company switch: drop the previous company's tasks/preview at
+    // once — a stale preview or Run button must never act under the
+    // new company.
+    seqRef.current += 1
+    setTasks([])
+    setEmployees([])
+    setPreview(null)
+    setRunPreview(null)
+    setDetail(null)
+    setFormError(null)
+    setError(null)
     loadTasks()
     loadEmployees()
   }, [companyId])
 
   const loadTasks = async () => {
+    const seq = ++seqRef.current
     try {
       setLoading(true)
       const data = await listTasks(companyId)
+      if (seqRef.current !== seq) return
       setTasks(data)
       setError(null)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل المهام")))
+      if (seqRef.current === seq) setError(friendlyError(err, t("فشل تحميل المهام")))
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }
 
   const loadEmployees = async () => {
+    const seq = seqRef.current
     try {
       const data = await listEmployees(companyId)
-      setEmployees(data)
+      if (seqRef.current === seq) setEmployees(data)
     } catch (err) {
       // Don't show error, employees might not exist yet
     }
   }
+
+  // Editing the draft invalidates any plan preview computed from the
+  // old text/employee/token assumption.
+  useEffect(() => { setPreview(null) }, [newTitle, newPrompt, selectedEmployeeId, expectedTokens])
+  const draftSnapshotRef = useRef({ newTitle, newPrompt, selectedEmployeeId, expectedTokens })
+  draftSnapshotRef.current = { newTitle, newPrompt, selectedEmployeeId, expectedTokens }
 
   const handleCreateTask = async () => {
     if (submitting) return
@@ -67,25 +110,107 @@ export function TasksSection({ companyId }: TasksSectionProps) {
     try {
       const task = await createTask(companyId, newTitle, newPrompt, selectedEmployeeId, requiresApproval)
       notify('success', t("تم إنشاء المهمة"))
-      setTasks([...tasks, task])
-      setNewTitle('')
-      setNewPrompt('')
-      setSelectedEmployeeId('')
+      setTasks(prev => [...prev, task])
+      draftMeta.discard()
+      setPreview(null)
       setShowCreateForm(false)
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء المهمة")))
     } finally { setSubmitting(false) }
   }
 
-  const handleRunTask = async (taskId: string) => {
+  const executeRun = async (taskId: string) => {
     try {
       const updatedTask = await runTask(companyId, taskId)
       notify('info', t("بدأ تنفيذ المهمة"))
-      setTasks(tasks.map(t => t.id === taskId ? updatedTask : t))
+      setTasks(prev => prev.map(t => t.id === taskId ? updatedTask : t))
     } catch (err) {
       setError(friendlyError(err, t("فشل تنفيذ المهمة")))
     }
   }
+
+  // Plan preview before a task run (feature 12): estimate first,
+  // run only on explicit confirmation. If the preview itself fails,
+  // say so and still let the user choose — never silently run.
+  const previewSeqRef = useRef(0)
+  const handleRunTask = async (taskId: string) => {
+    const task = tasks.find(x => x.id === taskId)
+    if (!task) return
+    const seq = ++previewSeqRef.current
+    try {
+      const result = await planPreview(companyId, {
+        title: task.title,
+        goal: task.prompt,
+        employee_ids: task.employee_id ? [task.employee_id] : [],
+        expected_completion_tokens_per_step: expectedTokens,
+      })
+      // A slower preview for another task/company must not replace
+      // the one the user asked for last.
+      if (previewSeqRef.current === seq) setRunPreview({ task, preview: result })
+    } catch (err) {
+      if (previewSeqRef.current === seq) setError(friendlyError(err, t("تعذر إنشاء معاينة الخطة")))
+    }
+  }
+
+  const handlePreviewPlan = async () => {
+    if (!newPrompt.trim()) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); return }
+    const seq = ++previewSeqRef.current
+    const snapshot = { newTitle, newPrompt, selectedEmployeeId, expectedTokens }
+    setPreviewBusy(true)
+    setFormError(null)
+    try {
+      const result = await planPreview(companyId, {
+        title: newTitle.trim() || undefined,
+        goal: newPrompt.trim(),
+        employee_ids: selectedEmployeeId ? [selectedEmployeeId] : [],
+        expected_completion_tokens_per_step: expectedTokens,
+      })
+      // Discard if the draft changed while the preview was loading:
+      // the estimate no longer describes what is in the form.
+      const current = draftSnapshotRef.current
+      if (previewSeqRef.current === seq
+        && snapshot.newTitle === current.newTitle && snapshot.newPrompt === current.newPrompt
+        && snapshot.selectedEmployeeId === current.selectedEmployeeId
+        && snapshot.expectedTokens === current.expectedTokens) {
+        setPreview(result)
+      }
+    } catch (err) {
+      if (previewSeqRef.current === seq) setFormError(friendlyError(err, t("تعذر إنشاء معاينة الخطة")))
+    } finally { if (previewSeqRef.current === seq) setPreviewBusy(false) }
+  }
+
+  // Alt+N / dashboard "new task": open the form and focus the title.
+  // The intent is also stashed, because this section is lazy-loaded
+  // and a bare event can fire before it mounts.
+  useEffect(() => {
+    const onNew = () => {
+      consumeNewTaskRequest()
+      setShowCreateForm(true)
+      setTimeout(() => titleRef.current?.focus(), 60)
+    }
+    if (consumeNewTaskRequest()) onNew()
+    window.addEventListener(NEW_TASK_EVENT, onNew)
+    return () => window.removeEventListener(NEW_TASK_EVENT, onNew)
+  }, [])
+
+  // Notification deep link: open the referenced task's drawer. Also
+  // listen for the wake-up event, for clicks made while already here.
+  const [focusTick, setFocusTick] = useState(0)
+  useEffect(() => {
+    const onFocus = () => setFocusTick(x => x + 1)
+    window.addEventListener(FOCUS_EVENT, onFocus)
+    return () => window.removeEventListener(FOCUS_EVENT, onFocus)
+  }, [])
+  useEffect(() => {
+    if (!tasks.length) return
+    try {
+      const focus = JSON.parse(sessionStorage.getItem('nexus-focus') || 'null')
+      if (focus?.view === 'tasks' && focus.task_id) {
+        const task = tasks.find(x => x.id === focus.task_id)
+        if (task) { setDetail(task); sessionStorage.removeItem('nexus-focus') }
+      }
+    } catch { /* ignore */ }
+  }, [tasks, focusTick])
 
   const getStatusBadge = (status: string) => {
     const statusMap: Record<string, { text: string; class: string }> = {
@@ -122,7 +247,7 @@ export function TasksSection({ companyId }: TasksSectionProps) {
           <h3>{t("إنشاء مهمة جديدة")}</h3>
           <div className="form-group">
             <label>{t("عنوان المهمة")}</label>
-            <input required aria-required="true"
+            <input required aria-required="true" ref={titleRef}
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
@@ -151,10 +276,29 @@ export function TasksSection({ companyId }: TasksSectionProps) {
             </select>
           </div>
 <label style={{display:'flex',gap:8,alignItems:'center'}}><input type="checkbox" checked={requiresApproval} onChange={e=>setRequiresApproval(e.target.checked)} />{t("تتطلب موافقتي قبل التنفيذ")}</label>
+          <div className="form-group advanced-only">
+            <label>{t("رموز الإخراج المتوقعة لكل خطوة")}</label>
+            <input type="number" min={0} max={200000} step={100} value={expectedTokens}
+              onChange={e => setExpectedTokens(Math.min(200000, Math.max(0, Number(e.target.value) || 0)))} />
+          </div>
+          {draftMeta.restored && (
+            <p className="ux-draft-note" role="status">
+              {t("استُعيدت مسودة محفوظة تلقائيًا على هذا الجهاز.")}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { draftMeta.discard(); setPreview(null) }}>
+                {t("تجاهل المسودة")}
+              </button>
+            </p>
+          )}
 {formError && <p className="form-error" role="alert">{formError}</p>}
-          <button className="btn btn-primary" onClick={handleCreateTask} disabled={submitting}>
-            {t("إنشاء المهمة")}
-          </button>
+          <div className="ux-actions">
+            <button type="button" className="btn btn-secondary" onClick={handlePreviewPlan} disabled={previewBusy}>
+              {previewBusy ? t("جاري التحميل...") : t("معاينة الخطة")}
+            </button>
+            <button className="btn btn-primary" onClick={handleCreateTask} disabled={submitting}>
+              {t("إنشاء المهمة")}
+            </button>
+          </div>
+          {preview && <PlanPreviewView preview={preview} />}
         </div>
       )}
 
@@ -234,7 +378,26 @@ export function TasksSection({ companyId }: TasksSectionProps) {
       )}
       {detail && <TaskDrawer task={detail} onClose={() => setDetail(null)}
         employeeName={employees.find(e => e.id === detail.employee_id)?.name}
-        onRun={async (id: string) => { await handleRunTask(id); setDetail(null) }} />}
+        onRun={async (id: string) => { setDetail(null); await handleRunTask(id) }} />}
+      {runPreview && (
+        <div className="modal-overlay" onClick={() => setRunPreview(null)} role="dialog" aria-modal="true" aria-label={t("معاينة الخطة")}>
+          <div className="modal ux-modal" onClick={e => e.stopPropagation()}>
+            <div className="ux-modal-head">
+              <h3>{t("معاينة الخطة")}: {runPreview.task.title}</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRunPreview(null)} aria-label={t("إغلاق")}>×</button>
+            </div>
+            <PlanPreviewView preview={runPreview.preview} />
+            <div className="ux-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => setRunPreview(null)}>{t("إلغاء")}</button>
+              <button type="button" className="btn btn-primary"
+                disabled={!runPreview.preview.can_run}
+                onClick={async () => { const id = runPreview.task.id; setRunPreview(null); await executeRun(id) }}>
+                {t("تنفيذ الآن")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }
