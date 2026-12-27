@@ -3,6 +3,20 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.9.2] - 2026-12-27
+
+### Changed
+- The whole sidebar now scrolls as one piece on desktop/tablet; the
+  fixed brand/tools chunk with a tiny inner nav scroller is gone.
+- The language selector moved from the sidebar into a new Settings
+  page (with theme and interface tools).
+- On phones the whole page scrolls naturally: the header is part of
+  the document flow instead of a sticky full-height block, and
+  content sections no longer trap scrolling in inner containers.
+- Sidebar tools that now live in Settings (theme, Getting Started,
+  guided tour, customize, shortcuts) no longer duplicate in the
+  sidebar, keeping it shorter on desktop and phones.
+
 ## [0.9.1] - 2026-12-27
 
 ### Removed

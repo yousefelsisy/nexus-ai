@@ -34,7 +34,7 @@ export const ACCENT_CHOICES = ['#e9a13b', '#22d3ee', '#3b82f6', '#22c55e', '#a85
 
 /** Nav entries that can never be hidden: without them a user with no
  *  company yet could not create/open one from the sidebar. */
-export const ESSENTIAL_NAV = ['dashboard', 'companies']
+export const ESSENTIAL_NAV = ['dashboard', 'companies', 'settings']
 
 /** Views hidden in simple mode (still reachable via search/shortcuts). */
 export const ADVANCED_ONLY_VIEWS = [

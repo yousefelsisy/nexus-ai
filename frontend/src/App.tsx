@@ -25,6 +25,7 @@ const DepartmentsSection = lazy(() => import('./components/DepartmentsSection').
 const Features7Section = lazy(() => import('./components/Features7Section').then(m => ({ default: m.Features7Section })))
 const ProjectsSection = lazy(() => import('./components/ProjectsSection').then(m => ({ default: m.ProjectsSection })))
 const UpdatesSection = lazy(() => import('./components/UpdatesSection').then(m => ({ default: m.UpdatesSection })))
+const SettingsSection = lazy(() => import('./components/SettingsSection').then(m => ({ default: m.SettingsSection })))
 import { CommandPalette } from './components/CommandPalette'
 import { CustomizePanel, InteractiveTour, ShortcutsHelp } from './components/UxChrome'
 import { DailyReportPrompt } from './components/UxPanels'
@@ -34,7 +35,6 @@ import { startCompanySync, notificationActionLabel, notificationTitle, notificat
 import { notifyAction } from './components/Toasts'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
-import { ThemeToggle } from './components/ThemeToggle'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { SkeletonCards } from './components/uiStates'
 import { adminBoard } from './api/skills'
@@ -43,10 +43,9 @@ import { listMembers } from './api/collab'
 import { accessTokenExpiresAt, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
 import { GettingStartedWizard } from './components/GettingStartedWizard'
 import { shouldAutoOpenWizard } from './components/gettingStartedState'
-import { LanguageSwitcher } from './i18n/LanguageSwitcher'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates' | 'settings'
 
 interface NavItem {
   id: View
@@ -100,6 +99,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
       { id: 'pair', label: "الشبكة المحلية", icon: <IconLan /> },
       { id: 'updates', label: "التحديثات والنسخ الاحتياطي", icon: <IconAdmin /> },
+      { id: 'settings', label: "الإعدادات", icon: <IconSettings /> },
     ],
   },
 ]
@@ -254,6 +254,15 @@ function IconLan({ className = '' }: { className?: string }) {
       <path d="M5 12.55a11 11 0 0 1 14.08 0" />
       <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
       <circle cx="12" cy="19.5" r="1" fill="currentColor" />
+    </svg>
+  )
+}
+
+function IconSettings({ className = '' }: { className?: string }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
   )
 }
@@ -656,50 +665,6 @@ function App() {
           })}
         </nav>
 
-        <div className="sidebar-tools"><ThemeToggle /><LanguageSwitcher collapsed={sidebarCollapsed} /></div>
-
-        <button
-          type="button"
-          className="nav_button"
-          onClick={() => { setWizardInitialStep(undefined); setWizardOpen(true) }}
-          title={sidebarCollapsed ? t("البدء") : undefined}
-          aria-label={t("البدء")}
-        >
-          <span className="nav_icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
-          </span>
-          {!sidebarCollapsed && <span className="nav_label">{t("البدء")}</span>}
-        </button>
-
-        <button type="button" className="nav_button" data-tour="tour"
-          onClick={() => setTourOpen(true)}
-          title={sidebarCollapsed ? t("جولة تعريفية") : undefined}
-          aria-label={t("جولة تعريفية")}>
-          <span className="nav_icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
-          </span>
-          {!sidebarCollapsed && <span className="nav_label">{t("جولة تعريفية")}</span>}
-        </button>
-        <button type="button" className="nav_button" data-tour="customize"
-          onClick={() => setCustomizeOpen(true)}
-          title={sidebarCollapsed ? t("تخصيص الواجهة") : undefined}
-          aria-label={t("تخصيص الواجهة")}>
-          <span className="nav_icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>
-          </span>
-          {!sidebarCollapsed && <span className="nav_label">{t("تخصيص الواجهة")}</span>}
-        </button>
-        <button type="button" className="nav_button"
-          onClick={() => setShortcutsOpen(true)}
-          title={sidebarCollapsed ? t("اختصارات لوحة المفاتيح") : undefined}
-          aria-label={t("اختصارات لوحة المفاتيح")}>
-          <span className="nav_icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>
-          </span>
-          {!sidebarCollapsed && <span className="nav_label">{t("اختصارات لوحة المفاتيح")}</span>}
-          {!sidebarCollapsed && <kbd className="kbd">?</kbd>}
-        </button>
-
         <button
           className={`btn btn-secondary nav_logout ${sidebarCollapsed ? 'collapsed' : ''}`}
           onClick={handleLogout}
@@ -853,6 +818,14 @@ function App() {
         )}
         {view === 'pair' && (<div className="section"><LocalNetworkSection /></div>)}
         {view === 'updates' && (<div className="section"><UpdatesSection /></div>)}
+        {view === 'settings' && (
+          <div className="section"><SettingsSection
+            onCustomize={() => setCustomizeOpen(true)}
+            onGettingStarted={() => { setWizardInitialStep(undefined); setWizardOpen(true) }}
+            onTour={() => setTourOpen(true)}
+            onShortcuts={() => setShortcutsOpen(true)}
+          /></div>
+        )}
         {view === 'adminboard' && currentCompanyId && (
           <div className="section"><AdminBoardSection companyId={currentCompanyId} /></div>
         )}

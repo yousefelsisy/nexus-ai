@@ -35,7 +35,7 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const pageNames: Record<string,string> = { dashboard: t("نظرة عامة"), companies: t("الشركات"), projects: t("المشاريع"), employees: t("الموظفون"), departments: t("الأقسام"), tasks: t("المهام"), boards: t("اللوحات"), approvals: t("الموافقات"), adminboard: t("لوحة الأدمن"), office: t("المكتب"), chat: t("المحادثات"), memory: t("الذاكرة"), skills: t("المهارات وMCP"), tools: t("الأدوات"), budgets: t("الميزانية"), team: t("الفريق"), providers: t("مزودو الخدمة"), features7: t("الاجتماعات والنمو"), pair: t("الشبكة المحلية"), updates: t("التحديثات والنسخ الاحتياطي") }
+    const pageNames: Record<string,string> = { dashboard: t("نظرة عامة"), companies: t("الشركات"), projects: t("المشاريع"), employees: t("الموظفون"), departments: t("الأقسام"), tasks: t("المهام"), boards: t("اللوحات"), approvals: t("الموافقات"), adminboard: t("لوحة الأدمن"), office: t("المكتب"), chat: t("المحادثات"), memory: t("الذاكرة"), skills: t("المهارات وMCP"), tools: t("الأدوات"), budgets: t("الميزانية"), team: t("الفريق"), providers: t("مزودو الخدمة"), features7: t("الاجتماعات والنمو"), pair: t("الشبكة المحلية"), updates: t("التحديثات والنسخ الاحتياطي"), settings: t("الإعدادات") }
     const pages: Item[] = Object.entries(pageNames).map(([v, label]) => ({ kind: t("صفحة"), label, hint: v, view: v }))
     const all = [...items, ...pages]
     return (needle ? all.filter(i => (i.label + i.hint + i.kind).toLowerCase().includes(needle)) : all).slice(0, 12)
