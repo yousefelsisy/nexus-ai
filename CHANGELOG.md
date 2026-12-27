@@ -3,6 +3,14 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.9.1] - 2026-12-27
+
+### Removed
+- The desktop app's default File/Edit/View menu bar: the application
+  menu is now removed entirely (`Menu.setApplicationMenu(null)` plus
+  `autoHideMenuBar`), since the app UI carries every action. The tray
+  context menu and renderer keyboard shortcuts keep working.
+
 ## [0.9.0] - 2026-12-26
 
 User-experience bundle: actionable notifications, live work status,

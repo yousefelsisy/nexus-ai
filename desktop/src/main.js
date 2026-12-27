@@ -155,6 +155,9 @@ function createWindow() {
     width: 1280,
     height: 800,
     title: 'NEXUS AI',
+    // No File/Edit/View menu bar: the app UI carries every action,
+    // and keyboard shortcuts are handled by the renderer itself.
+    autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -163,6 +166,7 @@ function createWindow() {
     },
     show: false
   });
+  mainWindow.setMenuBarVisibility(false);
 
   // The window may only ever show the local backend UI.
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -247,6 +251,10 @@ async function initAutoUpdater() {
 }
 
 async function startup() {
+  // Remove Electron's default File/Edit/View application menu entirely.
+  // The tray context menu is separate (Menu.buildFromTemplate in
+  // createTray) and renderer keyboard shortcuts keep working.
+  Menu.setApplicationMenu(null);
   loadSettings(); saveSettings();
   const { dataDir, logsDir } = createDataDirs();
   const frontendDist = app.isPackaged ? join(process.resourcesPath, 'frontend-dist') : join(__dirname, '..', '..', 'frontend', 'dist');

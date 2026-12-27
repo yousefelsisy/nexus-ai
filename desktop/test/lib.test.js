@@ -118,6 +118,16 @@ describe('choosePort', () => {
     }
   });
 });
+describe('application menu bar', () => {
+  it('is removed entirely while the tray menu stays', () => {
+    const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /Menu\.setApplicationMenu\(null\)/);
+    assert.match(main, /autoHideMenuBar: true/);
+    assert.match(main, /setMenuBarVisibility\(false\)/);
+    // Tray context menu is separate and must keep working.
+    assert.match(main, /tray\.setContextMenu\(contextMenu\)/);
+  });
+});
 describe('isBackendUrl', () => {
   it('accepts only the exact backend origin', () => {
     assert.equal(isBackendUrl('http://127.0.0.1:8000/', 8000), true);
