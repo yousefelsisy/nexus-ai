@@ -171,6 +171,55 @@ export function clampToGrid(value: number, min: number = 0): number {
   return Math.max(min, snapped)
 }
 
+/* ---- Isometric 2D projection (same visual shape as the 3D office) ----
+ * Grid cells (x right-down, y left-down) project to a diamond floor
+ * with two back walls. Editing maths stays in cells; only rendering
+ * and pointer mapping use the projection. */
+export const ISO_TILE_X = 18
+export const ISO_TILE_Y = 9
+export const ISO_WALL_H = 92
+export const ISO_PAD = 28
+
+export interface IsoOrigin { x: number; y: number }
+
+/** Origin (projection of cell 0,0) for a floor of the given depth. */
+export function isoOriginFor(depth: number): IsoOrigin {
+  return { x: depth * ISO_TILE_X + ISO_PAD, y: ISO_WALL_H + ISO_PAD }
+}
+
+export function isoProject(cx: number, cy: number, origin: IsoOrigin): { x: number; y: number } {
+  return {
+    x: origin.x + (cx - cy) * ISO_TILE_X,
+    y: origin.y + (cx + cy) * ISO_TILE_Y,
+  }
+}
+
+/** Inverse of isoProject: screen point (SVG units) -> fractional cells. */
+export function isoUnproject(px: number, py: number, origin: IsoOrigin): { x: number; y: number } {
+  const dx = (px - origin.x) / ISO_TILE_X
+  const dy = (py - origin.y) / ISO_TILE_Y
+  return { x: (dx + dy) / 2, y: (dy - dx) / 2 }
+}
+
+export function isoCanvasSize(
+  widthCells: number, depthCells: number, origin: IsoOrigin,
+): { width: number; height: number } {
+  return {
+    width: origin.x + widthCells * ISO_TILE_X + ISO_PAD,
+    height: origin.y + (widthCells + depthCells) * ISO_TILE_Y + 56,
+  }
+}
+
+/** SVG polygon points for a cell rectangle's floor diamond. */
+export function isoRectPoints(
+  x: number, y: number, w: number, h: number, origin: IsoOrigin, lift = 0,
+): string {
+  return [
+    isoProject(x, y, origin), isoProject(x + w, y, origin),
+    isoProject(x + w, y + h, origin), isoProject(x, y + h, origin),
+  ].map((pt) => `${pt.x},${pt.y - lift}`).join(' ')
+}
+
 export function layoutToCanvasSize(layout: OfficeLayoutData): { width: number; height: number } {
   const size = officeSizeOf(layout)
   const bounds = contentBounds(layout)

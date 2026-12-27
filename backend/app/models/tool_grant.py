@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -19,7 +19,7 @@ class ToolGrant(Base):
         Text, nullable=True
     )  # JSON text: {"paths": [...], "domains": [...], "commands": [...]}
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
     employee = relationship("Employee", backref="tool_grants")

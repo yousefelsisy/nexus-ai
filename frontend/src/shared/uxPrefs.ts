@@ -22,12 +22,12 @@ export interface UiPrefs {
 
 export const DEFAULT_PREFS: UiPrefs = {
   mode: 'advanced',
-  accent: '#e9a13b',
+  accent: '#d97706',
   fontScale: 1,
   sidebarOrder: [],
   hiddenNav: [],
   cardOrder: [],
-  hiddenCards: [],
+  hiddenCards: ['running', 'approvals', 'admin'],
 }
 
 export const ACCENT_CHOICES = ['#e9a13b', '#22d3ee', '#3b82f6', '#22c55e', '#a855f7', '#ef4444', '#ec4899']
@@ -58,7 +58,7 @@ function idList(value: unknown): string[] {
 export function loadPrefs(userId?: string | null): UiPrefs {
   try {
     const raw = localStorage.getItem(storageKey(userId))
-    if (!raw) return { ...DEFAULT_PREFS, sidebarOrder: [], hiddenNav: [], cardOrder: [], hiddenCards: [] }
+    if (!raw) return { ...DEFAULT_PREFS, sidebarOrder: [], hiddenNav: [], cardOrder: [], hiddenCards: [...DEFAULT_PREFS.hiddenCards] }
     const parsed = JSON.parse(raw) as Partial<UiPrefs>
     return {
       mode: parsed.mode === 'simple' ? 'simple' : 'advanced',
@@ -70,7 +70,7 @@ export function loadPrefs(userId?: string | null): UiPrefs {
       hiddenCards: idList(parsed.hiddenCards),
     }
   } catch {
-    return { ...DEFAULT_PREFS, sidebarOrder: [], hiddenNav: [], cardOrder: [], hiddenCards: [] }
+    return { ...DEFAULT_PREFS, sidebarOrder: [], hiddenNav: [], cardOrder: [], hiddenCards: [...DEFAULT_PREFS.hiddenCards] }
   }
 }
 

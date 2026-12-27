@@ -173,15 +173,18 @@ class BudgetService:
         session: AsyncSession,
         company_id: str,
         monthly_budget_usd: float | None = None,
+        clear: bool = False,
     ) -> Company:
-        """Update company monthly budget."""
+        """Update company monthly budget. clear=True removes the cap."""
         stmt = select(Company).where(Company.id == company_id)
         company = (await session.execute(stmt)).scalar_one_or_none()
 
         if not company:
             raise BudgetExhaustedError("Company not found", details={"company_id": company_id})
 
-        if monthly_budget_usd is not None:
+        if clear:
+            company.monthly_budget_usd = None
+        elif monthly_budget_usd is not None:
             company.monthly_budget_usd = monthly_budget_usd
 
         session.add(company)
@@ -195,15 +198,18 @@ class BudgetService:
         session: AsyncSession,
         employee_id: str,
         per_task_cap_usd: float | None = None,
+        clear: bool = False,
     ) -> Employee:
-        """Update employee per-task cost cap."""
+        """Update employee per-task cost cap. clear=True removes it."""
         stmt = select(Employee).where(Employee.id == employee_id)
         employee = (await session.execute(stmt)).scalar_one_or_none()
 
         if not employee:
             raise BudgetExhaustedError("Employee not found", details={"employee_id": employee_id})
 
-        if per_task_cap_usd is not None:
+        if clear:
+            employee.per_task_cap_usd = None
+        elif per_task_cap_usd is not None:
             employee.per_task_cap_usd = per_task_cap_usd
 
         session.add(employee)

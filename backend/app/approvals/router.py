@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app import db
@@ -55,8 +55,8 @@ class ApprovalRequestPublic(BaseModel):
 class ApprovalAction(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    reason: str | None = None
-    reviewer_note: str | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+    reviewer_note: str | None = Field(default=None, max_length=2000)
 
 
 async def get_approval_in_company(approval_id: str, company_id: str) -> ApprovalRequest | None:
@@ -138,7 +138,7 @@ async def approve_request(
 
         # Resume the task if it exists
         if approval.task_id:
-            task_stmt = select(Task).where(Task.id == approval.task_id)
+            task_stmt = select(Task).where(Task.id == approval.task_id, Task.company_id == company_id)
             task = (await session.execute(task_stmt)).scalar_one_or_none()
 
             if task and task.status == TaskStatus.WAITING_FOR_APPROVAL.value:
@@ -157,7 +157,12 @@ async def approve_request(
     if resume_task_id:
         from app.tasks.router import run_task
 
-        await run_task(resume_task_id, company_id, user)
+        try:
+            await run_task(resume_task_id, company_id, user)
+        except Exception:
+            # The approval is already committed; a resume race (task
+            # cancelled/deleted meanwhile) must not report failure.
+            logger.warning("approval_resume_failed", approval_id=approval_id, task_id=resume_task_id)
 
     logger.info("approval_approved", approval_id=approval_id, user_id=user.id)
     return result
@@ -200,7 +205,7 @@ async def reject_request(
 
         # Cancel the task if it exists
         if approval.task_id:
-            task_stmt = select(Task).where(Task.id == approval.task_id)
+            task_stmt = select(Task).where(Task.id == approval.task_id, Task.company_id == company_id)
             task = (await session.execute(task_stmt)).scalar_one_or_none()
 
             if task and task.status == TaskStatus.WAITING_FOR_APPROVAL.value:

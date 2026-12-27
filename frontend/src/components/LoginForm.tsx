@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
 import { login } from '../api/auth'
 import { RememberMeField } from './RememberMeField'
@@ -47,9 +48,9 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
 
       <div className="form-group">
         <label htmlFor="password">{t("كلمة المرور")}</label>
-        <input
-          type="password"
+        <PasswordInput
           id="password"
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="••••••••"

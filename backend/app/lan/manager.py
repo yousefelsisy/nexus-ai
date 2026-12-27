@@ -114,7 +114,10 @@ def lan_ipv4_addresses() -> list[str]:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
-        return addr.is_private and not addr.is_loopback
+        return any(
+            addr in ipaddress.ip_network(net)
+            for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+        )
 
     found: list[str] = []
     try:
@@ -240,6 +243,10 @@ class LanServerManager:
         with self._lock:
             if self.running:
                 if self._port == port:
+                    # Re-persist: if the settings file was deleted or
+                    # corrupted while running, autostart must still
+                    # resume a server the owner left enabled.
+                    self._settings_saved = save_settings(True, port)
                     return self.status()
                 raise AlreadyRunningError(self._port)
             self._clear_dead_locked()
@@ -357,8 +364,9 @@ class LanServerManager:
         running = self.running
         port = self._port if running else None
         addresses = []
+        ips = lan_ipv4_addresses()
         if running:
-            for ip in lan_ipv4_addresses():
+            for ip in ips:
                 url = f"http://{ip}:{port}"
                 buf = io.BytesIO()
                 segno.make(url, error="m").save(buf, kind="svg", scale=6, border=2)
@@ -374,7 +382,7 @@ class LanServerManager:
             "started_at": self._started_at if running else None,
             "last_error": self._last_error,
             "env_lan_mode": os.environ.get("NEXUS_LAN") == "1",
-            "lan_ips": lan_ipv4_addresses(),
+            "lan_ips": ips,
             "addresses": addresses,
             "urls": [a["url"] for a in addresses],
             "http_warning": HTTP_WARNING,

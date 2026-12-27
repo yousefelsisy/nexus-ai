@@ -65,14 +65,14 @@ export interface DetectedRoomMeta {
   head_employee_id?: string | null
 }
 /** Bright daylight office: light wood floor, near-white walls, white desks. */
-export const DEFAULT_THEME: OfficeTheme = { floor_color: '#ecd9b8', wall_color: '#f4f7fb', desk_color: '#ffffff' }
+export const DEFAULT_THEME: OfficeTheme = { floor_color: '#f4eee1', wall_color: '#f0e8d8', desk_color: '#ffffff' }
 
 /** Older saved layouts carrying a previous default palette get the bright
  *  daylight look on display (custom colours are left untouched). */
 const LEGACY_DEFAULTS: Record<keyof OfficeTheme, string[]> = {
-  floor_color: ['#c8a06b', '#dbe4f0'],
-  wall_color: ['#a8bdd6', '#8fa3bf'],
-  desk_color: ['#b07d4f'],
+  floor_color: ['#c8a06b', '#dbe4f0', '#ecd9b8', '#e6d3ae'],
+  wall_color: ['#a8bdd6', '#8fa3bf', '#f4f7fb', '#eef3f8'],
+  desk_color: ['#b07d4f', '#f7f4ee'],
 }
 export function brightenTheme(theme?: Partial<OfficeTheme> | null): OfficeTheme {
   const merged = { ...DEFAULT_THEME, ...(theme ?? {}) }

@@ -44,8 +44,8 @@ class CompanyUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str | None = Field(default=None, max_length=255)
-    description: str | None = None
-    status: str | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    status: str | None = Field(default=None, max_length=32)
     monthly_budget_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @field_validator("name")
@@ -261,17 +261,25 @@ async def update_company(
         if not company:
             raise NotFoundError("Company not found")
 
+        fields = company_in.model_fields_set
         if company_in.name is not None:
             company.name = company_in.name
-        if company_in.description is not None:
+        if "description" in fields:
             company.description = company_in.description
         if company_in.status is not None:
             if company_in.status not in [st.value for st in CompanyStatus]:
                 from app.errors import ValidationError
 
                 raise ValidationError("Invalid company status")
+            # Archiving/unarchiving is owner-only (DELETE endpoint);
+            # a company admin must not bypass it through PATCH.
+            if (
+                company_in.status == CompanyStatus.ARCHIVED.value
+                or company.status == CompanyStatus.ARCHIVED.value
+            ) and company_in.status != company.status:
+                await require_company_role(session, company_id, user, CompanyRole.OWNER)
             company.status = company_in.status
-        if company_in.monthly_budget_usd is not None:
+        if "monthly_budget_usd" in fields:
             company.monthly_budget_usd = company_in.monthly_budget_usd
 
         session.add(company)

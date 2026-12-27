@@ -44,6 +44,18 @@ globalThis.EventSource = vi.fn().mockImplementation(function (url: string) {
 globalThis.requestAnimationFrame = vi.fn((cb) => setTimeout(cb, 0))
 globalThis.cancelAnimationFrame = vi.fn((id) => clearTimeout(id))
 
+
+// Isometric projection of a cell centre for the default test layout
+// (28x18 floor: origin 352,120; tile 18x9). See officeHelpers iso*.
+const iso = (cx: number, cy: number) => ({
+  clientX: 352 + (cx - cy) * 18,
+  clientY: 120 + (cx + cy + 1) * 9,
+})
+const isoDelta = (from: { clientX: number; clientY: number }, dx: number, dy: number) => ({
+  clientX: from.clientX + (dx - dy) * 18,
+  clientY: from.clientY + (dx + dy) * 9,
+})
+
 const layout = (over: Record<string, unknown> = {}) => ({
   schema_version: 1,
   rooms: [
@@ -234,12 +246,12 @@ describe('OfficeSection', () => {
 
     const canvas = screen.getByTestId('office-canvas')
     // Ghost follows the cursor, snapped to the 20px grid (cell 10,7)
-    fireEvent.mouseMove(canvas, { clientX: 205, clientY: 145 })
+    fireEvent.mouseMove(canvas, iso(10, 7))
     const ghost = screen.getByTestId('build-ghost')
-    expect(ghost).toHaveAttribute('x', '200')
-    expect(ghost).toHaveAttribute('y', '140')
+    expect(ghost).toHaveAttribute('data-cell-x', '10')
+    expect(ghost).toHaveAttribute('data-cell-y', '7')
 
-    fireEvent.click(canvas, { clientX: 205, clientY: 145 })
+    fireEvent.click(canvas, iso(10, 7))
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('حفظ'))
@@ -269,7 +281,7 @@ describe('OfficeSection', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(toolBtn).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.click(screen.getByTestId('office-canvas'), { clientX: 200, clientY: 100 })
+    fireEvent.click(screen.getByTestId('office-canvas'), iso(10, 5))
     expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
   })
 
@@ -283,14 +295,14 @@ describe('OfficeSection', () => {
 
     const canvas = screen.getByTestId('office-canvas')
     fireEvent.click(screen.getByText('إضافة باب'))
-    fireEvent.click(canvas, { clientX: 200, clientY: 100 })
+    fireEvent.click(canvas, iso(10, 5))
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
 
     // Place again, undo with the toolbar button
-    fireEvent.click(canvas, { clientX: 220, clientY: 100 })
+    fireEvent.click(canvas, iso(11, 5))
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
     fireEvent.click(screen.getByText('تراجع'))
     expect(screen.queryByText('⬤ تغييرات غير محفوظة')).not.toBeInTheDocument()
@@ -311,16 +323,16 @@ describe('OfficeSection', () => {
     const canvas = screen.getByTestId('office-canvas')
 
     // Desk 2 at cell (8,2): drag +2 cells right, +2 down
-    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), { clientX: 170, clientY: 50 })
-    fireEvent.mouseMove(canvas, { clientX: 213, clientY: 93 })
+    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), iso(8, 2))
+    fireEvent.mouseMove(canvas, isoDelta(iso(8, 2), 2, 2))
     fireEvent.mouseUp(canvas)
     // Wall at (18,2): drag +1 cell right
-    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
-    fireEvent.mouseMove(canvas, { clientX: 385, clientY: 50 })
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), iso(18, 2))
+    fireEvent.mouseMove(canvas, isoDelta(iso(18, 2), 1, 0))
     fireEvent.mouseUp(canvas)
     // Door at (20,2): drag +3 cells down
-    fireEvent.mouseDown(screen.getByTestId('door-door_1'), { clientX: 405, clientY: 50 })
-    fireEvent.mouseMove(canvas, { clientX: 405, clientY: 110 })
+    fireEvent.mouseDown(screen.getByTestId('door-door_1'), iso(20, 2))
+    fireEvent.mouseMove(canvas, isoDelta(iso(20, 2), 0, 3))
     fireEvent.mouseUp(canvas)
 
     fireEvent.click(screen.getByText('حفظ'))
@@ -349,7 +361,7 @@ describe('OfficeSection', () => {
     render(<OfficeSection companyId="company-1" />)
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
 
-    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), iso(18, 2))
     fireEvent.mouseUp(screen.getByTestId('office-canvas'))
     fireEvent.keyDown(window, { key: 'r' })
     fireEvent.click(screen.getByText('حفظ'))
@@ -360,7 +372,7 @@ describe('OfficeSection', () => {
     const saved = JSON.parse(JSON.parse(putCall![1].body).layout)
     expect(saved.walls[0]).toMatchObject({ w: 6, h: 1 })
 
-    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), { clientX: 365, clientY: 50 })
+    fireEvent.mouseDown(screen.getByTestId('wall-wall_1'), iso(18, 2))
     fireEvent.mouseUp(screen.getByTestId('office-canvas'))
     fireEvent.keyDown(window, { key: 'Delete' })
     expect(screen.queryByTestId('wall-wall_1')).not.toBeInTheDocument()
@@ -386,7 +398,7 @@ describe('OfficeSection', () => {
 
     fireEvent.click(screen.getByText('إضافة حائط'))
     // Hover cell (12,2): vertical ghost wall closes the box
-    fireEvent.mouseMove(screen.getByTestId('office-canvas'), { clientX: 245, clientY: 45 })
+    fireEvent.mouseMove(screen.getByTestId('office-canvas'), iso(12, 2))
     expect(screen.getByTestId('build-ghost')).toBeInTheDocument()
     expect(screen.getByTestId('detected-room-preview')).toBeInTheDocument()
     expect(screen.getByTestId('build-hint')).toHaveTextContent('غرف مكتشفة: 1')
@@ -405,17 +417,17 @@ describe('OfficeSection', () => {
 
     fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
     const canvas = screen.getByTestId('office-canvas')
-    fireEvent.mouseMove(canvas, { clientX: 205, clientY: 205 })
-    expect(screen.getByTestId('build-ghost')).toHaveAttribute('width', '100') // sofa 5 cells
-    fireEvent.click(canvas, { clientX: 205, clientY: 205 })
+    fireEvent.mouseMove(canvas, iso(10, 10))
+    expect(screen.getByTestId('build-ghost')).toHaveAttribute('data-w', '5') // sofa 5 cells
+    fireEvent.click(canvas, iso(10, 10))
     const placed = document.querySelector('[data-testid^="decor-"]')!
     expect(placed).toBeTruthy()
-    expect(placed.getAttribute('data-decor-kind')).toBe('sofa')
+    expect(placed.getAttribute('data-decor-item-kind')).toBe('sofa')
 
     // Drag it +2 cells, then save and verify persisted decor
     fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!) // stop placing
-    fireEvent.mouseDown(placed, { clientX: 210, clientY: 210 })
-    fireEvent.mouseMove(canvas, { clientX: 250, clientY: 210 })
+    fireEvent.mouseDown(placed, iso(10, 10))
+    fireEvent.mouseMove(canvas, isoDelta(iso(10, 10), 2, 0))
     fireEvent.mouseUp(canvas)
     fireEvent.click(screen.getByText('حفظ'))
     await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
@@ -426,7 +438,7 @@ describe('OfficeSection', () => {
     expect(saved.decor[0]).toMatchObject({ kind: 'sofa', x: 12, y: 10, w: 5, h: 2 })
 
     // Delete the selected piece
-    fireEvent.mouseDown(document.querySelector('[data-testid^="decor-"]')!, { clientX: 250, clientY: 210 })
+    fireEvent.mouseDown(document.querySelector('[data-testid^="decor-"]')!, iso(12, 10))
     fireEvent.mouseUp(canvas)
     fireEvent.keyDown(window, { key: 'Delete' })
     expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
@@ -670,12 +682,12 @@ describe('unrestricted editing + wall joining (component)', () => {
     const canvas = screen.getByTestId('office-canvas')
     // Vertical wall clicked 1 cell short of the corner (12,3) snaps to (12,2)
     fireEvent.click(screen.getByText('إضافة حائط'))
-    fireEvent.mouseMove(canvas, { clientX: 245, clientY: 65 })
-    expect(screen.getByTestId('build-ghost')).toHaveAttribute('y', '40')
-    fireEvent.click(canvas, { clientX: 245, clientY: 65 })
+    fireEvent.mouseMove(canvas, iso(12, 3))
+    expect(screen.getByTestId('build-ghost')).toHaveAttribute('data-cell-y', '2')
+    fireEvent.click(canvas, iso(12, 3))
     // Horizontal wall clicked with a 1-cell gap after w_top merges into it
     fireEvent.click(screen.getByText('حائط أفقي'))
-    fireEvent.click(canvas, { clientX: 285, clientY: 25 }) // cell (14,1)
+    fireEvent.click(canvas, iso(14, 1)) // cell (14,1)
     fireEvent.click(screen.getByText('حفظ'))
     await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
     const saved = savedLayout()
@@ -694,7 +706,7 @@ describe('unrestricted editing + wall joining (component)', () => {
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
     // Legacy layout derives 28x18; click cell (40,25), far outside it
     fireEvent.click(screen.getByText('إضافة مكتب'))
-    fireEvent.click(screen.getByTestId('office-canvas'), { clientX: 805, clientY: 505 })
+    fireEvent.click(screen.getByTestId('office-canvas'), iso(40, 25))
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('43×27')
     fireEvent.click(screen.getByText('حفظ'))
     await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
@@ -713,8 +725,8 @@ describe('unrestricted editing + wall joining (component)', () => {
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
     const canvas = screen.getByTestId('office-canvas')
     // Desk 2 (8,2) onto desk 1 (2,2): overlap no longer blocks the drag
-    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), { clientX: 170, clientY: 50 })
-    fireEvent.mouseMove(canvas, { clientX: 50, clientY: 50 })
+    fireEvent.mouseDown(screen.getByTestId('desk-desk_2'), iso(8, 2))
+    fireEvent.mouseMove(canvas, isoDelta(iso(8, 2), -6, 0))
     fireEvent.mouseUp(canvas)
     fireEvent.click(screen.getByText('حفظ'))
     await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
@@ -735,12 +747,12 @@ describe('unrestricted editing + wall joining (component)', () => {
     render(<OfficeSection companyId="company-1" />)
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
     const canvas = screen.getByTestId('office-canvas')
-    fireEvent.mouseDown(screen.getByTestId('wall-w_main'), { clientX: 150, clientY: 30 })
+    fireEvent.mouseDown(screen.getByTestId('wall-w_main'), iso(7, 1))
     fireEvent.mouseUp(canvas)
     const handle = screen.getByTestId('wall-handle-end')
-    fireEvent.mouseDown(handle, { clientX: 220, clientY: 30 })
+    fireEvent.mouseDown(handle, iso(10, 1))
     // Drag end to cell 13: snaps to corner column 14 (w: 7..14 = 8 cells)
-    fireEvent.mouseMove(canvas, { clientX: 265, clientY: 30 })
+    fireEvent.mouseMove(canvas, iso(13, 1))
     fireEvent.mouseUp(canvas)
     fireEvent.click(screen.getByText('حفظ'))
     await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
@@ -759,5 +771,27 @@ describe('unrestricted editing + wall joining (component)', () => {
     fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '150' } })
     fireEvent.click(screen.getByTestId('office-custom-apply'))
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('200×150')
+  })
+})
+
+describe('isometric 2D projection', () => {
+  it('projects cell corners to a diamond and inverts exactly', () => {
+    const origin = officeHelpers.isoOriginFor(18)
+    expect(origin).toEqual({ x: 352, y: 120 })
+    const top = officeHelpers.isoProject(0, 0, origin)
+    const right = officeHelpers.isoProject(28, 0, origin)
+    const bottom = officeHelpers.isoProject(28, 18, origin)
+    const left = officeHelpers.isoProject(0, 18, origin)
+    expect(top.y).toBeLessThan(right.y)
+    expect(right.x).toBeGreaterThan(bottom.x)
+    expect(bottom.y).toBeGreaterThan(left.y)
+    expect(left.x).toBeLessThan(top.x)
+    for (const [cx, cy] of [[0, 0], [10, 7], [27.5, 17.5], [40, 25]] as const) {
+      const pt = officeHelpers.isoProject(cx, cy, origin)
+      const back = officeHelpers.isoUnproject(pt.x, pt.y, origin)
+      expect(back.x).toBeCloseTo(cx)
+      expect(back.y).toBeCloseTo(cy)
+    }
+    expect(officeHelpers.isoCanvasSize(28, 18, origin).width).toBeGreaterThan(800)
   })
 })

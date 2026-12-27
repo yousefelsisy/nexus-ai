@@ -2,7 +2,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -31,10 +31,10 @@ router = APIRouter(prefix="/hiring", tags=["hiring"])
 class HiringRequestCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str
-    role_needed: str
+    title: str = Field(min_length=1, max_length=255)
+    role_needed: str = Field(min_length=1, max_length=255)
     department_id: str | None = None
-    justification: str | None = None
+    justification: str | None = Field(default=None, max_length=5000)
 
     @field_validator("title", "role_needed")
     @classmethod
@@ -43,22 +43,39 @@ class HiringRequestCreate(BaseModel):
             raise ValueError("Cannot be empty")
         return v.strip()
 
+    @field_validator("department_id", mode="before")
+    @classmethod
+    def blank_dept_is_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
 
 class HiringRequestUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str | None = None
-    role_needed: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+    role_needed: str | None = Field(default=None, max_length=255)
     department_id: str | None = None
-    justification: str | None = None
+    justification: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("title", "role_needed")
+    @classmethod
+    def validate_not_empty(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Cannot be empty")
+        return v.strip() if v is not None else v
+
+    @field_validator("department_id", mode="before")
+    @classmethod
+    def blank_dept_is_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 class HiringRequestPropose(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     # Deterministic proposal - no LLM needed
-    proposed_name: str
-    proposed_system_prompt: str
+    proposed_name: str = Field(min_length=1, max_length=255)
+    proposed_system_prompt: str = Field(min_length=1, max_length=100_000)
     proposed_rank: str = EmployeeRank.MEMBER.value
 
     @field_validator("proposed_name", "proposed_system_prompt")
@@ -230,8 +247,8 @@ async def update_hiring_request(
         if hiring_request.status != HiringRequestStatus.OPEN.value:
             raise ValidationError("Can only update open hiring requests")
 
-        # Validate department if provided
-        if hr_in.department_id is not None:
+        # Validate department if provided (explicit null clears it)
+        if "department_id" in hr_in.model_fields_set:
             if hr_in.department_id:
                 dept = await session.get(Department, hr_in.department_id)
                 if not dept or dept.company_id != company_id:
@@ -242,7 +259,7 @@ async def update_hiring_request(
             hiring_request.title = hr_in.title
         if hr_in.role_needed is not None:
             hiring_request.role_needed = hr_in.role_needed
-        if hr_in.justification is not None:
+        if "justification" in hr_in.model_fields_set:
             hiring_request.justification = hr_in.justification
 
         session.add(hiring_request)
@@ -319,6 +336,23 @@ async def approve_hiring_request(
             if not dept or dept.company_id != company_id:
                 raise NotFoundError("Department not found in this company")
 
+        if hiring_request.proposed_rank not in [r.value for r in EmployeeRank]:
+            hiring_request.proposed_rank = EmployeeRank.MEMBER.value
+        # Atomically claim proposed -> hired: a concurrent approve
+        # must not create a second employee from the same request.
+        from sqlalchemy import update as _update
+
+        claim = await session.execute(
+            _update(HiringRequest)
+            .where(
+                HiringRequest.id == hr_id,
+                HiringRequest.status == HiringRequestStatus.PROPOSED.value,
+            )
+            .values(status=HiringRequestStatus.HIRED.value)
+        )
+        if claim.rowcount != 1:
+            await session.rollback()
+            raise ValidationError("Can only approve proposed hiring requests")
         # Create employee from proposal
         employee = Employee(
             company_id=company_id,

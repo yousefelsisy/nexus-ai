@@ -108,6 +108,10 @@ def validate_folder_path(raw: str) -> str:
     # Windows drive paths (C:\... / C:/...) when running on POSIX: validate
     # components syntactically and store as given (normalized separators).
     win = PureWindowsPath(value)
+    if win.drive and not win.root:
+        # "C:foo" is drive-relative (depends on the process CWD on
+        # that drive), not an absolute path.
+        raise ValidationError("folder_path must be an absolute path")
     if win.drive and os.name != "nt":
         if ".." in win.parts:
             raise ValidationError("folder_path must not contain '..'")

@@ -233,9 +233,9 @@ export function officeThemeFor(layout: OfficeLayoutData, dark: boolean): OfficeT
   const theme = brightenTheme(layout.theme)
   if (!dark) return theme
   return {
-    floor_color: theme.floor_color === DEFAULT_THEME.floor_color ? '#22314a' : theme.floor_color,
-    wall_color: theme.wall_color === DEFAULT_THEME.wall_color ? '#33465f' : theme.wall_color,
-    desk_color: theme.desk_color === DEFAULT_THEME.desk_color ? '#2b3d59' : theme.desk_color,
+    floor_color: theme.floor_color === DEFAULT_THEME.floor_color ? '#3a2f22' : theme.floor_color,
+    wall_color: theme.wall_color === DEFAULT_THEME.wall_color ? '#4a3d2c' : theme.wall_color,
+    desk_color: theme.desk_color === DEFAULT_THEME.desk_color ? '#57493a' : theme.desk_color,
   }
 }
 

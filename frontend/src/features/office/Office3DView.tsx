@@ -19,6 +19,10 @@ interface Office3DViewProps {
   onSelectEmployee: (employeeId: string) => void
   selectedEmployeeId?: string | null
   onFallbackTo2D?: () => void
+  /** Camera panel preset: isometric 45° or straight top-down. */
+  cameraPreset?: 'iso' | 'top'
+  /** Bump to re-apply the preset (e.g. after orbiting away). */
+  cameraNonce?: number
 }
 
 /**
@@ -28,7 +32,7 @@ interface Office3DViewProps {
  * fixed at the highest preset automatically (no quality selector, no
  * FPS cap, no auto-degrade); the FPS meter shows the true frame rate.
  */
-export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D }: Office3DViewProps) {
+export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0 }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
@@ -64,6 +68,8 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     return () => { cancelled = true }
   }, [])
 
+  const cameraPresetRef = useRef(cameraPreset)
+  cameraPresetRef.current = cameraPreset
   const selectedRef = useRef(selectedEmployeeId ?? null)
   selectedRef.current = selectedEmployeeId ?? null
   const onSelectRef = useRef(onSelectEmployee)
@@ -111,10 +117,10 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     const scene = new THREE.Scene()
     // Backdrop follows the app theme (daylight sky / night office).
     const isDark = darkRef.current
-    scene.background = new THREE.Color(isDark ? 0x0b1420 : 0xcfe9fb)
+    scene.background = new THREE.Color(isDark ? 0x211a13 : 0xf7f4ee)
     const bounds = layoutBounds(layoutRef.current)
     const span = Math.max(bounds.width, bounds.depth)
-    scene.fog = new THREE.Fog(isDark ? 0x0e1a2c : 0xdff2fd, span * 2.6, span * 5.5)
+    scene.fog = new THREE.Fog(isDark ? 0x211a13 : 0xf7f4ee, span * 2.6, span * 5.5)
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 300)
     // Fit the whole office in frame for the container's aspect ratio
     // (a fixed offset cropped the sides/labels on narrow containers).
@@ -124,11 +130,16 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       (bounds.width / 2 + 0.7) / Math.tan(hFov / 2),
       (bounds.depth / 2 + 1.1) / Math.tan(vFov / 2),
     ) * 1.12
-    camera.position.set(
-      bounds.centerX + fitDistance * 0.14,
-      fitDistance * 0.58,
-      bounds.centerZ + fitDistance * 0.8,
-    )
+    if (cameraPresetRef.current === 'top') {
+      camera.position.set(bounds.centerX, fitDistance * 1.35, bounds.centerZ + 0.01)
+    } else {
+      // True isometric-style framing: 45° azimuth, equal x/z offsets.
+      camera.position.set(
+        bounds.centerX + fitDistance * 0.62,
+        fitDistance * 0.72,
+        bounds.centerZ + fitDistance * 0.62,
+      )
+    }
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
     controls.enableDamping = true
@@ -317,14 +328,32 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     if (!ctx) return
     const bounds = layoutBounds(layoutRef.current)
     const span = Math.max(bounds.width, bounds.depth)
-    ctx.scene.background = new THREE.Color(dark ? 0x0b1420 : 0xcfe9fb)
-    ctx.scene.fog = new THREE.Fog(dark ? 0x0e1a2c : 0xdff2fd, span * 2.6, span * 5.5)
+    ctx.scene.background = new THREE.Color(dark ? 0x211a13 : 0xf7f4ee)
+    ctx.scene.fog = new THREE.Fog(dark ? 0x211a13 : 0xf7f4ee, span * 2.6, span * 5.5)
     ctx.renderer.toneMappingExposure = dark ? 1.0 : 1.18
     const hemi = ctx.scene.getObjectByName('office-hemi') as THREE.HemisphereLight | undefined
     if (hemi) { hemi.color.set(dark ? 0x8fb4dd : 0xffffff); hemi.groundColor.set(dark ? 0x1c2a3f : 0xe8d9bd); hemi.intensity = dark ? 0.85 : 1.25 }
     const sun = ctx.scene.getObjectByName('office-sun') as THREE.DirectionalLight | undefined
     if (sun) { sun.color.set(dark ? 0xffd9a0 : 0xfff1d6); sun.intensity = dark ? 1.5 : 2.1 }
   }, [dark])
+
+  // Camera panel preset: glide the orbit camera to iso / top framing.
+  useEffect(() => {
+    if (!cameraNonce) return
+    const ctx = ctxRef.current
+    if (!ctx) return
+    const bounds = layoutBounds(layoutRef.current)
+    const span = Math.max(bounds.width, bounds.depth)
+    const dist = span * 1.55
+    if (cameraPreset === 'top') {
+      ctx.camera.position.set(bounds.centerX, dist * 1.2, bounds.centerZ + 0.01)
+    } else {
+      ctx.camera.position.set(
+        bounds.centerX + dist * 0.62, dist * 0.72, bounds.centerZ + dist * 0.62)
+    }
+    ctx.controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
+    ctx.controls.update()
+  }, [cameraNonce, cameraPreset])
 
   // Presence updates recolor/relabel in place — never rebuild.
   useEffect(() => {

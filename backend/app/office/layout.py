@@ -142,16 +142,16 @@ class DecorItem(BaseModel):
 class OfficeLayoutData(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    schema_version: int = 1
-    rooms: list[RoomItem] = Field(default_factory=list)
-    desks: list[DeskItem] = Field(default_factory=list)
-    zones: list[ZoneItem] = Field(default_factory=list)
+    schema_version: int = Field(default=1, ge=1, le=100)
+    rooms: list[RoomItem] = Field(default_factory=list, max_length=2000)
+    desks: list[DeskItem] = Field(default_factory=list, max_length=2000)
+    zones: list[ZoneItem] = Field(default_factory=list, max_length=2000)
     theme: OfficeTheme = Field(default_factory=OfficeTheme)
-    walls: list[WallItem] = Field(default_factory=list)
-    doors: list[DoorItem] = Field(default_factory=list)
-    detected_rooms: list[DetectedRoomMeta] = Field(default_factory=list)
+    walls: list[WallItem] = Field(default_factory=list, max_length=2000)
+    doors: list[DoorItem] = Field(default_factory=list, max_length=2000)
+    detected_rooms: list[DetectedRoomMeta] = Field(default_factory=list, max_length=2000)
     office_size: OfficeSize = Field(default_factory=OfficeSize)
-    decor: list[DecorItem] = Field(default_factory=list)
+    decor: list[DecorItem] = Field(default_factory=list, max_length=2000)
 
     @model_validator(mode="after")
     def validate_ids_unique(self) -> "OfficeLayoutData":
@@ -178,6 +178,14 @@ class OfficeLayoutData(BaseModel):
             if d.id in decor_ids:
                 raise ValueError(f"Duplicate decor id: {d.id}")
             decor_ids.add(d.id)
+
+        for label, items in (("wall", self.walls), ("door", self.doors),
+                             ("detected room", self.detected_rooms)):
+            seen = set()
+            for item in items:
+                if item.id in seen:
+                    raise ValueError(f"Duplicate {label} id: {item.id}")
+                seen.add(item.id)
 
         # No fit-inside-office rejection: editing is unrestricted and
         # items may sit beyond the current floor size (the UI grows the
@@ -240,6 +248,8 @@ def validate_layout_json(content: str) -> OfficeLayoutData:
     except json.JSONDecodeError as e:
         raise ValueError(f"Invalid JSON: {e}") from None
 
+    if not isinstance(data, dict):
+        raise ValueError("Layout must be a JSON object")
     return OfficeLayoutData(**data)
 
 

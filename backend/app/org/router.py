@@ -1,6 +1,6 @@
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -28,9 +28,9 @@ router = APIRouter(prefix="/org", tags=["org"])
 class DepartmentCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str
-    description: str | None = None
-    color: str | None = None
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=5000)
+    color: str | None = Field(default=None, max_length=7)
     head_employee_id: str | None = None
 
     @field_validator("name")
@@ -43,17 +43,25 @@ class DepartmentCreate(BaseModel):
     @field_validator("color")
     @classmethod
     def validate_color(cls, v: str | None) -> str | None:
-        if v is not None and (not v.startswith("#") or len(v) != 7):
-            raise ValueError("Color must be a hex color like #FF5733")
+        if v is not None:
+            import re as _re
+
+            if not _re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+                raise ValueError("Color must be a hex color like #FF5733")
         return v
+
+    @field_validator("head_employee_id", mode="before")
+    @classmethod
+    def blank_head_is_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 class DepartmentUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str | None = None
-    description: str | None = None
-    color: str | None = None
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=5000)
+    color: str | None = Field(default=None, max_length=7)
     head_employee_id: str | None = None
 
     @field_validator("name")
@@ -66,9 +74,17 @@ class DepartmentUpdate(BaseModel):
     @field_validator("color")
     @classmethod
     def validate_color(cls, v: str | None) -> str | None:
-        if v is not None and (not v.startswith("#") or len(v) != 7):
-            raise ValueError("Color must be a hex color like #FF5733")
+        if v is not None:
+            import re as _re
+
+            if not _re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+                raise ValueError("Color must be a hex color like #FF5733")
         return v
+
+    @field_validator("head_employee_id", mode="before")
+    @classmethod
+    def blank_head_is_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 from datetime import datetime
@@ -79,9 +95,9 @@ class DepartmentPublic(BaseModel):
 
     id: str
     company_id: str
-    name: str
-    description: str | None = None
-    color: str | None = None
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=5000)
+    color: str | None = Field(default=None, max_length=7)
     head_employee_id: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -210,13 +226,14 @@ async def update_department(
             if not head:
                 raise NotFoundError("Head employee not found in this company")
 
+        _fields = dept_in.model_fields_set
         if dept_in.name is not None:
             department.name = dept_in.name
-        if dept_in.description is not None:
+        if "description" in _fields:
             department.description = dept_in.description
-        if dept_in.color is not None:
+        if "color" in _fields:
             department.color = dept_in.color
-        if dept_in.head_employee_id is not None:
+        if "head_employee_id" in _fields:
             department.head_employee_id = dept_in.head_employee_id
 
         session.add(department)
@@ -285,20 +302,26 @@ async def get_org_chart(
         employees = emp_result.scalars().all()
         emp_map = {e.id: e for e in employees}
 
-        # Build tree: start with CEO (rank=ceo) or employees with no manager
-        root_employees = [e for e in employees if e.manager_id is None or e.manager_id not in emp_map]
+        # Build tree. Roots are employees with no (in-company)
+        # manager; a CEO existing must not hide other roots, and a
+        # manager cycle in stored data must not recurse forever or
+        # drop the employees in it.
+        children_of: dict[str, list[Employee]] = {}
+        for e in employees:
+            if e.manager_id in emp_map and e.manager_id != e.id:
+                children_of.setdefault(e.manager_id, []).append(e)
+        rank_order = {"ceo": 0, "department_head": 1, "team_lead": 2, "senior": 3, "member": 4, "intern": 5}
+        placed: set[str] = set()
 
-        # If there's a CEO, use them as root
-        ceos = [e for e in employees if e.rank == "ceo"]
-        if ceos:
-            root_employees = ceos
-
-        def build_node(emp: Employee) -> OrgChartNode:
+        def build_node(emp: Employee, path: frozenset) -> OrgChartNode:
+            placed.add(emp.id)
             dept = dept_map.get(emp.department_id)
             is_head = bool(dept and dept.head_employee_id == emp.id)
-            children = [build_node(child) for child in employees if child.manager_id == emp.id]
-            # Sort children by rank hierarchy
-            rank_order = {"ceo": 0, "department_head": 1, "team_lead": 2, "senior": 3, "member": 4, "intern": 5}
+            children = [
+                build_node(child, path | {emp.id})
+                for child in children_of.get(emp.id, [])
+                if child.id not in path and child.id not in placed
+            ]
             children.sort(key=lambda c: rank_order.get(c.rank, 6))
             return OrgChartNode(
                 id=emp.id,
@@ -312,8 +335,13 @@ async def get_org_chart(
                 children=children,
             )
 
-        tree = [build_node(emp) for emp in root_employees]
-        rank_order = {"ceo": 0, "department_head": 1, "team_lead": 2, "senior": 3, "member": 4, "intern": 5}
+        roots = [e for e in employees if e.manager_id is None or e.manager_id not in emp_map]
+        roots.sort(key=lambda e: rank_order.get(e.rank, 6))
+        tree = [build_node(emp, frozenset()) for emp in roots]
+        # Anyone left is inside a manager cycle: surface them as roots.
+        for emp in employees:
+            if emp.id not in placed:
+                tree.append(build_node(emp, frozenset()))
         tree.sort(key=lambda n: rank_order.get(n.rank, 6))
 
         return OrgChartResponse(

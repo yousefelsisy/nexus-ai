@@ -122,9 +122,10 @@ def get_action_permission_key() -> dict:
 def parse_action_permissions(permissions_json: str) -> dict:
     """Parse permissions JSON string into dict."""
     try:
-        return json.loads(permissions_json) if permissions_json else {}
-    except json.JSONDecodeError:
+        parsed = json.loads(permissions_json) if permissions_json else {}
+    except (json.JSONDecodeError, TypeError):
         return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 async def check_action_permission(
@@ -144,11 +145,14 @@ async def check_action_permission(
     perms = parse_action_permissions(actor.action_permissions)
     perm_value = perms.get(perm_key, False)
 
+    # Only a real JSON true grants permission: a truthy string like
+    # "false" (hand-edited / imported rows) must not widen access.
+    if perm_value is not True:
+        return False
     # Special case: fire_employee requires CEO rank to bypass approval
     if action == "fire_employee":
-        return perm_value and actor.rank == EmployeeRank.CEO.value
-
-    return bool(perm_value)
+        return actor.rank == EmployeeRank.CEO.value
+    return True
 
 
 def get_manager_chain(employee: Employee) -> list[str]:
@@ -198,16 +202,21 @@ async def execute_action(
         dept_data = payload.get("dept_data", {})
         if not isinstance(dept_data, dict):
             raise ValidationError("dept_data must be an object")
+        for _field in ("name", "description", "color", "head_employee_id"):
+            if dept_data.get(_field) is not None and not isinstance(dept_data[_field], str):
+                raise ValidationError(f"dept_data.{_field} must be a string")
+        if dept_data.get("name") is not None and not dept_data["name"].strip():
+            raise ValidationError("dept_data.name cannot be empty")
         if dept_data.get("head_employee_id"):
             _head = await session.get(Employee, dept_data["head_employee_id"])
             if not _head or _head.company_id != company_id:
                 raise ValidationError("Head employee not in this company")
         dept = Department(
             company_id=company_id,
-            name=dept_data.get("name", "New Department"),
+            name=(dept_data.get("name") or "New Department").strip()[:255],
             description=dept_data.get("description"),
             color=dept_data.get("color"),
-            head_employee_id=dept_data.get("head_employee_id"),
+            head_employee_id=dept_data.get("head_employee_id") or None,
         )
         session.add(dept)
         await session.flush()
@@ -239,17 +248,26 @@ async def execute_action(
                 _ref = await session.get(_model, _ref_id)
                 if not _ref or _ref.company_id != company_id:
                     raise ValidationError("Referenced department/manager not in this company")
+        for _field in ("name", "role", "system_prompt", "rank", "department_id", "manager_id"):
+            if hire_data.get(_field) is not None and not isinstance(hire_data[_field], str):
+                raise ValidationError(f"hire_data.{_field} must be a string")
+        _rank = hr.proposed_rank or hire_data.get("rank") or EmployeeRank.MEMBER.value
+        if _rank not in [r.value for r in EmployeeRank]:
+            raise ValidationError("Invalid employee rank")
+        _name = hr.proposed_name or hire_data.get("name")
+        if not _name or not str(_name).strip():
+            raise ValidationError("Employee name is required to hire")
         # Create employee from proposal
         new_emp = Employee(
             company_id=company_id,
-            owner_user_id=actor.owner_user_id,
-            name=hr.proposed_name or hire_data.get("name"),
-            role=hire_data.get("role", hr.role_needed),
+            owner_user_id=actor.owner_user_id if actor else hr.created_by_user_id,
+            name=str(_name).strip()[:255],
+            role=str(hire_data.get("role") or hr.role_needed)[:255],
             system_prompt=hr.proposed_system_prompt or hire_data.get("system_prompt"),
-            rank=hr.proposed_rank or hire_data.get("rank", EmployeeRank.MEMBER.value),
+            rank=_rank,
             department_id=hire_data.get("department_id") or hr.department_id,
             status=EmployeeStatus.ACTIVE.value,
-            manager_id=hire_data.get("manager_id"),
+            manager_id=hire_data.get("manager_id") or None,
         )
         session.add(new_emp)
         await session.flush()
@@ -263,7 +281,7 @@ async def execute_action(
 
     elif action == "fire_employee":
         target_id = payload.get("employee_id")
-        if not target_id:
+        if not isinstance(target_id, str) or not target_id:
             raise ValidationError("employee_id required for fire_employee action")
 
         target_stmt = select(Employee).where(Employee.id == target_id, Employee.company_id == company_id)
@@ -289,11 +307,19 @@ async def execute_action(
         task_data = payload.get("task_data", {})
         if not isinstance(task_data, dict):
             raise ValidationError("task_data must be an object")
+        if actor is None:
+            raise ValidationError("create_task proposal has no acting employee")
+        _title = task_data.get("title", "New Task")
+        _prompt = task_data.get("prompt", "")
+        if not isinstance(_title, str) or not _title.strip():
+            raise ValidationError("task_data.title must be a non-empty string")
+        if not isinstance(_prompt, str) or not _prompt.strip():
+            raise ValidationError("task_data.prompt must be a non-empty string")
         task = Task(
             company_id=company_id,
             employee_id=actor.id,
-            title=task_data.get("title", "New Task"),
-            prompt=task_data.get("prompt", ""),
+            title=_title.strip()[:255],
+            prompt=_prompt.strip()[:100_000],
             status=TaskStatus.QUEUED.value,
         )
         session.add(task)
@@ -368,6 +394,9 @@ async def execute_agent_action(
                 )
                 return AgentActionResult(success=True, action=action_req.action, message=result["message"])
             except Exception as e:
+                # Roll back any flushed partial action first: logging
+                # the failure must not commit half of it.
+                await session.rollback()
                 await log_action(session, company_id, actor.id, action_req.action, action_req.payload, f"failed: {e!s}")
                 await session.commit()
                 raise ValidationError(f"Action execution failed: {e!s}") from None
@@ -472,6 +501,17 @@ async def decide_proposal(
             actor = (
                 await session.execute(select(Employee).where(Employee.id == proposal.current_reviewer_employee_id))
             ).scalar_one_or_none()
+        if actor is None and proposal.from_employee_id:
+            # Owner deciding a proposal with no reviewer: the acting
+            # employee is the proposer (create_task/hire need one).
+            actor = (
+                await session.execute(
+                    select(Employee).where(
+                        Employee.id == proposal.from_employee_id,
+                        Employee.company_id == company_id,
+                    )
+                )
+            ).scalar_one_or_none()
         if True:
             # Allow if user is owner (can always decide)
             company_stmt = select(Company).where(Company.id == company_id, Company.owner_user_id == user.id)
@@ -484,14 +524,19 @@ async def decide_proposal(
             # Execute the action
             try:
                 payload = json.loads(proposal.payload) if isinstance(proposal.payload, str) else proposal.payload
-                result = await execute_action(session, company_id, actor, proposal.action, payload)
+                if not isinstance(payload, dict):
+                    raise ValidationError("Proposal payload is corrupt")
+                # Savepoint: a failed action must not leave flushed
+                # partial rows behind when the rejection commits.
+                async with session.begin_nested():
+                    result = await execute_action(session, company_id, actor, proposal.action, payload)
                 proposal.status = ProposalStatus.EXECUTED
                 proposal.result = json.dumps(result)
-                proposal.executed_at = datetime.now(UTC)
+                proposal.executed_at = datetime.now(UTC).replace(tzinfo=None)
             except Exception as e:
                 proposal.status = ProposalStatus.REJECTED
                 proposal.result = str(e)
-                proposal.executed_at = datetime.now(UTC)
+                proposal.executed_at = datetime.now(UTC).replace(tzinfo=None)
 
         elif decision.decision == "reject":
             proposal.status = ProposalStatus.REJECTED
@@ -520,7 +565,12 @@ async def decide_proposal(
                     next_manager = ceo
             proposal.status = ProposalStatus.PENDING
             proposal.current_reviewer_employee_id = next_manager.id if next_manager else None
-            history = json.loads(proposal.history) if proposal.history else []
+            try:
+                history = json.loads(proposal.history) if proposal.history else []
+            except (json.JSONDecodeError, TypeError):
+                history = []
+            if not isinstance(history, list):
+                history = []
             history.append(
                 {
                     "action": "forward",

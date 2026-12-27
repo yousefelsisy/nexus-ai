@@ -13,7 +13,7 @@ import time
 
 import segno
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth import get_current_user, get_user_by_id
 from app.db import User
@@ -41,7 +41,7 @@ def _port(request: Request) -> int:
 
 
 class RedeemRequest(BaseModel):
-    token: str
+    token: str = Field(min_length=1, max_length=512)
 
 
 @router.post("/token")

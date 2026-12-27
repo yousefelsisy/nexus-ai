@@ -101,8 +101,12 @@ def _store_secret_locked(secret_ref: str, secret_value: str) -> None:
         with open(_get_secret_store_path()) as f:
             try:
                 data = json.load(f)
-            except json.JSONDecodeError:
-                data = {}
+            except json.JSONDecodeError as exc:
+                # Never silently wipe every other stored secret by
+                # treating a corrupt store as empty.
+                raise ValueError("Secret store is corrupt; refusing to overwrite it") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Secret store is corrupt; refusing to overwrite it")
     else:
         data = {}
 
@@ -127,7 +131,11 @@ def retrieve_secret(secret_ref: str) -> str | None:
         except json.JSONDecodeError:
             return None
 
+    if not isinstance(data, dict):
+        return None
     entry = data.get(secret_ref)
+    if not isinstance(entry, dict):
+        return None
     if not entry:
         return None
 
@@ -158,7 +166,7 @@ def _delete_secret_locked(secret_ref: str) -> bool:
         except json.JSONDecodeError:
             return False
 
-    if secret_ref not in data:
+    if not isinstance(data, dict) or secret_ref not in data:
         return False
 
     del data[secret_ref]
@@ -178,4 +186,4 @@ def secret_exists(secret_ref: str) -> bool:
         except json.JSONDecodeError:
             return False
 
-    return secret_ref in data
+    return isinstance(data, dict) and secret_ref in data

@@ -159,7 +159,14 @@ class TaskUpdate(BaseModel):
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
     prompt: str | None = Field(default=None, min_length=1, max_length=100_000)
-    status: str | None = None
+    status: str | None = Field(default=None, max_length=32)
+
+    @field_validator("title", "prompt")
+    @classmethod
+    def _not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Cannot be empty")
+        return v.strip() if v is not None else v
 
 
 class TaskPublic(BaseModel):
@@ -326,14 +333,17 @@ async def update_task(
             if not is_valid:
                 raise ConflictError(error)
 
+        if task.status == TaskStatus.RUNNING.value and (
+            task_in.title is not None or task_in.prompt is not None
+        ):
+            raise ConflictError("Cannot edit a running task; cancel it first")
         if task_in.title is not None:
             task.title = task_in.title
         if task_in.prompt is not None:
             task.prompt = task_in.prompt
         if task_in.status is not None:
-            if (
-                task_in.status == TaskStatus.CANCELLED.value
-                and task.status != TaskStatus.CANCELLED.value
+            if task_in.status == TaskStatus.CANCELLED.value and (
+                task.status != TaskStatus.CANCELLED.value or task.finished_at is None
             ):
                 # Terminal transition: stamp it, or daily-report/usage
                 # (which window on finished_at) never see the cancel.
@@ -361,6 +371,8 @@ async def delete_task(
         task = await get_task_in_company(task_id, company_id)
         if not task:
             raise NotFoundError("Task not found")
+        if task.status == TaskStatus.RUNNING.value:
+            raise ConflictError("Cannot delete a running task; cancel it first")
 
         # Derived board cards go with the task; history rows keep
         # existing with a nulled task reference (FK-safe delete).
@@ -976,9 +988,13 @@ async def run_task(
         # Update task with result
         async with db.async_session_factory() as session:
             stmt = select(Task).where(Task.id == task_id)
-            db_task = (await session.execute(stmt)).scalar_one()
+            db_task = (await session.execute(stmt)).scalar_one_or_none()
+            if db_task is None:
+                raise ConflictError("Task was deleted while running")
+            _cancelled_mid_run = db_task.status == TaskStatus.CANCELLED.value
 
-            db_task.status = TaskStatus.COMPLETED.value
+            if not _cancelled_mid_run:
+                db_task.status = TaskStatus.COMPLETED.value
             db_task.result_text = result_text
             db_task.provider_connection_id = employee.provider_connection_id
             db_task.provider_model_id = model_id
@@ -997,7 +1013,7 @@ async def run_task(
             )
 
             # Auto-capture memory on task completion
-            if _settings.MEMORY_AUTO_CAPTURE and result_text:
+            if _settings.MEMORY_AUTO_CAPTURE and result_text and not _cancelled_mid_run:
                 # Check if result looks secret-bearing
                 from app.memory.service import contains_secret
 
@@ -1024,14 +1040,15 @@ async def run_task(
                     except Exception as e:
                         logger.warning("memory_auto_capture_failed", task_id=task_id, error=str(e))
 
-            await create_notification(
+            if not _cancelled_mid_run:
+                await create_notification(
                 session, company_id=company_id, user_id=user.id, kind="task_completed",
                 title="Task completed", body=f"Task \"{db_task.title}\" completed.",
                 related_type="task", related_id=db_task.id,
                 data={"task_title": db_task.title, "employee_id": employee.id, "status": db_task.status,
                       "provider_model_id": model_id, "prompt_tokens": total_prompt_tokens,
                       "completion_tokens": total_completion_tokens, "cost_usd": cost_usd},
-            )
+                )
             await session.commit()
             await session.refresh(db_task)
 
@@ -1050,7 +1067,17 @@ async def run_task(
 
         async with db.async_session_factory() as session:
             stmt = select(Task).where(Task.id == task_id)
-            db_task = (await session.execute(stmt)).scalar_one()
+            db_task = (await session.execute(stmt)).scalar_one_or_none()
+            if db_task is None:
+                raise ConflictError("Task was deleted while running") from None
+            if db_task.status == TaskStatus.CANCELLED.value:
+                # Cancelled mid-run: keep it cancelled, do not retry.
+                if db_task.finished_at is None:
+                    db_task.finished_at = _now()
+                    session.add(db_task)
+                    await session.commit()
+                    await session.refresh(db_task)
+                return TaskPublic.model_validate(db_task)
 
             if db_task.retry_count < db_task.max_retries:
                 db_task.retry_count += 1

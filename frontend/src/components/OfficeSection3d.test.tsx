@@ -93,7 +93,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('المكتب')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'مكتب ثنائي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
     // 2D canvas should be present
@@ -107,13 +107,13 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثنائي الأبعاد')).toBeInTheDocument()
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثنائي الأبعاد' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
     // Default should be 2D active
-    const btn2d = screen.getByText('ثنائي الأبعاد')
-    const btn3d = screen.getByText('ثلاثي الأبعاد')
+    const btn2d = screen.getByRole('button', { name: 'ثنائي الأبعاد' })
+    const btn3d = screen.getByRole('button', { name: 'ثلاثي الأبعاد' })
     expect(btn2d).toHaveAttribute('aria-pressed', 'true')
     expect(btn3d).toHaveAttribute('aria-pressed', 'false')
   })
@@ -122,10 +122,10 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    const btn3d = screen.getByText('ثلاثي الأبعاد')
+    const btn3d = screen.getByRole('button', { name: 'ثلاثي الأبعاد' })
     fireEvent.click(btn3d)
 
     // Wait for 3D view to load (lazy loaded)
@@ -142,18 +142,18 @@ describe('OfficeSection - 3D View Toggle', () => {
     }, { timeout: 15000 })
 
     // Toggle button states
-    expect(screen.getByText('ثنائي الأبعاد')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByText('ثلاثي الأبعاد')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'ثنائي الأبعاد' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows editing note in 3D mode', async () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
 
     await waitFor(() => {
       expect(screen.getByText('التحرير في العرض ثنائي الأبعاد')).toBeInTheDocument()
@@ -164,24 +164,24 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
     await waitFor(() => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })
 
     // Click back to 2D
-    fireEvent.click(screen.getByText('ثنائي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثنائي الأبعاد' }))
 
     await waitFor(() => {
       expect(screen.getByTestId('office-canvas')).toBeInTheDocument()
     }, { timeout: 15000 })
 
     expect(screen.queryByTestId('office-3d-container')).not.toBeInTheDocument()
-    expect(screen.getByText('ثنائي الأبعاد')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('ثلاثي الأبعاد')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'ثنائي الأبعاد' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('sidebar panels remain visible in both modes', async () => {
@@ -192,7 +192,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     }, { timeout: 15000 })
 
     // Switch to 3D
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
     await waitFor(() => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })
@@ -216,7 +216,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     expect(screen.getByText('إضافة منطقة')).not.toBeDisabled()
 
     // Switch to 3D
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
     await waitFor(() => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })
@@ -230,10 +230,10 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
     await waitFor(() => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })
@@ -249,10 +249,10 @@ describe('OfficeSection - 3D View Toggle', () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
-      expect(screen.getByText('ثلاثي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toBeInTheDocument()
     }, { timeout: 15000 })
 
-    fireEvent.click(screen.getByText('ثلاثي الأبعاد'))
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
     await waitFor(() => {
       expect(screen.getByTestId('office-3d-container')).toBeInTheDocument()
     }, { timeout: 15000 })

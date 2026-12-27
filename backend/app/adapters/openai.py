@@ -191,12 +191,12 @@ class OpenAIAdapter:
                 raise ProviderError("Provider returned an unexpected chat payload")
             usage_data = data.get("usage", {})
             return ChatCompletion(
-                id=data.get("id", ""),
-                object=data.get("object", "chat.completion"),
-                created=data.get("created", 0),
-                model=data.get("model", ""),
-                choices=data.get("choices", []),
-                usage=usage_data,
+                id=data.get("id") if isinstance(data.get("id"), str) else "",
+                object=data.get("object") if isinstance(data.get("object"), str) else "chat.completion",
+                created=data.get("created") if isinstance(data.get("created"), int) else 0,
+                model=data.get("model") if isinstance(data.get("model"), str) else "",
+                choices=data.get("choices") if isinstance(data.get("choices"), list) else [],
+                usage=usage_data if isinstance(usage_data, dict) else {},
             )
         except httpx.HTTPStatusError as e:
             raise _status_error("Chat completion", e) from e
@@ -238,12 +238,12 @@ class OpenAIAdapter:
                 raise ProviderError("Provider returned an unexpected chat payload")
             usage_data = data.get("usage", {})
             return ChatCompletion(
-                id=data.get("id", ""),
-                object=data.get("object", "chat.completion"),
-                created=data.get("created", 0),
-                model=data.get("model", ""),
-                choices=data.get("choices", []),
-                usage=usage_data,
+                id=data.get("id") if isinstance(data.get("id"), str) else "",
+                object=data.get("object") if isinstance(data.get("object"), str) else "chat.completion",
+                created=data.get("created") if isinstance(data.get("created"), int) else 0,
+                model=data.get("model") if isinstance(data.get("model"), str) else "",
+                choices=data.get("choices") if isinstance(data.get("choices"), list) else [],
+                usage=usage_data if isinstance(usage_data, dict) else {},
             )
         except httpx.HTTPStatusError as e:
             raise _status_error("Chat completion", e) from e

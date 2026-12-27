@@ -62,13 +62,16 @@ async def check_update(user: User = Depends(_admin)):
             rel = r.json()
     except Exception:
         return base  # offline / rate-limited: stay silent
-    tag = rel.get("tag_name") or ""
-    assets = rel.get("assets") or []
+    if not isinstance(rel, dict):
+        return base
+    tag = rel.get("tag_name") if isinstance(rel.get("tag_name"), str) else ""
+    assets = rel.get("assets") if isinstance(rel.get("assets"), list) else []
+    assets = [a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)]
     data = {**base, "checked": True,
             "latest_version": tag.lstrip("vV") or None,
             "update_available": bool(tag) and service.is_newer(tag),
-            "release_url": rel.get("html_url"),
-            "notes": (rel.get("body") or "")[:4000] or None,
+            "release_url": rel.get("html_url") if isinstance(rel.get("html_url"), str) else None,
+            "notes": (rel.get("body")[:4000] if isinstance(rel.get("body"), str) else None) or None,
             "windows": _asset(assets, ".exe"),
             "linux_deb": _asset(assets, ".deb"),
             "linux_appimage": _asset(assets, ".appimage")}
@@ -111,7 +114,11 @@ async def export_backup(user: User = Depends(_admin)):
     fd, name = tempfile.mkstemp(suffix=".zip", prefix="nexus-export-")
     os.close(fd)
     dest = Path(name)
-    service.create_backup(dest, include_secrets=False, kind="export")
+    try:
+        service.create_backup(dest, include_secrets=False, kind="export")
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     return FileResponse(dest, media_type="application/zip",
                         filename="nexus-ai-backup.zip",
                         background=BackgroundTask(lambda: dest.unlink(missing_ok=True)))

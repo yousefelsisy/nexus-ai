@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import db
 from app.actions.router import router as actions_router
@@ -123,7 +123,7 @@ class HealthResponse(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(min_length=1, max_length=8192)
 
 
 class TokensResponse(BaseModel):
@@ -466,6 +466,8 @@ async def refresh_token(body: RefreshRequest, request: Request):
         raise UnauthenticatedError("Invalid refresh token") from None
 
     user_id = payload.get("sub")
+    if not isinstance(user_id, str) or not user_id:
+        raise UnauthenticatedError("Invalid refresh token")
     user = await get_user_by_id(user_id)
     if not user or not user.is_active:
         raise UnauthenticatedError("User not found or inactive")
@@ -658,6 +660,11 @@ if _frontend_dist:
                     "pairing",
                     "projects",
                     "lan/",
+                    "actions",
+                    "chat",
+                    "skills",
+                    "admin-board",
+                    "updates",
                 )
             ):
                 raise HTTPException(status_code=404, detail="Not found")

@@ -1,7 +1,7 @@
 """Tools API endpoints: manifests, grants, execution, audit log, MCP servers."""
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -59,7 +59,7 @@ class GrantCreate(BaseModel):
         # MCP tools (namespaced: mcp.{server_name}.{tool_name})
         if v.startswith("mcp."):
             parts = v.split(".", 2)
-            if len(parts) >= 3:
+            if len(parts) >= 3 and parts[1].strip() and parts[2].strip():
                 return v
             raise ValueError(f"Invalid MCP tool name: {v}")
         raise ValueError(f"Unknown tool: {v}")
@@ -381,7 +381,7 @@ async def discover_mcp_tools(
             )
             server.discovered_tools = json.dumps(discovered)
             server.health_status = "healthy"
-            server.last_checked_at = datetime.utcnow()
+            server.last_checked_at = datetime.now(UTC).replace(tzinfo=None)
             session.add(server)
             await session.commit()
 
@@ -403,7 +403,7 @@ async def discover_mcp_tools(
 
         except Exception as e:
             server.health_status = "unhealthy"
-            server.last_checked_at = datetime.utcnow()
+            server.last_checked_at = datetime.now(UTC).replace(tzinfo=None)
             session.add(server)
             await session.commit()
             return DiscoverResponse(
@@ -712,7 +712,15 @@ async def create_mcp_server(
             enabled=server_in.enabled,
         )
         session.add(server)
-        await session.commit()
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            if secret_ref:
+                from app.secret_store import delete_secret
+
+                delete_secret(secret_ref)
+            raise
         await session.refresh(server)
 
     return _mcp_public(server)
@@ -834,22 +842,43 @@ async def update_mcp_server(
             server.args = json.dumps(server_in.args)
         if server_in.url is not None:
             server.url = server_in.url
-        if server_in.secret_value:
-            import uuid as _uuid
+        _old_secret_ref = server.secret_ref
+        _new_secret_ref = None
+        if "secret_value" in server_in.model_fields_set:
+            if server_in.secret_value:
+                import uuid as _uuid
 
-            from app.secret_store import delete_secret, store_secret
+                from app.secret_store import store_secret
 
-            if server.secret_ref:
-                delete_secret(server.secret_ref)
-            server.secret_ref = f"mcp-{_uuid.uuid4()}"
-            store_secret(server.secret_ref, server_in.secret_value)
+                _new_secret_ref = f"mcp-{_uuid.uuid4()}"
+                store_secret(_new_secret_ref, server_in.secret_value)
+                server.secret_ref = _new_secret_ref
+            else:
+                # Explicit empty/null secret clears the stored key.
+                server.secret_ref = None
         if server_in.employee_id is not None:
             server.employee_id = server_in.employee_id or None
         if server_in.enabled is not None:
             server.enabled = server_in.enabled
 
         session.add(server)
-        await session.commit()
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            if _new_secret_ref:
+                from app.secret_store import delete_secret
+
+                delete_secret(_new_secret_ref)
+            raise
+        if (
+            "secret_value" in server_in.model_fields_set
+            and _old_secret_ref
+            and _old_secret_ref != _new_secret_ref
+        ):
+            from app.secret_store import delete_secret
+
+            delete_secret(_old_secret_ref)
         await session.refresh(server)
 
     return _mcp_public(server)
@@ -874,12 +903,12 @@ async def delete_mcp_server(
             raise NotFoundError("MCP server not found")
         if (server.transport == "stdio" or server.secret_ref) and not getattr(user, "is_admin", False):
             raise ValidationError("Deleting stdio/secret-bearing MCP servers requires the instance admin")
-        if server.secret_ref:
-            from app.secret_store import delete_secret
-
-            delete_secret(server.secret_ref)
-
+        _secret_ref = server.secret_ref
         await session.delete(server)
         await session.commit()
+        if _secret_ref:
+            from app.secret_store import delete_secret
+
+            delete_secret(_secret_ref)
 
     return {"message": "MCP server deleted"}

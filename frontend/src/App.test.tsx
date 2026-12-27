@@ -186,7 +186,12 @@ describe('Companies List', () => {
     render(<App />)
 
     await waitFor(() => {
-      expect(screen.getByText('الشركات')).toBeInTheDocument()
+      expect(screen.getAllByText('الشركات').length).toBeGreaterThan(0)
+      // Grouped sidebar + top bar search (2026-12-27 redesign)
+      expect(screen.getAllByText('العمل').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('المكتب').length).toBeGreaterThan(0)
+      expect(screen.getByLabelText('بحث شامل')).toBeInTheDocument()
+      expect(document.querySelector('.page-transition')).toBeTruthy()
     })
   })
 })

@@ -50,11 +50,18 @@ import {
   walkCycle,
   pointAlongPath,
   MAX_WALKERS,
+  ISO_WALL_H,
+  isoOriginFor,
+  isoProject,
+  isoUnproject,
+  isoCanvasSize,
+  isoRectPoints,
+  type IsoOrigin,
 } from './officeHelpers'
 import { DeskCharacter } from './DeskCharacter'
 import { notify } from './Toasts'
 import { detectRooms } from '../features/office/rooms'
-const DEFAULT_THEME = { floor_color: '#ecd9b8', wall_color: '#f4f7fb', desk_color: '#ffffff' }
+const DEFAULT_THEME = { floor_color: '#f4eee1', wall_color: '#f0e8d8', desk_color: '#ffffff' }
 import {
   getTaskBoard,
   getMemoryBoard,
@@ -114,53 +121,21 @@ function Plant2D({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
   )
 }
 
-/** Daylight window band across the top of the floorplan: sky, sun,
- *  clouds, pale city skyline and white mullions. */
-function WindowStrip({ width }: { width: number }) {
-  const buildings = []
-  for (let x = 6, i = 0; x < width; x += 34, i++) {
-    const h = 14 + ((i * 37) % 18)
-    buildings.push(<rect key={x} x={x} y={44 - h} width={26} height={h} fill="var(--office-building)" opacity={0.8} />)
-    for (let wy = 44 - h + 4; wy < 40; wy += 7)
-      buildings.push(<rect key={`${x}-${wy}`} x={x + 4 + (i % 3) * 6} y={wy} width={4} height={4} fill="var(--office-window-frame)" opacity={0.75} />)
-  }
-  const mullions = []
-  for (let x = 0; x <= width; x += 56)
-    mullions.push(<rect key={x} x={x - 2.5} y={0} width={5} height={44} fill="var(--office-window-frame)" />)
+/** Isometric box: top diamond + two front faces (desk / wall / door). */
+function IsoBox({ x, y, w, h, height, origin, top, left, right, stroke, strokeWidth = 1.2, dash }: {
+  x: number; y: number; w: number; h: number; height: number; origin: IsoOrigin
+  top: string; left: string; right: string; stroke?: string; strokeWidth?: number; dash?: string
+}) {
+  const P = (cx: number, cy: number) => isoProject(cx, cy, origin)
+  const a = P(x, y + h), b = P(x + w, y + h), c = P(x + w, y)
   return (
-    <g pointerEvents="none" aria-hidden="true" data-testid="office-windows">
-      <rect x={0} y={0} width={width} height={44} fill="url(#office-sky)" />
-      <circle cx={width - 64} cy={13} r={9} fill="var(--office-sun)" />
-      <circle cx={width - 64} cy={13} r={14} fill="var(--office-sun)" opacity={0.35} />
-      {[70, 210, 360].map((x) => (
-        <g key={x} fill="var(--office-window-frame)" opacity={0.92}>
-          <ellipse cx={x % Math.max(width, 1)} cy={13} rx={22} ry={7} />
-          <ellipse cx={(x % Math.max(width, 1)) + 14} cy={10} rx={15} ry={6} />
-        </g>
-      ))}
-      {buildings}
-      {mullions}
-      <rect x={0} y={21} width={width} height={4} fill="var(--office-window-frame)" opacity={0.9} />
-      <rect x={0} y={42} width={width} height={5} fill="var(--office-window-frame)" />
-      <rect x={0} y={47} width={width} height={3} fill="var(--office-floor-line)" />
-    </g>
-  )
-}
-
-/** Clean desk: monitor, keyboard, mouse only. No lamps/props clutter —
- *  decor exists only where the user placed it from the catalog. */
-function DeskProps({ desk, occupied }: { desk: DeskItem; occupied: boolean }) {
-  const x = desk.x * GRID_SIZE, y = desk.y * GRID_SIZE
-  const w = desk.w * GRID_SIZE, h = desk.h * GRID_SIZE
-  const mx = x + w / 2, my = y + 6
-  return (
-    <g pointerEvents="none" aria-hidden="true">
-      <rect x={mx - 20} y={my} width={40} height={24} rx={3} fill="#1f2937" />
-      <rect x={mx - 17} y={my + 3} width={34} height={18} rx={1.5} fill={occupied ? '#e0f2fe' : '#e2e8f0'} />
-      {occupied && <rect x={mx - 17} y={my + 3} width={34} height={5} fill="#38bdf8" opacity={0.8} />}
-      <rect x={mx - 2} y={my + 24} width={4} height={4} fill="#334155" />
-      <rect x={mx - 17} y={y + h - 10} width={34} height={7} rx={2} fill="var(--office-surface)" stroke="var(--color-border)" />
-      <ellipse cx={mx + 25} cy={y + h - 6} rx={4} ry={5.5} fill="#334155" />
+    <g pointerEvents="none">
+      <polygon points={`${a.x},${a.y} ${b.x},${b.y} ${b.x},${b.y - height} ${a.x},${a.y - height}`}
+        fill={left} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
+      <polygon points={`${b.x},${b.y} ${c.x},${c.y} ${c.x},${c.y - height} ${b.x},${b.y - height}`}
+        fill={right} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
+      <polygon points={isoRectPoints(x, y, w, h, origin, height)}
+        fill={top} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
     </g>
   )
 }
@@ -235,7 +210,11 @@ function Decor2D({ item }: { item: DecorItem }) {
   }
 }
 
-export function OfficeSection({ companyId }: { companyId: string }) {
+export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeChange }: {
+  companyId: string
+  initialViewMode?: '2d' | '3d'
+  onViewModeChange?: (mode: '2d' | '3d') => void
+}) {
   const [layoutData, setLayoutData] = useState<OfficeLayoutData | null>(null)
   const [layoutVersion, setLayoutVersion] = useState(0)
   const [employeesPlacement, setEmployeesPlacement] = useState<Array<{
@@ -273,7 +252,21 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const [resizeHeight, setResizeHeight] = useState(0)
   const [versionConflict, setVersionConflict] = useState(false)
   const [layoutUpdateNotice, setLayoutUpdateNotice] = useState(false)
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d')
+  const [viewMode, setViewModeState] = useState<'2d' | '3d'>(initialViewMode)
+  const [camPreset, setCamPreset] = useState<'iso' | 'top'>('iso')
+  const [camNonce, setCamNonce] = useState(0)
+  const setViewMode = useCallback((mode: '2d' | '3d') => {
+    setViewModeState(mode)
+    onViewModeChange?.(mode)
+  }, [onViewModeChange])
+  // Sidebar Office 2D / Office 3D entries switch the mounted section.
+  const initialModeRef = useRef(initialViewMode)
+  useEffect(() => {
+    if (initialModeRef.current !== initialViewMode) {
+      initialModeRef.current = initialViewMode
+      setViewModeState(initialViewMode)
+    }
+  }, [initialViewMode])
   const [taskBoard, setTaskBoard] = useState<TaskBoardResponse | null>(null)
   const [memoryBoard, setMemoryBoard] = useState<BoardCardPublic[]>([])
   const [boardsLoading, setBoardsLoading] = useState(false)
@@ -288,6 +281,7 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const fittedRef = useRef(false)
+  const isoOriginRef = useRef<IsoOrigin | null>(null)
   const panStartRef = useRef<{ x: number; y: number } | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
   const lastSavedRef = useRef<string | null>(null)
@@ -305,6 +299,10 @@ export function OfficeSection({ companyId }: { companyId: string }) {
       ])
       setDepartments(depts)
       const parsed = parseLayout(layoutRes.layout)
+      if (!isoOriginRef.current) {
+        const size = layoutToCanvasSize(parsed)
+        isoOriginRef.current = isoOriginFor(size.height / GRID_SIZE)
+      }
       setLayoutData(parsed)
       lastSavedRef.current = serializeLayout(parsed)
       setHistory([])
@@ -424,7 +422,9 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     if (!layoutData || fittedRef.current || viewMode !== '2d') return
     const el = canvasContainerRef.current
     if (!el || el.clientWidth === 0) return
-    const size = layoutToCanvasSize(layoutData)
+    const cells = layoutToCanvasSize(layoutData)
+    const origin = isoOriginRef.current ?? isoOriginFor(cells.height / GRID_SIZE)
+    const size = isoCanvasSize(cells.width / GRID_SIZE, cells.height / GRID_SIZE, origin)
     const z = Math.min(1.9, (el.clientWidth - 32) / size.width, (el.clientHeight - 32) / size.height)
     const zoomFit = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z))
     setZoom(zoomFit)
@@ -475,8 +475,31 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const zoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP))
   const zoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP))
   const zoomReset = () => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+    fittedRef.current = false
+    const el = canvasContainerRef.current
+    if (el && layoutData) {
+      const cells = layoutToCanvasSize(layoutData)
+      const origin = isoOriginRef.current ?? isoOriginFor(cells.height / GRID_SIZE)
+      const size = isoCanvasSize(cells.width / GRID_SIZE, cells.height / GRID_SIZE, origin)
+      const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
+        Math.min(1.9, (el.clientWidth - 32) / size.width, (el.clientHeight - 32) / size.height)))
+      setZoom(z)
+      setPan({
+        x: Math.max(16, (el.clientWidth - size.width * z) / 2),
+        y: Math.max(8, (el.clientHeight - size.height * z) / 2),
+      })
+      fittedRef.current = true
+    } else {
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+    }
+  }
+  const addFurniture = () => {
+    setViewMode('2d')
+    setDecorKind('plant')
+    setTool('addDecor')
+    setAssignState(null)
+    canvasContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
   // Layout coordinates are grid cells; the SVG is scaled by zoom and
@@ -485,10 +508,13 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   const clientToCellFloat = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect) return null
-    return {
-      x: (clientX - rect.left) / zoom / GRID_SIZE,
-      y: (clientY - rect.top) / zoom / GRID_SIZE,
-    }
+    const origin = isoOriginRef.current
+      ?? isoOriginFor(layoutData ? layoutToCanvasSize(layoutData).height / GRID_SIZE : 18)
+    return isoUnproject(
+      (clientX - rect.left) / zoom,
+      (clientY - rect.top) / zoom,
+      origin,
+    )
   }
   const clientToCell = (clientX: number, clientY: number) => {
     const f = clientToCellFloat(clientX, clientY)
@@ -1092,6 +1118,186 @@ export function OfficeSection({ companyId }: { companyId: string }) {
     }
   }
 
+  /* ---- Isometric 2D scene prep (same shape/style as the 3D office) ---- */
+  const cellW = canvasSize.width / GRID_SIZE
+  const cellD = canvasSize.height / GRID_SIZE
+  const isoOrigin = isoOriginRef.current ?? isoOriginFor(cellD)
+  const isoSize = isoCanvasSize(cellW, cellD, isoOrigin)
+  const P = (cx: number, cy: number) => isoProject(cx, cy, isoOrigin)
+  const customFloor = !!layoutData?.theme?.floor_color
+    && layoutData.theme.floor_color !== DEFAULT_THEME.floor_color
+  const customWall = !!layoutData?.theme?.wall_color
+    && layoutData.theme.wall_color !== DEFAULT_THEME.wall_color
+  const customDesk = !!layoutData?.theme?.desk_color
+    && layoutData.theme.desk_color !== DEFAULT_THEME.desk_color
+  const gridLines = (
+    <g stroke="var(--office-grid)" strokeWidth={0.7} opacity={0.5}>
+      {Array.from({ length: Math.floor(cellW / 2) + 1 }, (_, i) => i * 2).map((i) => (
+        <line key={`gx${i}`} x1={P(i, 0).x} y1={P(i, 0).y} x2={P(i, cellD).x} y2={P(i, cellD).y} />
+      ))}
+      {Array.from({ length: Math.floor(cellD / 2) + 1 }, (_, j) => j * 2).map((j) => (
+        <line key={`gy${j}`} x1={P(0, j).x} y1={P(0, j).y} x2={P(cellW, j).x} y2={P(cellW, j).y} />
+      ))}
+    </g>
+  )
+  const wallPanelLines = (
+    <g stroke="var(--office-wall-edge)" strokeWidth={0.8} opacity={0.45}>
+      {Array.from({ length: Math.floor(cellW / 4) + 1 }, (_, i) => i * 4).map((i) => (
+        <line key={`wx${i}`} x1={P(i, 0).x} y1={P(i, 0).y} x2={P(i, 0).x} y2={P(i, 0).y - ISO_WALL_H} />
+      ))}
+      {Array.from({ length: Math.floor(cellD / 4) + 1 }, (_, j) => j * 4).map((j) => (
+        <line key={`wy${j}`} x1={P(0, j).x} y1={P(0, j).y} x2={P(0, j).x} y2={P(0, j).y - ISO_WALL_H} />
+      ))}
+      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(cellW, 0).x} y2={P(cellW, 0).y - 10} />
+      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(0, cellD).x} y2={P(0, cellD).y - 10} />
+    </g>
+  )
+
+  const isoItems = (() => {
+    if (!layoutData) return null
+    type Entry = { depth: number; node: React.ReactNode }
+    const entries: Entry[] = []
+    const deskTop = customDesk ? layoutData.theme!.desk_color : 'var(--office-desk)'
+    for (const desk of layoutData.desks) {
+      const isSelected = selectedItem?.type === 'desk' && selectedItem.id === desk.id
+      const isDragging = draggedItem?.id === desk.id
+      const inset = 0.16
+      const monL = P(desk.x + 0.65, desk.y + 0.5)
+      const monR = P(desk.x + desk.w - 0.65, desk.y + 0.5)
+      entries.push({
+        depth: desk.x + desk.w + desk.y + desk.h,
+        node: (
+          <g key={`desk-${desk.id}`} data-testid={`desk-${desk.id}`}
+            style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
+            onMouseDown={(e) => startDrag(e, 'desk', desk)}
+            onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'desk', desk)}>
+            <polygon points={isoRectPoints(desk.x, desk.y, desk.w, desk.h, isoOrigin)} fill="transparent" />
+            <ellipse cx={P(desk.x + desk.w / 2, desk.y + desk.h / 2).x}
+              cy={P(desk.x + desk.w / 2, desk.y + desk.h / 2).y + 4}
+              rx={(desk.w + desk.h) * 8} ry={(desk.w + desk.h) * 3.4}
+              fill="#7c5a36" opacity={0.13} pointerEvents="none" />
+            <IsoBox x={desk.x + inset} y={desk.y + inset}
+              w={Math.max(0.4, desk.w - inset * 2)} h={Math.max(0.4, desk.h - inset * 2)}
+              height={15} origin={isoOrigin} top={deskTop}
+              left="var(--office-desk-left)" right="var(--office-desk-right)"
+              stroke={isSelected || isDragging ? 'var(--color-accent)' : 'var(--office-desk-edge)'}
+              strokeWidth={isSelected || isDragging ? 2.4 : 1.2} />
+            {/* monitor slab along the back edge, like the reference */}
+            <g pointerEvents="none">
+              <polygon
+                points={`${monL.x},${monL.y - 15} ${monR.x},${monR.y - 15} ${monR.x},${monR.y - 46} ${monL.x},${monL.y - 46}`}
+                fill="var(--office-monitor)" stroke="var(--office-desk-edge)" strokeWidth={1.2} strokeLinejoin="round" />
+              <polygon
+                points={`${monL.x + 5},${monL.y - 19} ${monR.x - 5},${monR.y - 19} ${monR.x - 5},${monR.y - 42} ${monL.x + 5},${monL.y - 42}`}
+                fill={desk.employee_id ? 'var(--office-screen-on)' : 'var(--office-screen-off)'} />
+            </g>
+          </g>
+        ),
+      })
+    }
+    for (const item of layoutData.decor ?? []) {
+      const isSelected = selectedItem?.type === 'decor' && selectedItem.id === item.id
+      const anchor = P(item.x + item.w / 2, item.y + item.h / 2)
+      const oldCx = (item.x + item.w / 2) * GRID_SIZE
+      const oldCy = (item.y + item.h / 2) * GRID_SIZE
+      entries.push({
+        depth: item.x + item.w + item.y + item.h,
+        node: (
+          <g key={`decor-${item.id}`} data-testid={`decor-${item.id}`} data-decor-item-kind={item.kind}
+            style={{ cursor: draggedItem?.id === item.id ? 'grabbing' : 'grab' }}
+            onMouseDown={(e) => startDrag(e, 'decor', item)}
+            onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'decor', item)}>
+            <polygon points={isoRectPoints(item.x, item.y, item.w, item.h, isoOrigin)} fill="transparent" />
+            {item.kind === 'rug' ? (
+              <polygon points={isoRectPoints(item.x + 0.15, item.y + 0.15, item.w - 0.3, item.h - 0.3, isoOrigin)}
+                fill={item.color || decorCatalogEntry(item.kind).color} fillOpacity={0.45}
+                stroke="var(--office-zone-inner)" strokeWidth={1.4} pointerEvents="none" />
+            ) : (
+              <g transform={`translate(${anchor.x} ${anchor.y}) scale(0.92) translate(${-oldCx} ${-oldCy})`}>
+                <Decor2D item={item} />
+              </g>
+            )}
+            {isSelected && (
+              <polygon points={isoRectPoints(item.x, item.y, item.w, item.h, isoOrigin)}
+                fill="none" stroke="var(--color-accent)" strokeWidth={2.2}
+                strokeDasharray="5,3" pointerEvents="none" />
+            )}
+          </g>
+        ),
+      })
+    }
+    for (const wall of layoutData.walls ?? []) {
+      const others = [...(layoutData.walls ?? []), ...(layoutData.doors ?? [])]
+      const bar = wallRenderRect(wall, others)
+      const bx = bar.x / GRID_SIZE, by = bar.y / GRID_SIZE
+      const bw = bar.w / GRID_SIZE, bh = bar.h / GRID_SIZE
+      const horizontal = wall.w >= wall.h
+      const isWallSelected = selectedItem?.type === 'wall' && selectedItem.id === wall.id
+      const handlePos = horizontal
+        ? [{ end: 'start' as const, at: P(bx, by + bh / 2) }, { end: 'end' as const, at: P(bx + bw, by + bh / 2) }]
+        : [{ end: 'start' as const, at: P(bx + bw / 2, by) }, { end: 'end' as const, at: P(bx + bw / 2, by + bh) }]
+      entries.push({
+        depth: wall.x + wall.w + wall.y + wall.h,
+        node: (
+          <g key={`wall-${wall.id}`} data-testid={`wall-${wall.id}`}
+            style={{ cursor: draggedItem?.id === wall.id ? 'grabbing' : 'grab' }}
+            onMouseDown={(e) => startDrag(e, 'wall', wall)}
+            onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'wall', wall)}>
+            <polygon points={isoRectPoints(wall.x, wall.y, wall.w, wall.h, isoOrigin)} fill="transparent" />
+            <IsoBox x={bx} y={by} w={bw} h={bh} height={38} origin={isoOrigin}
+              top={customWall ? layoutData.theme!.wall_color : 'var(--office-wall-top)'}
+              left="var(--office-wall-left)" right="var(--office-wall-right)"
+              stroke={isWallSelected ? 'var(--color-accent)' : 'var(--office-wall-edge)'}
+              strokeWidth={isWallSelected ? 2.4 : 1.1} />
+            {isWallSelected && handlePos.map((handle) => (
+              <circle key={handle.end} data-testid={`wall-handle-${handle.end}`}
+                cx={handle.at.x} cy={handle.at.y - 38} r={7}
+                fill="var(--color-accent)" stroke="var(--color-bg-primary)" strokeWidth={2}
+                style={{ cursor: horizontal ? 'ew-resize' : 'ns-resize' }}
+                aria-label={t("طرف الحائط")}
+                onMouseDown={(e) => startWallEndDrag(e, wall, handle.end)}
+                onTouchStart={(e) => startWallEndDrag(
+                  { clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() },
+                  wall, handle.end)} />
+            ))}
+          </g>
+        ),
+      })
+    }
+    for (const door of layoutData.doors ?? []) {
+      const bar = doorRenderRect(door, layoutData.walls ?? [])
+      const bx = bar.x / GRID_SIZE, by = bar.y / GRID_SIZE
+      const bw = bar.w / GRID_SIZE, bh = bar.h / GRID_SIZE
+      const isDoorSelected = selectedItem?.type === 'door' && selectedItem.id === door.id
+      entries.push({
+        depth: door.x + door.w + door.y + door.h,
+        node: (
+          <g key={`door-${door.id}`} data-testid={`door-${door.id}`}
+            style={{ cursor: draggedItem?.id === door.id ? 'grabbing' : 'grab' }}
+            onMouseDown={(e) => startDrag(e, 'door', door)}
+            onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'door', door)}>
+            <polygon points={isoRectPoints(door.x, door.y, door.w, door.h, isoOrigin)} fill="transparent" />
+            <IsoBox x={bx} y={by} w={bw} h={bh} height={38} origin={isoOrigin}
+              top="#fde68a" left="#fcd34d" right="#fbbf24"
+              stroke={isDoorSelected ? 'var(--color-accent)' : '#b45309'}
+              strokeWidth={1.4} dash="4,2" />
+          </g>
+        ),
+      })
+    }
+    return entries.sort((a, b) => a.depth - b.depth).map((e) => e.node)
+  })()
+
+  const roomCounts = {
+    desks: layoutData?.desks.length ?? 0,
+    working: [...presenceMap.values()].filter((p) => p.status === 'working').length,
+    waiting: [...presenceMap.values()].filter(
+      (p) => p.status === 'waiting_approval' || p.status === 'waiting_input').length,
+    idle: [...presenceMap.values()].filter(
+      (p) => p.status === 'idle' || p.status === 'paused').length,
+    decor: layoutData?.decor?.length ?? 0,
+  }
+
   if (loading) {
     return <div className="section-loading">{t("جاري تحميل المكتب...")}</div>
   }
@@ -1103,7 +1309,10 @@ export function OfficeSection({ companyId }: { companyId: string }) {
   return (
     <div className="office-section">
       <div className="office-header">
-        <h2>{t("المكتب")}</h2>
+        <div className="office-header-text">
+          <h2>{viewMode === '3d' ? t("مكتب ثلاثي الأبعاد") : t("مكتب ثنائي الأبعاد")}</h2>
+          <p className="office-subtitle">{t("نفس الطابق من الأعلى. حرّك مكتبًا في العرض ثنائي الأبعاد وسيتحرك هنا.")}</p>
+        </div>
         <div className="office-header-actions">
           {unsavedChanges && <span className="unsaved-indicator">{t("⬤ تغييرات غير محفوظة")}</span>}
           {!unsavedChanges && saveState === 'saved' && (
@@ -1125,198 +1334,58 @@ export function OfficeSection({ companyId }: { companyId: string }) {
               </button>
             </div>
           )}
-          <div className="toolbar-group" style={{ marginLeft: 'auto' }}>
+          <div className="segmented" role="group" aria-label={t("المكتب")}>
             <button
-              className={`btn ${viewMode === '2d' ? 'btn-primary' : 'btn-secondary'}`}
+              className={`segmented-btn ${viewMode === '2d' ? 'active' : ''}`}
               onClick={() => setViewMode('2d')}
+              aria-label={t("ثنائي الأبعاد")}
               aria-pressed={viewMode === '2d'}
               disabled={viewMode === '3d' && loading}
             >
-              {t("ثنائي الأبعاد")}
+              2D
             </button>
             <button
-              className={`btn ${viewMode === '3d' ? 'btn-primary' : 'btn-secondary'}`}
+              className={`segmented-btn ${viewMode === '3d' ? 'active' : ''}`}
               onClick={() => setViewMode('3d')}
+              aria-label={t("ثلاثي الأبعاد")}
               aria-pressed={viewMode === '3d'}
               disabled={viewMode === '2d' && loading}
             >
-              {t("ثلاثي الأبعاد")}
+              3D
             </button>
           </div>
-          <button className="btn btn-primary" onClick={handleSave} disabled={!unsavedChanges || saveState === 'saving'}>
+          <button className="btn btn-secondary" onClick={handleSave} disabled={!unsavedChanges || saveState === 'saving'}>
             {saveState === 'saving' ? t("جاري الحفظ...") : t("حفظ")}
+          </button>
+          <button className="btn btn-primary" onClick={addFurniture}>
+            + {t("إضافة أثاث")}
           </button>
         </div>
       </div>
 
       {error && <div className="error-message">{error}</div>}
 
-      <div className="office-toolbar">
-          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("أدوات البناء")}>
-            <span className="office-tools-label">{t("أدوات البناء")}</span>
-            {([
-              ['select', '↖', t("تحديد")],
-              ['addRoom', '▭', t("إضافة غرفة")],
-              ['addDesk', '▬', t("إضافة مكتب")],
-              ['addZone', '▨', t("إضافة منطقة")],
-              ['addWall', '┃', t("إضافة حائط")],
-              ['addWallH', '━', t("حائط أفقي")],
-              ['addDoor', '◧', t("إضافة باب")],
-            ] as Array<[Tool, string, string]>).map(([id, icon, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-tool={id}
-                className={`btn office-tool ${tool === id ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
-                aria-pressed={tool === id}
-                disabled={viewMode !== '2d'}
-                onClick={() => {
-                  if (id === 'select' || tool === id) cancelTool()
-                  else { setTool(id); setAssignState(null) }
-                }}
-              >
-                <span aria-hidden="true">{icon}</span> {label}
-              </button>
-            ))}
-            <button type="button" className="btn btn-secondary" onClick={handleUndo}
-              disabled={history.length === 0 || viewMode !== '2d'} title="Ctrl+Z">
-              <span aria-hidden="true">↩</span> {t("تراجع")}
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={rotateSelected}
-              disabled={!selectedItem || viewMode !== '2d'} title="R">
-              <span aria-hidden="true">⟳</span> {t("تدوير")}
-            </button>
-            <button type="button" className="btn btn-danger" onClick={handleDeleteSelected}
-              disabled={!selectedItem || viewMode !== '2d'} title="Delete">
-              {t("حذف المحدد")}
-            </button>
-          </div>
-          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("ديكور وأثاث")}>
-            <span className="office-tools-label">{t("ديكور وأثاث")}</span>
-            {DECOR_CATALOG.map((entry) => (
-              <button
-                key={entry.kind}
-                type="button"
-                data-decor-kind={entry.kind}
-                className={`btn office-tool ${tool === 'addDecor' && decorKind === entry.kind ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
-                aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
-                disabled={viewMode !== '2d'}
-                onClick={() => {
-                  if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
-                  else { setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null) }
-                }}
-              >
-                <span aria-hidden="true">{entry.icon}</span> {t(entry.label)}
-              </button>
-            ))}
-          </div>
-          <div className="toolbar-group office-size-controls" data-testid="office-size-controls">
-            <span className="office-tools-label">{t("حجم المكتب")}</span>
-            {layoutData && (
-              <span className="office-size-current" data-testid="office-size-current">
-                {officeSizeOf(layoutData).width}×{officeSizeOf(layoutData).depth}
-              </span>
-            )}
-            {OFFICE_SIZE_PRESETS.map((preset) => {
-              const current = layoutData ? officeSizeOf(layoutData) : null
-              const active = !!current && current.width === preset.width && current.depth === preset.depth
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  data-office-preset={`${preset.width}x${preset.depth}`}
-                  className={`btn office-tool ${active ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
-                  aria-pressed={active}
-                  disabled={viewMode !== '2d'}
-                  onClick={() => resizeOffice(preset.width, preset.depth)}
-                >
-                  {t(preset.label)} {preset.width}×{preset.depth}
-                </button>
-              )
-            })}
-            <label className="office-size-custom">
-              {t("العرض")}
-              <input type="number" min={OFFICE_MIN_WIDTH} max={OFFICE_MAX_WIDTH}
-                aria-label={t("عرض المكتب")} data-testid="office-custom-width"
-                value={customWidth}
-                placeholder={layoutData ? String(officeSizeOf(layoutData).width) : ''}
-                onChange={(e) => setCustomWidth(e.target.value)} />
-            </label>
-            <label className="office-size-custom">
-              {t("العمق")}
-              <input type="number" min={OFFICE_MIN_DEPTH} max={OFFICE_MAX_DEPTH}
-                aria-label={t("عمق المكتب")} data-testid="office-custom-depth"
-                value={customDepth}
-                placeholder={layoutData ? String(officeSizeOf(layoutData).depth) : ''}
-                onChange={(e) => setCustomDepth(e.target.value)} />
-            </label>
-            <button type="button" className="btn btn-secondary" data-testid="office-custom-apply"
-              disabled={viewMode !== '2d' || !layoutData || (!customWidth && !customDepth)}
-              onClick={() => layoutData && resizeOffice(
-                customWidth ? Number(customWidth) : officeSizeOf(layoutData).width,
-                customDepth ? Number(customDepth) : officeSizeOf(layoutData).depth)}>
-              {t("تطبيق الحجم")}
-            </button>
-          </div>
-          <div className="office-build-hint" role="status" aria-live="polite" data-testid="build-hint">
-            {viewMode !== '2d'
-              ? t("التحرير في العرض ثنائي الأبعاد")
-              : tool === 'select'
-                ? t("اسحب المكاتب والحوائط والأبواب والديكور لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")
-                : tool === 'addDecor'
-                  ? t("اضغط في أي مكان فاضي لوضع القطعة. تقدر تحركها وتدوّرها وتحذفها بعد كده.")
-                  : tool === 'addWall' || tool === 'addWallH' || tool === 'addDoor'
-                    ? t("الحوائط والأبواب تلتصق بنهايات الحوائط القريبة وتتصل بها بدون فجوات. اسحب طرف الحائط المحدد لتطويله أو تقصيره.")
-                    : t("حرّك المؤشر فوق المخطط واضغط للإضافة في المكان المظلّل. اضغط Esc للإلغاء أو اضغط الأداة مجددًا للإيقاف.")}
-            {building && previewRooms.length > 0 && (
-              <span className="office-build-rooms"> · {t("غرف مكتشفة: {0}", { 0: previewRooms.length })}</span>
-            )}
-          </div>
-          <div className="toolbar-group">
-            <button className="btn btn-secondary" onClick={zoomOut} aria-label={t("تصغير")}>−</button>
-            <span className="zoom-display">{Math.round(zoom * 100)}%</span>
-            <button className="btn btn-secondary" onClick={zoomIn} aria-label={t("تكبير")}>+</button>
-            <button className="btn btn-secondary" onClick={zoomReset}>{t("إعادة تعيين")}</button>
-          </div>
-          <div className="toolbar-group office-theme-controls">
-            <label>{t("لون الأرضية")}<input type="color" aria-label={t("لون الأرضية")} value={layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color} onChange={e => setThemeColor('floor_color', e.target.value)} /></label>
-            <label>{t("لون الحوائط")}<input type="color" aria-label={t("لون الحوائط")} value={layoutData?.theme?.wall_color ?? DEFAULT_THEME.wall_color} onChange={e => setThemeColor('wall_color', e.target.value)} /></label>
-            <label>{t("لون المكاتب")}<input type="color" aria-label={t("لون المكاتب")} value={layoutData?.theme?.desk_color ?? DEFAULT_THEME.desk_color} onChange={e => setThemeColor('desk_color', e.target.value)} /></label>
-            {selectedItem && (<>
-              <button className="btn btn-secondary" aria-label={t("تحريك لليسار")} onClick={() => moveSelected(-1, 0)}>←</button>
-              <button className="btn btn-secondary" aria-label={t("تحريك لليمين")} onClick={() => moveSelected(1, 0)}>→</button>
-              <button className="btn btn-secondary" aria-label={t("تحريك لأعلى")} onClick={() => moveSelected(0, -1)}>↑</button>
-              <button className="btn btn-secondary" aria-label={t("تحريك لأسفل")} onClick={() => moveSelected(0, 1)}>↓</button>
-            </>)}
-          </div>
-          <div className="toolbar-group">
-            {selected && (selected.type === 'room' || selected.type === 'desk' || selected.type === 'zone') && (
-              <>
-                <button className="btn btn-secondary" onClick={handleRenameStart}>
-                  {t("إعادة تسمية")}
-                </button>
-                {renameInput !== null && (
-                  <>
-                    <input
-                      type="text"
-                      value={renameInput}
-                      onChange={(e) => setRenameInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleRenameConfirm()}
-                      placeholder={t("الاسم الجديد")}
-                      style={{ width: 120 }}
-                    />
-                    <button className="btn btn-primary" onClick={handleRenameConfirm}>
-                      {t("موافق")}
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
       <div className="office-main">
         {viewMode === '2d' && (
+          <div className="office-canvas-card">
+            <div className="office-canvas-bar">
+              <button type="button" className={`canvas-bar-btn ${tool === 'select' ? 'active' : ''}`}
+                onClick={cancelTool} aria-label={t("تحديد")} title={t("تحديد")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.5" /></svg>
+              </button>
+              <button type="button" className="canvas-bar-btn" onClick={handleUndo}
+                disabled={history.length === 0} aria-label={t("تراجع")} title={t("تراجع")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
+              </button>
+              <button type="button" className="canvas-bar-btn" onClick={zoomReset}
+                aria-label={t("إعادة تعيين")} title={t("إعادة تعيين")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></svg>
+              </button>
+              <span className="canvas-bar-sep" aria-hidden="true" />
+              <button type="button" className="canvas-bar-btn" onClick={zoomOut} aria-label={t("تصغير")}>−</button>
+              <button type="button" className="canvas-bar-btn" onClick={zoomIn} aria-label={t("تكبير")}>+</button>
+              <span className="canvas-bar-meta">{t("أيزومتري")} · {Math.round(zoom * 100)}%</span>
+            </div>
           <div
             ref={canvasContainerRef}
             className={`office-canvas-container${tool !== 'select' ? ' is-building' : ''}`}
@@ -1333,366 +1402,236 @@ export function OfficeSection({ companyId }: { companyId: string }) {
           >
             <svg
               ref={svgRef}
-              width={canvasSize.width}
-              height={canvasSize.height}
+              className="office-iso-svg"
+              width={isoSize.width}
+              height={isoSize.height}
               style={{
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: '0 0',
               }}
+              role="img"
+              aria-label={t("مكتب ثنائي الأبعاد")}
             >
-              {/* Light wood floor + daylight window band */}
-              <defs>
-                <pattern id="grid" width={GRID_SIZE} height={GRID_SIZE} patternUnits="userSpaceOnUse">
-                  <path d={`M ${GRID_SIZE} 0 L 0 0 0 ${GRID_SIZE}`} fill="none" stroke="var(--office-grid)" strokeWidth="0.5" />
-                </pattern>
-                <pattern id="office-wood" width="120" height="30" patternUnits="userSpaceOnUse">
-                  <rect width="120" height="30" fill="var(--office-floor)" />
-                  <rect y="15" width="120" height="15" fill="var(--office-floor-alt)" />
-                  <path d="M0 15 H120 M0 30 H120 M40 0 V15 M90 15 V30" stroke="var(--office-floor-line)" strokeWidth="1.4" />
-                  <path d="M4 7 Q40 4 80 8 T118 7 M4 22 Q50 19 90 23 T118 22" fill="none" stroke="var(--office-floor-line)" strokeOpacity="0.55" strokeWidth="1.2" />
-                </pattern>
-                <linearGradient id="office-sky" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--office-sky-1)" />
-                  <stop offset="55%" stopColor="var(--office-sky-2)" />
-                  <stop offset="100%" stopColor="var(--office-sky-3)" />
-                </linearGradient>
-              </defs>
-              <rect width={canvasSize.width} height={canvasSize.height} fill="url(#office-wood)" />
-              <rect width={canvasSize.width} height={canvasSize.height}
-                fill={layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color}
-                fillOpacity={(layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color) === DEFAULT_THEME.floor_color ? 0 : 0.35} />
-              <rect width={canvasSize.width} height={canvasSize.height} fill="url(#grid)" opacity={0.35} />
-              <WindowStrip width={canvasSize.width} />
+              {/* Isometric floor slab + two back walls (same shape as 3D) */}
+              <g pointerEvents="none" aria-hidden="true" data-testid="office-iso-floor">
+                <polygon
+                  points={`${P(0, cellD).x},${P(0, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y + 12} ${P(0, cellD).x},${P(0, cellD).y + 12}`}
+                  fill="var(--office-slab-left)" />
+                <polygon
+                  points={`${P(cellW, 0).x},${P(cellW, 0).y} ${P(cellW, cellD).x},${P(cellW, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y + 12} ${P(cellW, 0).x},${P(cellW, 0).y + 12}`}
+                  fill="var(--office-slab-right)" />
+                <polygon points={isoRectPoints(0, 0, cellW, cellD, isoOrigin)}
+                  fill={customFloor ? layoutData?.theme?.floor_color : 'var(--office-floor)'}
+                  stroke="var(--office-floor-line)" strokeWidth={1.2} />
+                {gridLines}
+                {/* back-left wall (x = 0 edge) */}
+                <polygon
+                  points={`${P(0, 0).x},${P(0, 0).y} ${P(0, cellD).x},${P(0, cellD).y} ${P(0, cellD).x},${P(0, cellD).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
+                  fill={customWall ? layoutData?.theme?.wall_color : 'var(--office-wall-left)'}
+                  stroke="var(--office-wall-edge)" strokeWidth={1} />
+                {/* back-right wall (y = 0 edge) */}
+                <polygon
+                  points={`${P(0, 0).x},${P(0, 0).y} ${P(cellW, 0).x},${P(cellW, 0).y} ${P(cellW, 0).x},${P(cellW, 0).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
+                  fill={customWall ? layoutData?.theme?.wall_color : 'var(--office-wall-right)'}
+                  fillOpacity={customWall ? 0.82 : 1}
+                  stroke="var(--office-wall-edge)" strokeWidth={1} />
+                {wallPanelLines}
+              </g>
 
-              {/* Zones: coloured floorplan areas with furniture */}
+              {/* Zones: tinted floor areas */}
               {layoutData?.zones.map((zone) => {
                 const kind = zoneKind(zone)
                 const color = zone.color || ZONE_KIND_COLORS[kind]
                 return (
-                  <g key={zone.id} data-zone-kind={kind}>
-                    <rect
-                      x={zone.x * GRID_SIZE} y={zone.y * GRID_SIZE}
-                      width={zone.w * GRID_SIZE} height={zone.h * GRID_SIZE}
-                      fill={color} fillOpacity={0.5}
-                      stroke={color} strokeWidth={2} rx={9}
-                    />
-                    <rect
-                      x={zone.x * GRID_SIZE + 4} y={zone.y * GRID_SIZE + 4}
-                      width={zone.w * GRID_SIZE - 8} height={zone.h * GRID_SIZE - 8}
-                      fill="none" stroke="var(--office-zone-inner)" strokeOpacity={0.65} strokeWidth={1.4}
-                      strokeDasharray="5,4" rx={7} pointerEvents="none"
-                    />
-                    {/* Zone name lives in the legend under the canvas; an
-                        in-canvas pill here covered furniture and walkers. */}
+                  <g key={zone.id} data-zone-kind={kind} pointerEvents="none">
+                    <polygon points={isoRectPoints(zone.x, zone.y, zone.w, zone.h, isoOrigin)}
+                      fill={color} fillOpacity={0.32} stroke={color} strokeWidth={1.6} />
+                    <polygon points={isoRectPoints(zone.x + 0.3, zone.y + 0.3, Math.max(0.1, zone.w - 0.6), Math.max(0.1, zone.h - 0.6), isoOrigin)}
+                      fill="none" stroke="var(--office-zone-inner)" strokeOpacity={0.65}
+                      strokeWidth={1.2} strokeDasharray="5,4" />
                   </g>
                 )
               })}
 
-              {/* Rooms */}
+              {/* Rooms: floor outlines (main room is the floor itself) */}
               {layoutData?.rooms.map((room) => (
-                <g key={room.id}>
-                  <rect
-                    x={room.x * GRID_SIZE}
-                    y={room.y * GRID_SIZE}
-                    width={room.w * GRID_SIZE}
-                    height={room.h * GRID_SIZE}
-                    fill="var(--office-room)"
-                    fillOpacity={0.38}
-                    stroke={selectedItem?.type === 'room' && selectedItem.id === room.id ? 'var(--color-accent)' : 'var(--color-border)'}
-                    strokeWidth={selectedItem?.type === 'room' && selectedItem.id === room.id ? 2 : 1}
-                  />
+                <polygon key={room.id} pointerEvents="none"
+                  points={isoRectPoints(room.x, room.y, room.w, room.h, isoOrigin)}
+                  fill="var(--office-room)" fillOpacity={0.16}
+                  stroke={selectedItem?.type === 'room' && selectedItem.id === room.id ? 'var(--color-accent)' : 'var(--office-floor-line)'}
+                  strokeWidth={selectedItem?.type === 'room' && selectedItem.id === room.id ? 2.2 : 1} />
+              ))}
+
+              {/* Desks, decor, walls, doors — painter order by depth */}
+              {isoItems}
+
+              {/* Characters + name pills stay upright, above the floor */}
+              {layoutData?.desks.map((desk) => {
+                if (!desk.employee_id) {
+                  const { display: labelDisplay } = truncateWithTooltip(desk.label, 12)
+                  const anchor = P(desk.x + desk.w / 2, desk.y + desk.h + 0.55)
+                  const w = Math.max(52, labelDisplay.length * 7 + 18)
+                  return (
+                    <g key={`label-${desk.id}`} pointerEvents="none">
+                      <rect x={anchor.x - w / 2} y={anchor.y - 10} width={w} height={20} rx={10}
+                        fill="var(--office-pill)" fillOpacity={0.95} stroke="var(--color-border)" />
+                      <text x={anchor.x} y={anchor.y + 4} textAnchor="middle" fontSize={11}
+                        fontWeight={600} fill="var(--color-text-secondary)">{labelDisplay}</text>
+                    </g>
+                  )
+                }
+                const presence = presenceMap.get(desk.employee_id)
+                const employee = allEmployees.find((e) => e.id === desk.employee_id)
+                const employeeName = employee?.name || presence?.name || ''
+                const role = presence?.title || employee?.role || ''
+                const { display: nameDisplay } = truncateWithTooltip(employeeName, 16)
+                const { display: roleDisplay } = truncateWithTooltip(role, 20)
+                const statusText = presence ? tDynamic(presence.status_text) : ''
+                const { display: statusDisplay } = truncateWithTooltip(statusText, 20)
+
+                const home = {
+                  x: desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2,
+                  y: desk.y * GRID_SIZE + desk.h * GRID_SIZE + 20,
+                }
+                let charPos = home
+                let charMode: 'seated' | 'standing' | 'walking' = 'seated'
+                let facingLeft = false
+                const stroll = tool === 'select' && !assignState
+                  ? walkerZones.get(desk.employee_id) : undefined
+                if (stroll) {
+                  const { zone, slot, slots } = stroll
+                  const target = {
+                    x: (zone.x + zone.w * (slots === 1 ? 0.5 : 0.22 + 0.56 * (slot / (slots - 1)))) * GRID_SIZE,
+                    y: (zone.y + zone.h) * GRID_SIZE - 5,
+                  }
+                  const aisleY = Math.max(home.y + 30, target.y - 58)
+                  const path = [home, { x: home.x, y: aisleY }, { x: target.x, y: aisleY }, target]
+                  const cycle = walkCycle(desk.employee_id, walkNow)
+                  if (cycle.phase === 'to' || cycle.phase === 'back') {
+                    const p = cycle.phase === 'to' ? cycle.progress : 1 - cycle.progress
+                    const pt = pointAlongPath(path, p)
+                    charPos = { x: pt.x, y: pt.y }
+                    charMode = 'walking'
+                    facingLeft = (cycle.phase === 'to' ? pt.dx : -pt.dx) < -2
+                  } else if (cycle.phase === 'at') {
+                    charPos = {
+                      x: target.x + Math.sin(walkNow * 0.6 + hashEmployeeId(desk.employee_id)) * 5,
+                      y: target.y,
+                    }
+                    charMode = 'standing'
+                  }
+                }
+                const feet = charMode === 'seated'
+                  ? P(desk.x + desk.w / 2, desk.y + desk.h + 0.8)
+                  : P(charPos.x / GRID_SIZE, charPos.y / GRID_SIZE)
+                const pillW = Math.max(58, Math.min(124,
+                  Math.max(nameDisplay.length * 7.4, roleDisplay.length * 6, statusDisplay.length * 5.8) + 24))
+                const pillH = roleDisplay || statusDisplay ? 34 : 23
+                const pillTop = feet.y + 10 + pillH > isoSize.height - 6
+                  ? feet.y - 76 - pillH : feet.y + 10
+                const pillCx = Math.max(pillW / 2 + 4,
+                  Math.min(isoSize.width - pillW / 2 - 4, feet.x))
+                return (
+                  <g key={`emp-${desk.id}`}>
+                    <DeskCharacter
+                      employeeId={desk.employee_id}
+                      name={employeeName}
+                      status={presence?.status || 'idle'}
+                      statusText={statusText}
+                      deskWidth={desk.w * GRID_SIZE}
+                      deskHeight={desk.h * GRID_SIZE}
+                      mode={charMode}
+                      cx={feet.x}
+                      feetY={feet.y}
+                      facingLeft={facingLeft}
+                      walkPhase={walkNow * 7 + hashEmployeeId(desk.employee_id)}
+                    />
+                    <g pointerEvents="none" data-testid={`employee-label-${desk.employee_id}`}>
+                      <rect x={pillCx - pillW / 2} y={pillTop} width={pillW} height={pillH} rx={10}
+                        fill="var(--office-pill)" fillOpacity={0.97} stroke="var(--color-border)" strokeWidth={1.1} />
+                      <circle cx={pillCx - pillW / 2 + 12} cy={pillTop + 12} r={3.6}
+                        fill={getPresenceColor(presence?.status || 'idle')} />
+                      <text x={pillCx + 5} y={pillTop + 16} textAnchor="middle"
+                        fontSize={11} fontWeight={700} fill="var(--color-text-primary)">
+                        {nameDisplay}
+                      </text>
+                      {roleDisplay && (
+                        <text x={pillCx} y={pillTop + 30} textAnchor="middle"
+                          fontSize={9} fill="var(--color-text-secondary)">
+                          {roleDisplay}
+                        </text>
+                      )}
+                      {statusDisplay && !roleDisplay && (
+                        <text x={pillCx} y={pillTop + 30} textAnchor="middle"
+                          fontSize={9} fontWeight={600} fill={getPresenceColor(presence?.status || 'idle')}>
+                          {statusDisplay}
+                        </text>
+                      )}
+                    </g>
+                  </g>
+                )
+              })}
+
+              {/* Room labels */}
+              {layoutData?.rooms.map((room) => {
+                const anchor = P(room.x + Math.min(room.w / 2, 2.4), room.y + 0.35)
+                const w = Math.max(84, room.name.length * 9 + 22)
+                return (
+                  <g key={`label-${room.id}`} pointerEvents="none">
+                    <rect x={anchor.x - w / 2} y={anchor.y - 30} width={w} height={21} rx={10.5}
+                      fill="var(--color-bg-primary)" fillOpacity={0.92} stroke="var(--color-border)" />
+                    <text x={anchor.x} y={anchor.y - 15} textAnchor="middle"
+                      fontSize={12} fill="var(--color-text-primary)" fontWeight={700}>
+                      {room.name}
+                    </text>
+                  </g>
+                )
+              })}
+
+              {/* Detected enclosed rooms */}
+              {previewRooms.map(room => (
+                <g key={`detected-${room.id}`} pointerEvents="none"
+                  data-testid={building ? 'detected-room-preview' : 'detected-room'}>
+                  <polygon points={isoRectPoints(room.x, room.y, room.w, room.h, isoOrigin)}
+                    fill="#22c55e" fillOpacity={building ? 0.16 : 0.07}
+                    stroke="#22c55e" strokeWidth={building ? 2.4 : 1} strokeDasharray="4,3" />
                 </g>
               ))}
 
+              {/* Drag preview */}
+              {draggedItem && layoutData && (() => {
+                const key = draggedItem.type === 'desk' ? 'desks' : draggedItem.type === 'wall' ? 'walls' : draggedItem.type === 'decor' ? 'decor' : 'doors'
+                const item = (layoutData[key] ?? []).find((i) => i.id === draggedItem.id)
+                if (!item) return null
+                return (
+                  <polygon points={isoRectPoints(item.x, item.y, item.w, item.h, isoOrigin)}
+                    fill="var(--color-accent)" fillOpacity={0.18}
+                    stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="5,4"
+                    pointerEvents="none" />
+                )
+              })()}
 
-            {/* User-placed decor/furniture (none by default) */}
-            {(layoutData?.decor ?? []).map((item) => {
-              const isSelected = selectedItem?.type === 'decor' && selectedItem.id === item.id
-              return (
-                <g key={item.id} data-testid={`decor-${item.id}`} data-decor-kind={item.kind}
-                  style={{ cursor: draggedItem?.id === item.id ? 'grabbing' : 'grab' }}
-                  onMouseDown={(e) => startDrag(e, 'decor', item)}
-                  onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'decor', item)}>
-                  <rect x={item.x * GRID_SIZE} y={item.y * GRID_SIZE}
-                    width={item.w * GRID_SIZE} height={item.h * GRID_SIZE} fill="transparent" />
-                  <Decor2D item={item} />
-                  {isSelected && (
-                    <rect x={item.x * GRID_SIZE + 1} y={item.y * GRID_SIZE + 1}
-                      width={item.w * GRID_SIZE - 2} height={item.h * GRID_SIZE - 2} rx={6}
-                      fill="none" stroke="var(--color-accent)" strokeWidth={2.2} strokeDasharray="5,3" pointerEvents="none" />
-                  )}
-                </g>
-              )
-            })}
-
-            {/* Desks (clean, well separated, seated/walking employee) */}
-            {layoutData?.desks.map((desk) => {
-              const isSelected = selectedItem?.type === 'desk' && selectedItem.id === desk.id
-              const isDragging = draggedItem?.id === desk.id
-              const presence = desk.employee_id ? presenceMap.get(desk.employee_id) : null
-              const { display: labelDisplay } = truncateWithTooltip(desk.label, 12)
-              const employee = desk.employee_id
-                ? allEmployees.find((e) => e.id === desk.employee_id)
-                : undefined
-              const employeeName = employee?.name || presence?.name || ''
-              const role = presence?.title || employee?.role || ''
-              const { display: nameDisplay } = truncateWithTooltip(employeeName, 16)
-              const { display: roleDisplay } = truncateWithTooltip(role, 20)
-              const statusText = presence ? tDynamic(presence.status_text) : ''
-              const { display: statusDisplay } = truncateWithTooltip(statusText, 20)
-
-              // Walking placement for idle employees on their stroll cycle.
-              const home = {
-                x: desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2,
-                y: desk.y * GRID_SIZE + desk.h * GRID_SIZE + 20,
-              }
-              let charPos = home
-              let charMode: 'seated' | 'standing' | 'walking' = 'seated'
-              let facingLeft = false
-              const stroll = desk.employee_id && tool === 'select' && !assignState
-                ? walkerZones.get(desk.employee_id) : undefined
-              if (stroll && desk.employee_id) {
-                const { zone, slot, slots } = stroll
-                const target = {
-                  x: (zone.x + zone.w * (slots === 1 ? 0.5 : 0.22 + 0.56 * (slot / (slots - 1)))) * GRID_SIZE,
-                  y: (zone.y + zone.h) * GRID_SIZE - 5,
-                }
-                const aisleY = Math.max(home.y + 30, target.y - 58)
-                const path = [home, { x: home.x, y: aisleY }, { x: target.x, y: aisleY }, target]
-                const cycle = walkCycle(desk.employee_id, walkNow)
-                if (cycle.phase === 'to' || cycle.phase === 'back') {
-                  const p = cycle.phase === 'to' ? cycle.progress : 1 - cycle.progress
-                  const pt = pointAlongPath(path, p)
-                  charPos = { x: pt.x, y: pt.y }
-                  charMode = 'walking'
-                  facingLeft = (cycle.phase === 'to' ? pt.dx : -pt.dx) < -2
-                } else if (cycle.phase === 'at') {
-                  charPos = {
-                    x: target.x + Math.sin(walkNow * 0.6 + hashEmployeeId(desk.employee_id)) * 5,
-                    y: target.y,
-                  }
-                  charMode = 'standing'
-                }
-              }
-              const pillW = Math.max(56, Math.min(120,
-                Math.max(nameDisplay.length * 7.4, roleDisplay.length * 6, statusDisplay.length * 5.8) + 22))
-              const pillH = roleDisplay || statusDisplay ? 40 : 24
-              const pillTop = charPos.y + 5 + pillH > canvasSize.height - 4
-                ? charPos.y - 72 - pillH : charPos.y + 5
-              const pillCx = Math.max(pillW / 2 + 4,
-                Math.min(canvasSize.width - pillW / 2 - 4, charPos.x))
-
-              return (
-                <g key={desk.id}>
-                  <rect
-                    data-testid={`desk-${desk.id}`}
-                    x={desk.x * GRID_SIZE}
-                    y={desk.y * GRID_SIZE}
-                    width={desk.w * GRID_SIZE}
-                    height={desk.h * GRID_SIZE}
-                    fill={(layoutData?.theme?.desk_color ?? DEFAULT_THEME.desk_color) === DEFAULT_THEME.desk_color ? 'var(--office-desk)' : layoutData?.theme?.desk_color}
-                    fillOpacity={0.96}
-                    stroke={isSelected || isDragging ? 'var(--color-accent)' : 'var(--office-desk-edge)'}
-                    strokeWidth={isSelected || isDragging ? 2.4 : 1.6}
-                    rx={8}
-                    style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
-                    onMouseDown={(e) => startDrag(e, 'desk', desk)}
-                    onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'desk', desk)}
+              {/* Ghost preview while an add tool is active */}
+              {tool !== 'select' && ghost && (
+                <g pointerEvents="none">
+                  <polygon
+                    data-testid="build-ghost"
+                    data-cell-x={ghost.x}
+                    data-cell-y={ghost.y}
+                    data-w={toolSize(tool).w}
+                    data-h={toolSize(tool).h}
+                    points={isoRectPoints(ghost.x, ghost.y, toolSize(tool).w, toolSize(tool).h, isoOrigin)}
+                    fill="var(--color-accent)" fillOpacity={0.22}
+                    stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="5,3"
                   />
-                  <DeskProps desk={desk} occupied={!!desk.employee_id} />
-                  {!desk.employee_id && (
                   <text
-                    x={desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2}
-                    y={desk.y * GRID_SIZE + desk.h * GRID_SIZE + 16}
-                    textAnchor="middle"
-                    fontSize={11}
-                    fill="var(--color-text-secondary)"
-                    fontWeight={600}
-                    pointerEvents="none"
-                  >
-                    {labelDisplay}
-                  </text>
-                  )}
-                  {desk.employee_id && (
-                    <>
-                      <DeskCharacter
-                        employeeId={desk.employee_id}
-                        name={employeeName}
-                        status={presence?.status || 'idle'}
-                        statusText={statusText}
-                        deskWidth={desk.w * GRID_SIZE}
-                        deskHeight={desk.h * GRID_SIZE}
-                        x={desk.x * GRID_SIZE}
-                        y={desk.y * GRID_SIZE}
-                        mode={charMode}
-                        cx={charPos.x}
-                        feetY={charPos.y}
-                        facingLeft={facingLeft}
-                        walkPhase={walkNow * 7 + hashEmployeeId(desk.employee_id)}
-                      />
-                      {/* Name + role (+ status) pill following the employee */}
-                      <g pointerEvents="none" data-testid={`employee-label-${desk.employee_id}`}>
-                        <rect x={pillCx - pillW / 2} y={pillTop} width={pillW} height={pillH} rx={9}
-                          fill="var(--office-pill)" fillOpacity={0.96} stroke="var(--color-border)" strokeWidth={1.2} />
-                        <circle cx={pillCx - pillW / 2 + 11} cy={pillTop + 11} r={3.6}
-                          fill={getPresenceColor(presence?.status || 'idle')} />
-                        <text x={pillCx + 5} y={pillTop + 15} textAnchor="middle"
-                          fontSize={11} fontWeight={700} fill="var(--color-text-primary)">
-                          {nameDisplay}
-                        </text>
-                        {roleDisplay && (
-                          <text x={pillCx} y={pillTop + 28} textAnchor="middle"
-                            fontSize={9} fill="var(--color-text-secondary)">
-                            {roleDisplay}
-                          </text>
-                        )}
-                        {statusDisplay && !roleDisplay && (
-                          <text x={pillCx} y={pillTop + 28} textAnchor="middle"
-                            fontSize={9} fontWeight={600} fill={getPresenceColor(presence?.status || 'idle')}>
-                            {statusDisplay}
-                          </text>
-                        )}
-                      </g>
-                    </>
-                  )}
+                    x={P(ghost.x + toolSize(tool).w / 2, ghost.y + toolSize(tool).h / 2).x}
+                    y={P(ghost.x + toolSize(tool).w / 2, ghost.y + toolSize(tool).h / 2).y + 6}
+                    textAnchor="middle" fontSize={17} fontWeight={700} fill="var(--color-accent)"
+                  >+</text>
                 </g>
-              )
-            })}
-
-            {/* Room labels on top, with pill background so characters never hide them */}
-            {layoutData?.rooms.map((room) => (
-              <g key={`label-${room.id}`} pointerEvents="none">
-                <rect x={room.x * GRID_SIZE + 6} y={room.y * GRID_SIZE + 4}
-                  width={Math.max(84, room.name.length * 10 + 20)} height={20} rx={10}
-                  fill="var(--color-bg-primary)" fillOpacity={0.92} stroke="var(--color-border)" />
-                <text x={room.x * GRID_SIZE + 15} y={room.y * GRID_SIZE + 18}
-                  fontSize={12} fill="var(--color-text-primary)" fontWeight={700}>
-                  {room.name}
-                </text>
-              </g>
-            ))}
-
-            {/* Detected enclosed rooms: highlighted live while building,
-                including the room a hovered wall/door ghost would enclose */}
-            {previewRooms.map(room => (
-              <g key={`detected-${room.id}`} pointerEvents="none"
-                data-testid={building ? 'detected-room-preview' : 'detected-room'}>
-                <rect x={room.x * GRID_SIZE} y={room.y * GRID_SIZE} width={room.w * GRID_SIZE} height={room.h * GRID_SIZE}
-                  fill="#22c55e" fillOpacity={building ? 0.18 : 0.08}
-                  stroke="#22c55e" strokeWidth={building ? 2.5 : 1} strokeDasharray="3,3" rx={4} />
-                {building && (
-                  <rect x={room.x * GRID_SIZE + 6} y={room.y * GRID_SIZE + 4}
-                    width={Math.max(96, (room.name || t("غرفة مكتشفة")).length * 10 + 20)} height={20} rx={10}
-                    fill="var(--color-bg-primary)" fillOpacity={0.92} stroke="#22c55e" strokeOpacity={0.6} />
-                )}
-                {building && (
-                  <text x={room.x * GRID_SIZE + 15} y={room.y * GRID_SIZE + 18}
-                    fontSize={11} fontWeight={700} fill="var(--color-text-primary)">
-                    {room.name || t("غرفة مكتشفة")}
-                  </text>
-                )}
-              </g>
-            ))}
-            {/* Walls: bars trim/extend into corner and T joints so
-                joined walls render as one solid joint, no diagonal gap */}
-            {(layoutData?.walls ?? []).map(wall => {
-              const others = [...(layoutData?.walls ?? []), ...(layoutData?.doors ?? [])]
-              const bar = wallRenderRect(wall, others)
-              const horizontal = wall.w >= wall.h
-              const isWallSelected = selectedItem?.type === 'wall' && selectedItem.id === wall.id
-              const wallFill = (layoutData?.theme?.wall_color ?? DEFAULT_THEME.wall_color) === DEFAULT_THEME.wall_color
-                ? 'var(--office-wall)' : layoutData?.theme?.wall_color
-              const handlePos = horizontal
-                ? [{ end: 'start' as const, cx: bar.x, cy: bar.y + bar.h / 2 },
-                   { end: 'end' as const, cx: bar.x + bar.w, cy: bar.y + bar.h / 2 }]
-                : [{ end: 'start' as const, cx: bar.x + bar.w / 2, cy: bar.y },
-                   { end: 'end' as const, cx: bar.x + bar.w / 2, cy: bar.y + bar.h }]
-              return (
-                <g key={wall.id} data-testid={`wall-${wall.id}`}
-                  style={{ cursor: draggedItem?.id === wall.id ? 'grabbing' : 'grab' }}
-                  onMouseDown={(e) => startDrag(e, 'wall', wall)}
-                  onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'wall', wall)}>
-                  <rect x={wall.x * GRID_SIZE} y={wall.y * GRID_SIZE}
-                    width={wall.w * GRID_SIZE} height={wall.h * GRID_SIZE} fill="transparent" />
-                  <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} rx={3} pointerEvents="none"
-                    fill={wallFill}
-                    stroke={isWallSelected ? 'var(--color-accent)' : 'var(--office-wall-edge)'}
-                    strokeWidth={isWallSelected ? 2.4 : 1.4} />
-                  <rect x={horizontal ? bar.x + 2 : bar.x + 1.5} y={horizontal ? bar.y + 1.5 : bar.y + 2}
-                    width={horizontal ? Math.max(0, bar.w - 4) : 3} height={horizontal ? 3 : Math.max(0, bar.h - 4)} rx={1.5}
-                    fill="var(--office-wall-highlight)" fillOpacity={0.85} pointerEvents="none" />
-                  {isWallSelected && handlePos.map((handle) => (
-                    <circle key={handle.end} data-testid={`wall-handle-${handle.end}`}
-                      cx={handle.cx} cy={handle.cy} r={7}
-                      fill="var(--color-accent)" stroke="var(--color-bg-primary)" strokeWidth={2}
-                      style={{ cursor: horizontal ? 'ew-resize' : 'ns-resize' }}
-                      aria-label={t("طرف الحائط")}
-                      onMouseDown={(e) => startWallEndDrag(e, wall, handle.end)}
-                      onTouchStart={(e) => startWallEndDrag(
-                        { clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() },
-                        wall, handle.end)} />
-                  ))}
-                </g>
-              )
-            })}
-            {/* Doors: opening filling its wall line, with swing arc */}
-            {(layoutData?.doors ?? []).map(door => {
-              const bar = doorRenderRect(door, layoutData?.walls ?? [])
-              const cx = door.x * GRID_SIZE + door.w * GRID_SIZE / 2
-              const cy = door.y * GRID_SIZE + door.h * GRID_SIZE / 2
-              const swing = Math.max(door.w, door.h) * GRID_SIZE * 0.7
-              return (
-              <g key={door.id} data-testid={`door-${door.id}`}
-                style={{ cursor: draggedItem?.id === door.id ? 'grabbing' : 'grab' }}
-                onMouseDown={(e) => startDrag(e, 'door', door)}
-                onTouchStart={(e) => startDrag({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY, stopPropagation: () => e.stopPropagation() }, 'door', door)}>
-                <rect x={door.x * GRID_SIZE} y={door.y * GRID_SIZE} width={door.w * GRID_SIZE} height={door.h * GRID_SIZE}
-                  fill="transparent" />
-                <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} rx={3} pointerEvents="none"
-                  fill="#fde68a" stroke={selectedItem?.type === 'door' && selectedItem.id === door.id ? 'var(--color-accent)' : '#b45309'}
-                  strokeWidth={1.6} strokeDasharray="4,2" />
-                <path d={bar.horizontal
-                    ? `M ${cx - swing / 2} ${cy} A ${swing} ${swing} 0 0 1 ${cx + swing * 0.2} ${cy + swing * 0.7}`
-                    : `M ${cx} ${cy + swing / 2} A ${swing} ${swing} 0 0 1 ${cx + swing * 0.7} ${cy - swing * 0.2}`}
-                  fill="none" stroke="#b45309" strokeWidth={1.2} pointerEvents="none" />
-              </g>
-              )
-            })}
-
-            {/* Drag preview */}
-            {draggedItem && layoutData && (() => {
-              const key = draggedItem.type === 'desk' ? 'desks' : draggedItem.type === 'wall' ? 'walls' : draggedItem.type === 'decor' ? 'decor' : 'doors'
-              const item = (layoutData[key] ?? []).find((i) => i.id === draggedItem.id)
-              if (!item) return null
-              return (
-                <rect
-                  x={item.x * GRID_SIZE} y={item.y * GRID_SIZE}
-                  width={item.w * GRID_SIZE} height={item.h * GRID_SIZE}
-                  fill="var(--color-accent)" fillOpacity={0.2}
-                  stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="4,4"
-                  pointerEvents="none"
-                />
-              )
-            })()}
-
-            {/* Ghost preview following the cursor while an add tool is active */}
-            {tool !== 'select' && ghost && (
-              <g pointerEvents="none">
-                <rect
-                  data-testid="build-ghost"
-                  x={ghost.x * GRID_SIZE} y={ghost.y * GRID_SIZE}
-                  width={toolSize(tool).w * GRID_SIZE} height={toolSize(tool).h * GRID_SIZE}
-                  fill="var(--color-accent)" fillOpacity={0.25}
-                  stroke="var(--color-accent)" strokeWidth={2} strokeDasharray="5,3" rx={4}
-                />
-                <text
-                  x={ghost.x * GRID_SIZE + (toolSize(tool).w * GRID_SIZE) / 2}
-                  y={ghost.y * GRID_SIZE + (toolSize(tool).h * GRID_SIZE) / 2 + 5}
-                  textAnchor="middle" fontSize={16} fontWeight={700} fill="var(--color-accent)"
-                >+</text>
-              </g>
-            )}
-          </svg>
+              )}
+            </svg>
             {layoutData && layoutData.zones.length > 0 && (
               <div className="office-legend" data-testid="office-legend" aria-hidden="true">
                 {departments
@@ -1713,11 +1652,17 @@ export function OfficeSection({ companyId }: { companyId: string }) {
                 ))}
               </div>
             )}
-        </div>
+          </div>
+          </div>
       )}
 
       {viewMode === '3d' && layoutData && (
-        <div className="office-3d-wrapper" data-testid="office-3d-container">
+        <div className="office-canvas-card office-3d-wrapper" data-testid="office-3d-container">
+          <div className="office-canvas-bar">
+            <span className="canvas-bar-meta canvas-bar-meta-start">
+              {camPreset === 'top' ? t("من الأعلى") : t("أيزومتري")} · 100%
+            </span>
+          </div>
           {/* "Editing happens in 2D" note lives in the build hint above. */}
           <Suspense fallback={<div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-secondary)' }}>{t("جاري تحميل العرض ثلاثي الأبعاد...")}</div>}>
             <Office3DView
@@ -1726,6 +1671,8 @@ export function OfficeSection({ companyId }: { companyId: string }) {
               onSelectEmployee={handle3DSelectEmployee}
               selectedEmployeeId={showDetailPanel?.employee.employee_id ?? null}
               onFallbackTo2D={() => setViewMode('2d')}
+              cameraPreset={camPreset}
+              cameraNonce={camNonce}
             />
           </Suspense>
         </div>
@@ -1733,6 +1680,55 @@ export function OfficeSection({ companyId }: { companyId: string }) {
 
         {/* Right sidebar: Unassigned employees + Detail panel */}
         <div className="office-sidebar">
+          <div className="sidebar-section camera-panel">
+            <h3>{t("الكاميرا")} <small>{viewMode === '3d' && camPreset === 'top' ? t("من الأعلى") : t("أيزومتري")}</small></h3>
+            <div className="camera-presets">
+              <button type="button"
+                className={`btn btn-secondary ${viewMode === '2d' || camPreset === 'iso' ? 'camera-active' : ''}`}
+                aria-pressed={viewMode === '2d' || camPreset === 'iso'}
+                onClick={() => { setCamPreset('iso'); setCamNonce((n) => n + 1) }}>
+                {t("أيزومتري")}
+              </button>
+              <button type="button"
+                className={`btn btn-secondary ${viewMode === '3d' && camPreset === 'top' ? 'camera-active' : ''}`}
+                aria-pressed={viewMode === '3d' && camPreset === 'top'}
+                onClick={() => { setCamPreset('top'); setCamNonce((n) => n + 1); setViewMode('3d') }}>
+                {t("من الأعلى")}
+              </button>
+            </div>
+            <dl className="camera-rows">
+              <div><dt>{t("الدوران")}</dt><dd dir="ltr">45°</dd></div>
+              <div><dt>{t("التكبير")}</dt><dd dir="ltr">{viewMode === '2d' ? `${Math.round(zoom * 100)}%` : '100%'}</dd></div>
+            </dl>
+          </div>
+
+          <div className="sidebar-section room-panel">
+            <h3>{t("في الغرفة")} <small>{roomCounts.desks} {t("مكاتب")}</small></h3>
+            <dl className="camera-rows">
+              <div><dt>{t("يعمل")}</dt><dd>{roomCounts.working}</dd></div>
+              <div><dt>{t("قيد الانتظار")}</dt><dd>{roomCounts.waiting}</dd></div>
+              <div><dt>{t("خامل")}</dt><dd>{roomCounts.idle}</dd></div>
+            </dl>
+          </div>
+
+          <div className="sidebar-section empty-room-panel">
+            {roomCounts.decor === 0 ? (
+              <>
+                <span className="empty-room-icon" aria-hidden="true">+</span>
+                <h3>{t("غرفة فارغة")}</h3>
+                <p>{t("لا ديكور ولا نباتات ولا شيء لم تضعه بنفسك. أضف أثاثًا عندما تحتاجه الغرفة.")}</p>
+              </>
+            ) : (
+              <>
+                <h3>{t("ديكور وأثاث")}</h3>
+                <p>{t("{0} قطعة أثاث في الغرفة", { 0: roomCounts.decor })}</p>
+              </>
+            )}
+            <button type="button" className="btn btn-primary" onClick={addFurniture}>
+              + {t("إضافة أثاث")}
+            </button>
+          </div>
+
           <div className="sidebar-section detected-rooms-panel">
             <h3>{t("الغرف المكتشفة")}</h3>
             {layoutData && detectedRooms.length === 0 && (
@@ -2076,6 +2072,170 @@ export function OfficeSection({ companyId }: { companyId: string }) {
           )}
         </div>
       </div>
+      <div className="office-toolbar">
+          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("أدوات البناء")}>
+            <span className="office-tools-label">{t("أدوات البناء")}</span>
+            {([
+              ['select', '↖', t("تحديد")],
+              ['addRoom', '▭', t("إضافة غرفة")],
+              ['addDesk', '▬', t("إضافة مكتب")],
+              ['addZone', '▨', t("إضافة منطقة")],
+              ['addWall', '┃', t("إضافة حائط")],
+              ['addWallH', '━', t("حائط أفقي")],
+              ['addDoor', '◧', t("إضافة باب")],
+            ] as Array<[Tool, string, string]>).map(([id, icon, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-tool={id}
+                className={`btn office-tool ${tool === id ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
+                aria-pressed={tool === id}
+                disabled={viewMode !== '2d'}
+                onClick={() => {
+                  if (id === 'select' || tool === id) cancelTool()
+                  else { setTool(id); setAssignState(null) }
+                }}
+              >
+                <span aria-hidden="true">{icon}</span> {label}
+              </button>
+            ))}
+            <button type="button" className="btn btn-secondary" onClick={handleUndo}
+              disabled={history.length === 0 || viewMode !== '2d'} title="Ctrl+Z">
+              <span aria-hidden="true">↩</span> {t("تراجع")}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={rotateSelected}
+              disabled={!selectedItem || viewMode !== '2d'} title="R">
+              <span aria-hidden="true">⟳</span> {t("تدوير")}
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleDeleteSelected}
+              disabled={!selectedItem || viewMode !== '2d'} title="Delete">
+              {t("حذف المحدد")}
+            </button>
+          </div>
+          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("ديكور وأثاث")}>
+            <span className="office-tools-label">{t("ديكور وأثاث")}</span>
+            {DECOR_CATALOG.map((entry) => (
+              <button
+                key={entry.kind}
+                type="button"
+                data-decor-kind={entry.kind}
+                className={`btn office-tool ${tool === 'addDecor' && decorKind === entry.kind ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
+                aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
+                disabled={viewMode !== '2d'}
+                onClick={() => {
+                  if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
+                  else { setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null) }
+                }}
+              >
+                <span aria-hidden="true">{entry.icon}</span> {t(entry.label)}
+              </button>
+            ))}
+          </div>
+          <div className="toolbar-group office-size-controls" data-testid="office-size-controls">
+            <span className="office-tools-label">{t("حجم المكتب")}</span>
+            {layoutData && (
+              <span className="office-size-current" data-testid="office-size-current">
+                {officeSizeOf(layoutData).width}×{officeSizeOf(layoutData).depth}
+              </span>
+            )}
+            {OFFICE_SIZE_PRESETS.map((preset) => {
+              const current = layoutData ? officeSizeOf(layoutData) : null
+              const active = !!current && current.width === preset.width && current.depth === preset.depth
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  data-office-preset={`${preset.width}x${preset.depth}`}
+                  className={`btn office-tool ${active ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
+                  aria-pressed={active}
+                  disabled={viewMode !== '2d'}
+                  onClick={() => resizeOffice(preset.width, preset.depth)}
+                >
+                  {t(preset.label)} {preset.width}×{preset.depth}
+                </button>
+              )
+            })}
+            <label className="office-size-custom">
+              {t("العرض")}
+              <input type="number" min={OFFICE_MIN_WIDTH} max={OFFICE_MAX_WIDTH}
+                aria-label={t("عرض المكتب")} data-testid="office-custom-width"
+                value={customWidth}
+                placeholder={layoutData ? String(officeSizeOf(layoutData).width) : ''}
+                onChange={(e) => setCustomWidth(e.target.value)} />
+            </label>
+            <label className="office-size-custom">
+              {t("العمق")}
+              <input type="number" min={OFFICE_MIN_DEPTH} max={OFFICE_MAX_DEPTH}
+                aria-label={t("عمق المكتب")} data-testid="office-custom-depth"
+                value={customDepth}
+                placeholder={layoutData ? String(officeSizeOf(layoutData).depth) : ''}
+                onChange={(e) => setCustomDepth(e.target.value)} />
+            </label>
+            <button type="button" className="btn btn-secondary" data-testid="office-custom-apply"
+              disabled={viewMode !== '2d' || !layoutData || (!customWidth && !customDepth)}
+              onClick={() => layoutData && resizeOffice(
+                customWidth ? Number(customWidth) : officeSizeOf(layoutData).width,
+                customDepth ? Number(customDepth) : officeSizeOf(layoutData).depth)}>
+              {t("تطبيق الحجم")}
+            </button>
+          </div>
+          <div className="office-build-hint" role="status" aria-live="polite" data-testid="build-hint">
+            {viewMode !== '2d'
+              ? t("التحرير في العرض ثنائي الأبعاد")
+              : tool === 'select'
+                ? t("اسحب المكاتب والحوائط والأبواب والديكور لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")
+                : tool === 'addDecor'
+                  ? t("اضغط في أي مكان فاضي لوضع القطعة. تقدر تحركها وتدوّرها وتحذفها بعد كده.")
+                  : tool === 'addWall' || tool === 'addWallH' || tool === 'addDoor'
+                    ? t("الحوائط والأبواب تلتصق بنهايات الحوائط القريبة وتتصل بها بدون فجوات. اسحب طرف الحائط المحدد لتطويله أو تقصيره.")
+                    : t("حرّك المؤشر فوق المخطط واضغط للإضافة في المكان المظلّل. اضغط Esc للإلغاء أو اضغط الأداة مجددًا للإيقاف.")}
+            {building && previewRooms.length > 0 && (
+              <span className="office-build-rooms"> · {t("غرف مكتشفة: {0}", { 0: previewRooms.length })}</span>
+            )}
+          </div>
+          <div className="toolbar-group">
+            <button className="btn btn-secondary" onClick={zoomOut} aria-label={t("تصغير")}>−</button>
+            <span className="zoom-display">{Math.round(zoom * 100)}%</span>
+            <button className="btn btn-secondary" onClick={zoomIn} aria-label={t("تكبير")}>+</button>
+            <button className="btn btn-secondary" onClick={zoomReset}>{t("إعادة تعيين")}</button>
+          </div>
+          <div className="toolbar-group office-theme-controls">
+            <label>{t("لون الأرضية")}<input type="color" aria-label={t("لون الأرضية")} value={layoutData?.theme?.floor_color ?? DEFAULT_THEME.floor_color} onChange={e => setThemeColor('floor_color', e.target.value)} /></label>
+            <label>{t("لون الحوائط")}<input type="color" aria-label={t("لون الحوائط")} value={layoutData?.theme?.wall_color ?? DEFAULT_THEME.wall_color} onChange={e => setThemeColor('wall_color', e.target.value)} /></label>
+            <label>{t("لون المكاتب")}<input type="color" aria-label={t("لون المكاتب")} value={layoutData?.theme?.desk_color ?? DEFAULT_THEME.desk_color} onChange={e => setThemeColor('desk_color', e.target.value)} /></label>
+            {selectedItem && (<>
+              <button className="btn btn-secondary" aria-label={t("تحريك لليسار")} onClick={() => moveSelected(-1, 0)}>←</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لليمين")} onClick={() => moveSelected(1, 0)}>→</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لأعلى")} onClick={() => moveSelected(0, -1)}>↑</button>
+              <button className="btn btn-secondary" aria-label={t("تحريك لأسفل")} onClick={() => moveSelected(0, 1)}>↓</button>
+            </>)}
+          </div>
+          <div className="toolbar-group">
+            {selected && (selected.type === 'room' || selected.type === 'desk' || selected.type === 'zone') && (
+              <>
+                <button className="btn btn-secondary" onClick={handleRenameStart}>
+                  {t("إعادة تسمية")}
+                </button>
+                {renameInput !== null && (
+                  <>
+                    <input
+                      type="text"
+                      value={renameInput}
+                      onChange={(e) => setRenameInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleRenameConfirm()}
+                      placeholder={t("الاسم الجديد")}
+                      style={{ width: 120 }}
+                    />
+                    <button className="btn btn-primary" onClick={handleRenameConfirm}>
+                      {t("موافق")}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
     </div>
   )
 }

@@ -44,7 +44,7 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
   const [summary, setSummary] = useState<WorkStatusSummary | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus(companyId))
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem('presenceStripCollapsed') === '1' } catch { return false }
+    try { return localStorage.getItem('presenceStripCollapsed') !== '0' } catch { return false }
   })
   const syncRef = useRef<SyncStatus>(getSyncStatus(companyId))
   const seqRef = useRef(0)
@@ -102,69 +102,102 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
     try { localStorage.setItem('presenceStripCollapsed', next ? '1' : '0') } catch { /* ignore */ }
   }
 
+  const waitingPeople = people.filter(p => p.status === 'waiting_approval' || p.status === 'waiting_input').length
+  const idle = people.filter(p => p.status === 'idle' || p.status === 'paused').length
+  const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase()
+
   return (
     <section className="presence-strip" data-tour="presence" aria-label={t("حالة العمل المباشرة")}>
       <div className="presence-head">
-        <span className="presence-title">{t("حالة العمل المباشرة")}</span>
+        <span className="presence-title">{t("الحضور")}</span>
+        <button type="button" className="presence-pill presence-pill-working" onClick={() => onNavigate('tasks')}>
+          <span className="presence-dot" aria-hidden="true" />
+          <bdi>{formatNumber(working)}</bdi> {t("يعمل")}
+        </button>
+        <button type="button" className="presence-pill presence-pill-waiting" onClick={() => onNavigate('approvals')}>
+          <span className="presence-dot" aria-hidden="true" />
+          <bdi>{formatNumber(waitingPeople)}</bdi> {t("قيد الانتظار")}
+        </button>
+        <button type="button" className="presence-pill presence-pill-idle" onClick={() => onNavigate('employees')}>
+          <span className="presence-dot" aria-hidden="true" />
+          <bdi>{formatNumber(idle)}</bdi> {t("خامل")}
+        </button>
         {waiting > 0 && (
           <button type="button" className="presence-summary presence-summary-waiting" onClick={() => onNavigate('approvals')}>
             {t("ينتظر ردك")}: <bdi>{formatNumber(waiting)}</bdi>
           </button>
         )}
-        {working > 0 && <span className="presence-summary">{t("يعمل الآن")}: <bdi>{formatNumber(working)}</bdi></span>}
-        {activeTasks > 0 && (
-          <button type="button" className="presence-summary" onClick={() => onNavigate('tasks')}>
-            {t("مهام جارية")}: <bdi>{formatNumber(activeTasks)}</bdi>
+        <span className="presence-right">
+          {sorted.length > 0 && (
+            <span className="avatar-stack" aria-hidden="true">
+              {sorted.slice(0, 4).map(p => (
+                <span key={p.employee_id} className={`avatar-stack-item presence-${p.status}`}>{initials(p.name)}</span>
+              ))}
+              {sorted.length > 4 && <span className="avatar-stack-item avatar-stack-more">+{sorted.length - 4}</span>}
+            </span>
+          )}
+          <span className={`presence-sync sync-${syncStatus}`} role="status"
+            title={syncStatus === 'live' ? t("مزامنة مباشرة بين أجهزتك") : t("المزامنة بالاستطلاع الدوري")}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></svg>
+            {syncStatus === 'live' ? t("مباشر") : syncStatus === 'polling' ? t("مزامنة دورية") : t("غير متصل")}
+          </span>
+          <button
+            type="button"
+            className="presence-toggle"
+            onClick={toggle}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? t("إظهار شريط الحضور") : t("طي شريط الحضور")}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"
+              style={{ transform: collapsed ? 'rotate(-90deg)' : undefined }}>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
           </button>
-        )}
-        {unread > 0 && (
-          <button type="button" className="presence-summary" onClick={() => onNavigate('adminboard')}>
-            {t("إشعارات غير مقروءة")}: <bdi>{formatNumber(unread)}</bdi>
-          </button>
-        )}
-        <span className={`presence-summary sync-${syncStatus}`} role="status"
-          title={syncStatus === 'live' ? t("مزامنة مباشرة بين أجهزتك") : t("المزامنة بالاستطلاع الدوري")}>
-          <span className="presence-dot" aria-hidden="true" />
-          {syncStatus === 'live' ? t("مباشر") : syncStatus === 'polling' ? t("مزامنة دورية") : t("غير متصل")}
         </span>
-        <button
-          type="button"
-          className="presence-toggle"
-          onClick={toggle}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? t("إظهار شريط الحضور") : t("طي شريط الحضور")}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"
-            style={{ transform: collapsed ? 'rotate(-90deg)' : undefined }}>
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
       </div>
-      {!collapsed && (sorted.length === 0 ? (
+      {sorted.length === 0 && (
         <p className="presence-empty">{t("لا موظفين بعد — أضف أول موظف لترى حضور الفريق هنا.")}</p>
-      ) : (
-        <ul className="presence-list">
-          {sorted.map(p => (
-            <li key={p.employee_id}>
-              <button
-                type="button"
-                className={`presence-chip presence-${p.status}`}
-                onClick={() => onNavigate(targetView(p.status))}
-                title={p.current_task ? `${p.name} — ${p.current_task.title}` : p.name}
-              >
-                <span className="presence-avatar" aria-hidden="true">{p.name.trim().slice(0, 1)}</span>
-                <span className="presence-meta">
-                  <span className="presence-name">{p.name}</span>
-                  <span className="presence-state">
-                    <span className="presence-dot" aria-hidden="true" />
-                    {t(STATE_LABEL[p.status])}
-                    {p.current_task && <span className="presence-task">· {p.current_task.title}</span>}
+      )}
+      {!collapsed && sorted.length > 0 && (
+        <>
+          {(activeTasks > 0 || unread > 0) && (
+            <div className="presence-subrow">
+              {activeTasks > 0 && (
+                <button type="button" className="presence-summary" onClick={() => onNavigate('tasks')}>
+                  {t("مهام جارية")}: <bdi>{formatNumber(activeTasks)}</bdi>
+                </button>
+              )}
+              {unread > 0 && (
+                <button type="button" className="presence-summary" onClick={() => onNavigate('adminboard')}>
+                  {t("إشعارات غير مقروءة")}: <bdi>{formatNumber(unread)}</bdi>
+                </button>
+              )}
+            </div>
+          )}
+          <ul className="presence-list">
+            {sorted.map(p => (
+              <li key={p.employee_id}>
+                <button
+                  type="button"
+                  className={`presence-chip presence-${p.status}`}
+                  onClick={() => onNavigate(targetView(p.status))}
+                  title={p.current_task ? `${p.name} — ${p.current_task.title}` : p.name}
+                >
+                  <span className="presence-avatar" aria-hidden="true">{p.name.trim().slice(0, 1)}</span>
+                  <span className="presence-meta">
+                    <span className="presence-name">{p.name}</span>
+                    <span className="presence-state">
+                      <span className="presence-dot" aria-hidden="true" />
+                      {t(STATE_LABEL[p.status])}
+                      {p.current_task && <span className="presence-task">· {p.current_task.title}</span>}
+                    </span>
                   </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ))}    </section>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   )
 }

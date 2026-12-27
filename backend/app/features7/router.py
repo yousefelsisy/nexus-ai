@@ -24,7 +24,7 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 
 from app import db
@@ -179,8 +179,15 @@ async def create_notification(
 class MeetingCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     title: str = Field(min_length=1, max_length=255)
-    agenda: str = ""
+    agenda: str = Field(default="", max_length=10_000)
     participant_ids: list[str] = Field(min_length=1, max_length=20)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Title cannot be empty")
+        return v.strip()
 
 
 class InterveneIn(BaseModel):
@@ -434,11 +441,18 @@ async def approve_meeting_actions(company_id: str, meeting_id: str, user: User =
         if meeting.status == "actions_approved":
             return {
                 "meeting": _meeting_public(meeting),
-                "task_ids": [a["task_id"] for a in action_items if a.get("task_id")],
+                "task_ids": [a["task_id"] for a in action_items if isinstance(a, dict) and a.get("task_id")],
                 "already_approved": True,
             }
         if not action_items:
             raise ConflictError("Meeting has no action items; run the meeting first")
+        if not all(
+            isinstance(a, dict)
+            and isinstance(a.get("title"), str)
+            and isinstance(a.get("prompt"), str)
+            for a in action_items
+        ):
+            raise ConflictError("Meeting action items are corrupt; re-run the meeting")
         task_ids = []
         for item in action_items:
             employee = await session.get(Employee, item.get("employee_id") or "")
@@ -470,6 +484,13 @@ class ScheduleCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     name: str = Field(min_length=1, max_length=255)
     cron_or_time: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Name cannot be empty")
+        return v.strip()
     task_template: dict | str = Field(default_factory=dict)
     employee_id: str
     enabled: bool = True
@@ -495,12 +516,19 @@ def _validate_cron_or_time(value: str) -> str:
         bounds = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
         for part, (lo, hi) in zip(parts, bounds, strict=True):
             for piece in part.split(","):
-                base = piece.split("/")[0]
+                segments = piece.split("/")
+                if len(segments) > 2 or not segments[0]:
+                    raise ValidationError("cron_or_time field out of range")
+                if len(segments) == 2 and not (segments[1].isdigit() and int(segments[1]) >= 1):
+                    raise ValidationError("cron_or_time step must be at least 1")
+                base = segments[0]
                 if base == "*":
                     continue
                 nums = base.split("-")
-                if not all(n.isdigit() and lo <= int(n) <= hi for n in nums):
+                if len(nums) > 2 or not all(n.isdigit() and lo <= int(n) <= hi for n in nums):
                     raise ValidationError("cron_or_time field out of range")
+                if len(nums) == 2 and int(nums[0]) > int(nums[1]):
+                    raise ValidationError("cron_or_time range is reversed")
         return value
     raise ValidationError("cron_or_time must be HH:MM or a 5-field cron expression")
 
@@ -677,12 +705,17 @@ async def scheduler_tick(now: datetime | None = None) -> list[str]:
             (await session.execute(select(WorkSchedule).where(WorkSchedule.enabled == True))).scalars().all()
         )
         for schedule in rows:
-            if _schedule_due(schedule, now):
-                task = await _create_task_from_schedule(session, schedule)
-                # _create_task_from_schedule stamps today; honour injected now.
-                schedule.last_run_date = now.date().isoformat()
-                schedule.last_run_at = now
+            if not _schedule_due(schedule, now):
+                continue
+            try:
+                async with session.begin_nested():
+                    task = await _create_task_from_schedule(session, schedule)
+                    # _create_task_from_schedule stamps today; honour injected now.
+                    schedule.last_run_date = now.date().isoformat()
+                    schedule.last_run_at = now
                 created.append(task.id)
+            except Exception:
+                logger.warning("scheduler_schedule_failed", schedule_id=schedule.id)
         await session.commit()
     return created
 
@@ -693,7 +726,7 @@ async def scheduler_loop(interval_seconds: int = 60) -> None:
         try:
             await scheduler_tick()
         except Exception:
-            logger.warning("scheduler_tick_failed")
+            logger.exception("scheduler_tick_failed")
         await asyncio.sleep(interval_seconds)
 
 
@@ -1137,7 +1170,12 @@ async def create_visual_memory(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         record.storage_path = relative
-        await session.commit()
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            target.unlink(missing_ok=True)
+            raise
         await session.refresh(record)
         return _visual_public(record)
 
@@ -1462,6 +1500,13 @@ class SimulationCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     title: str = Field(min_length=1, max_length=255)
     scenario: str = Field(default="", max_length=10000)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Title cannot be empty")
+        return v.strip()
     options: list[Any] = Field(min_length=1, max_length=20)
 
 
@@ -1482,7 +1527,7 @@ def _score_option(option: Any) -> dict:
     # Deterministic, explainable scoring (no provider, no execution).
     risk = max(5, min(95, 35 + 15 * risk_hits + 5 * cost_hits - 10 * safe_hits))
     impact = max(5, min(95, 40 + 15 * impact_hits + 5 * safe_hits - 5 * risk_hits))
-    if isinstance(given_cost, int | float) and 0 <= given_cost < float('inf'):
+    if isinstance(given_cost, int | float) and not isinstance(given_cost, bool) and 0 <= given_cost < float('inf'):
         cost_usd = float(given_cost)
         cost_level = "low" if cost_usd == 0 else "medium" if cost_usd <= 50 else "high"
     else:

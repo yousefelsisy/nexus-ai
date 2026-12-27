@@ -157,12 +157,19 @@ async def create_provider(
             secret_ref=secret_ref,
             status=ProviderConnectionStatus.UNTESTED.value,
         )
-        session.add(provider)
-        await session.commit()
-        await session.refresh(provider)
-
+        # Store the secret first: committing first could leave a
+        # provider pointing at a secret that never got stored.
         if provider_in.secret and secret_ref:
             store_secret(secret_ref, provider_in.secret)
+        session.add(provider)
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            if secret_ref:
+                delete_secret(secret_ref)
+            raise
+        await session.refresh(provider)
 
     logger.info("provider_created", provider_id=provider.id, user_id=user.id)
     return ProviderPublic(
@@ -219,28 +226,45 @@ async def update_provider(
         if not provider:
             raise NotFoundError("Provider not found")
 
+        # Validate all fields BEFORE touching the secret store: an
+        # invalid status used to delete the old key, then 422.
+        new_base_url = (
+            validate_provider_url(provider_in.base_url, user)
+            if provider_in.base_url is not None
+            else None
+        )
+        if provider_in.status is not None and provider_in.status not in [
+            st.value for st in ProviderConnectionStatus
+        ]:
+            raise ValidationError("Invalid provider status")
+
         if provider_in.name is not None:
             provider.name = provider_in.name
-        if provider_in.base_url is not None:
-            provider.base_url = validate_provider_url(provider_in.base_url, user)
+        if new_base_url is not None:
+            provider.base_url = new_base_url
+        old_ref = provider.secret_ref
+        new_ref = None
         if provider_in.secret is not None:
-            old_ref = provider.secret_ref
-            if old_ref:
-                delete_secret(old_ref)
             if provider_in.secret:
                 new_ref = f"provider-{uuid.uuid4()}"
-                provider.secret_ref = new_ref
                 store_secret(new_ref, provider_in.secret)
+                provider.secret_ref = new_ref
             else:
                 # Explicit empty secret clears the stored key.
                 provider.secret_ref = None
         if provider_in.status is not None:
-            if provider_in.status not in [st.value for st in ProviderConnectionStatus]:
-                raise ValidationError("Invalid provider status")
             provider.status = provider_in.status
 
         session.add(provider)
-        await session.commit()
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            if new_ref:
+                delete_secret(new_ref)
+            raise
+        if provider_in.secret is not None and old_ref and old_ref != new_ref:
+            delete_secret(old_ref)
         await session.refresh(provider)
 
     logger.info("provider_updated", provider_id=provider.id, user_id=user.id)

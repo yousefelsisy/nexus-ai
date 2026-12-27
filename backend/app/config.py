@@ -1,6 +1,6 @@
 import os
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     # Phase 6 LAN hosting: opt-in only. Default localhost; set LAN_MODE=true
     # AND HOST=0.0.0.0 to serve the local network. Never port-forward to internet.
     LAN_MODE: bool = False
-    PORT: int = 7333
+    PORT: int = Field(default=7333, ge=1, le=65535)
     DEBUG: bool = False
 
     # Database
@@ -28,18 +28,18 @@ class Settings(BaseSettings):
     # published default can never be used to forge tokens.
     SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1, le=10080)
     # Refresh-session lifetime is chosen at login/register ("Remember
     # me"): checked keeps the device signed in for
     # REFRESH_TOKEN_EXPIRE_DAYS; unchecked is a short session-only
     # login that expires after SESSION_REFRESH_TOKEN_EXPIRE_HOURS
     # (and, in the web UI, when the browser session ends). Both are
     # absolute caps enforced server-side across refresh rotation.
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
-    SESSION_REFRESH_TOKEN_EXPIRE_HOURS: int = 12
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, ge=1, le=3650)
+    SESSION_REFRESH_TOKEN_EXPIRE_HOURS: int = Field(default=12, ge=1, le=8760)
 
     # Security
-    Bcrypt_ROUNDS: int = 12
+    Bcrypt_ROUNDS: int = Field(default=12, ge=4, le=31)
 
     # Rate limiting: only FAILED attempts count, and a success clears
     # the counter. Login failures are credential guesses, so the cap
@@ -47,9 +47,9 @@ class Settings(BaseSettings):
     # email) are usually the owner re-submitting on a fresh install,
     # so that cap only bounds probing. Both are per source IP + email
     # over LOCKOUT_DURATION_MINUTES.
-    MAX_LOGIN_ATTEMPTS: int = 10
-    MAX_REGISTER_ATTEMPTS: int = 20
-    LOCKOUT_DURATION_MINUTES: int = 15
+    MAX_LOGIN_ATTEMPTS: int = Field(default=10, ge=1, le=1000)
+    MAX_REGISTER_ATTEMPTS: int = Field(default=20, ge=1, le=1000)
+    LOCKOUT_DURATION_MINUTES: int = Field(default=15, ge=1, le=10080)
 
     # Registration: the FIRST account may always register (it becomes the
     # instance admin). After that registration is closed unless the owner
@@ -60,11 +60,11 @@ class Settings(BaseSettings):
     OPEN_REGISTRATION: bool = False
 
     # Task queue (Phase 2): low default for modest hardware
-    TASK_CONCURRENCY: int = 2
+    TASK_CONCURRENCY: int = Field(default=2, ge=1, le=64)
 
     # Memory settings (Phase 4)
     MEMORY_INJECTION_ENABLED: bool = True
-    MEMORY_INJECTION_CHAR_BUDGET: int = 4000
+    MEMORY_INJECTION_CHAR_BUDGET: int = Field(default=4000, ge=0, le=1000000)
     MEMORY_AUTO_CAPTURE: bool = True
     MEMORY_AUTO_CAPTURE_SCOPE: str = "employee"  # "employee" | "task" | "company" | "user"
 

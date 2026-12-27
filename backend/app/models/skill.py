@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -25,10 +25,10 @@ class Skill(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
     company = relationship("Company", backref="skills")
@@ -60,7 +60,7 @@ class EmployeeSkill(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     assigned_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("employees.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
     __table_args__ = (UniqueConstraint("employee_id", "skill_id", name="uq_employee_skill"),)
@@ -83,7 +83,7 @@ class SkillUsage(Base):
     task_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("tasks.id"), nullable=True, index=True)
     context: Mapped[str] = mapped_column(String(20), nullable=False)  # "task", "chat"
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
     employee = relationship("Employee", backref="skill_usages")

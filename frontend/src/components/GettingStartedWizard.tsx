@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PasswordInput } from './PasswordInput'
 import { LANGUAGES, getDirection, getLocale, setLocale, t } from '../i18n'
 import { createCompany } from '../api/companies'
 import { createProvider } from '../api/providers'
@@ -482,9 +483,8 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
                     <label htmlFor="wizard-provider-secret">
                       {t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}
                     </label>
-                    <input
+                    <PasswordInput
                       id="wizard-provider-secret"
-                      type="password"
                       dir="ltr"
                       value={providerSecret}
                       onChange={(e) => setProviderSecret(e.target.value)}

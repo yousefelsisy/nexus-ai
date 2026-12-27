@@ -84,6 +84,8 @@ async def update_company_budget(
             session,
             company_id,
             budget_in.monthly_budget_usd,
+            clear="monthly_budget_usd" in budget_in.model_fields_set
+            and budget_in.monthly_budget_usd is None,
         )
 
     async with db.async_session_factory() as session:
@@ -128,6 +130,8 @@ async def update_employee_budget(
             session,
             employee_id,
             budget_in.per_task_cap_usd,
+            clear="per_task_cap_usd" in budget_in.model_fields_set
+            and budget_in.per_task_cap_usd is None,
         )
 
     async with db.async_session_factory() as session:

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { PasswordInput } from './PasswordInput'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -144,8 +145,8 @@ export function ProvidersSection() {
           </div>
           <div className="form-group">
             <label>{t("المفتاح السري")}</label>
-            <input
-              type="password"
+            <PasswordInput
+              autoComplete="off"
               value={newProviderSecret}
               onChange={(e) => setNewProviderSecret(e.target.value)}
               placeholder={t("اختياري للمزودين المحليين مثل Ollama")}

@@ -85,7 +85,11 @@ class MemoryService:
             content=content,
             pinned=pinned,
             archived=False,
-            expires_at=expires_at,
+            expires_at=(
+                expires_at.astimezone(UTC).replace(tzinfo=None)
+                if expires_at is not None and expires_at.tzinfo is not None
+                else expires_at
+            ),
             source=source,
         )
         session.add(memory)
@@ -244,6 +248,7 @@ class MemoryService:
         pinned: bool | None = None,
         archived: bool | None = None,
         expires_at: datetime | None = None,
+        clear_expires_at: bool = False,
     ) -> Memory:
         """Update a memory with access check."""
         memory = await MemoryService.get_memory(session, memory_id, user_id)
@@ -299,8 +304,14 @@ class MemoryService:
             memory.pinned = pinned
         if archived is not None:
             memory.archived = archived
-        if expires_at is not None:
-            memory.expires_at = expires_at
+        if clear_expires_at:
+            memory.expires_at = None
+        elif expires_at is not None:
+            memory.expires_at = (
+                expires_at.astimezone(UTC).replace(tzinfo=None)
+                if expires_at.tzinfo is not None
+                else expires_at
+            )
 
         memory.updated_at = datetime.now(UTC).replace(tzinfo=None)
         session.add(memory)

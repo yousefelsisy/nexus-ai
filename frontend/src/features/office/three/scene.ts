@@ -228,11 +228,11 @@ function canvasTexture(key: string, w: number, h: number, draw: (c: CanvasRender
 }
 function floorTexture(): THREE.CanvasTexture {
   const t = canvasTexture('floor-planks', 256, 256, (c) => {
-    c.fillStyle = '#f3e3c2'; c.fillRect(0, 0, 256, 256)
+    c.fillStyle = '#f4eee1'; c.fillRect(0, 0, 256, 256)
     for (let row = 0; row < 4; row++) {
       const y = row * 64
-      c.fillStyle = row % 2 ? '#ecd9b8' : '#f7ead0'; c.fillRect(0, y, 256, 64)
-      c.strokeStyle = 'rgba(90,70,50,.45)'; c.lineWidth = 2
+      c.fillStyle = row % 2 ? '#efe6d4' : '#f8f3e8'; c.fillRect(0, y, 256, 64)
+      c.strokeStyle = 'rgba(120,100,75,.28)'; c.lineWidth = 2
       c.beginPath(); c.moveTo(0, y); c.lineTo(256, y); c.stroke()
       const joint = (row * 97) % 256
       c.beginPath(); c.moveTo(joint, y); c.lineTo(joint, y + 64); c.stroke()
@@ -271,7 +271,7 @@ function screenTexture(occupied: boolean): THREE.CanvasTexture {
 function daylightWindowTexture(): THREE.CanvasTexture {
   return canvasTexture('daylight-window', 512, 320, (c) => {
     const g = c.createLinearGradient(0, 0, 0, 320)
-    g.addColorStop(0, '#38bdf8'); g.addColorStop(0.55, '#bae6fd'); g.addColorStop(1, '#fef9c3')
+    g.addColorStop(0, '#a8d4e8'); g.addColorStop(0.55, '#dceef2'); g.addColorStop(1, '#fdf3d8')
     c.fillStyle = g; c.fillRect(0, 0, 512, 320)
     c.fillStyle = 'rgba(253,224,71,.45)'; c.beginPath(); c.arc(432, 58, 46, 0, 7); c.fill()
     c.fillStyle = '#fde047'; c.beginPath(); c.arc(432, 58, 30, 0, 7); c.fill()

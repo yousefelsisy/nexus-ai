@@ -16,12 +16,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     <div className="page page-center" lang={getLocale()} dir={getDirection()}>
       <div className="login-layout">
         <div className="login-brand">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="30" height="30" viewBox="0 0 26 26" fill="none">
-              <path d="M5 21V5l16 16V5" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-              <circle cx="5" cy="21" r="2.4" fill="#e9a13b"/><circle cx="21" cy="5" r="2.4" fill="#e9a13b"/>
-            </svg>
-          </div>
+          <div className="brand-mark" aria-hidden="true">N</div>
           <h1 className="login-brand-title">{t("نيكسوس آي")}</h1>
           <p className="login-brand-tagline">{t("شركاتك الافتراضية وموظفوك، على جهازك")}</p>
           <ul className="login-features">

@@ -185,7 +185,7 @@ export function DeskCharacter(props: DeskCharacterProps) {
       {/* presence dot */}
       <circle cx={15} cy={headCY - 9} r={4.6} fill={statusColor} stroke="#ffffff" strokeWidth={1.6}
         className={status === 'working' ? 'presence-pulse-green' : status === 'waiting_approval' ? 'presence-pulse-amber' : status === 'blocked' ? 'presence-pulse-red' : ''} />
-      <title>{props.name}{props.statusText ? ` — ${props.statusText}` : ''}</title>
+      <title>{props.name} — {props.statusText || props.status}</title>
     </g>
   )
 }

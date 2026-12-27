@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -21,7 +21,7 @@ class ToolExecution(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=None, default=lambda: datetime.now().replace(tzinfo=None), nullable=False
+        DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
     company = relationship("Company", backref="tool_executions")

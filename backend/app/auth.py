@@ -171,8 +171,8 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
         payload = decode_token(token)
         if payload.get("type") != "access":
             raise credentials_exception
-        user_id: str = payload.get("sub")
-        if user_id is None:
+        user_id = payload.get("sub")
+        if not isinstance(user_id, str) or not user_id:
             raise credentials_exception
         token_data = TokenData(user_id=user_id)
     except JWTError:

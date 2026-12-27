@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
 import { notify } from './Toasts'
 import { listEmployees } from '../api/employees'
@@ -128,7 +129,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
           <div className="form-group"><label>{t("الأمر")}</label><input dir="ltr" value={mcpForm.command} onChange={e => setMcpForm({ ...mcpForm, command: e.target.value })} /></div>
           <div className="form-group"><label>{t("الوسائط (مفصولة بمسافات)")}</label><input dir="ltr" value={mcpForm.args} onChange={e => setMcpForm({ ...mcpForm, args: e.target.value })} /></div>
         </> : <div className="form-group"><label>{t("الرابط")}</label><input dir="ltr" value={mcpForm.url} onChange={e => setMcpForm({ ...mcpForm, url: e.target.value })} /></div>}
-        <div className="form-group"><label>{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><input type="password" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
+        <div className="form-group"><label>{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><PasswordInput autoComplete="off" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
         <button className="btn btn-primary" disabled={!empId} onClick={() => act(() => api.createMcp(companyId, { name: mcpForm.name, transport: mcpForm.transport, command: mcpForm.command || undefined, args: mcpForm.args ? mcpForm.args.split(/\s+/) : undefined, url: mcpForm.url || undefined, secret_value: mcpForm.secret_value || undefined, employee_id: empId }), t("تم ربط MCP بالموظف"))}>{t("ربط بالموظف")}</button>
       </div>
     </div>

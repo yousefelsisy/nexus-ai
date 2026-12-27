@@ -85,6 +85,7 @@ async def lan_stop(user: User = Depends(_admin)):
 async def lan_devices(
     request: Request,
     include_inactive: bool = Query(False),
+    limit: int = Query(200, ge=1, le=1000),
     user: User = Depends(_admin),
 ):
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -99,7 +100,7 @@ async def lan_devices(
                 RefreshToken.is_revoked == False,
                 RefreshToken.expires_at > now,
             )
-        rows = (await session.execute(stmt)).all()
+        rows = (await session.execute(stmt.limit(limit))).all()
     # Mark the caller's own session so the UI can label "this device".
     current_sid = None
     auth = request.headers.get("authorization") or ""

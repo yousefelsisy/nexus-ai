@@ -515,6 +515,8 @@ async def daily_report(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
         company = await session.get(Company, company_id)
+        if company is None:
+            raise NotFoundError("Company not found")
         employees = await _company_employees(session, company_id)
         tasks = (
             (
@@ -744,6 +746,8 @@ async def plan_preview(
         if not goal and not any((s.prompt or "").strip() for s in body.steps):
             raise ValidationError("Provide a goal/prompt or steps with prompts")
         company = await session.get(Company, company_id)
+        if company is None:
+            raise NotFoundError("Company not found")
         employees = await _company_employees(session, company_id)
         employee_by_id = {e.id: e for e in employees}
 
@@ -970,6 +974,8 @@ async def usage_summary(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
         company = await session.get(Company, company_id)
+        if company is None:
+            raise NotFoundError("Company not found")
         employees = await _company_employees(session, company_id)
         stmt = select(Task).where(
             Task.company_id == company_id,
@@ -1031,7 +1037,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
             # converting would silently shift the cursor instant.
             occurred = occurred.astimezone(UTC).replace(tzinfo=None)
         return occurred, raw_id
-    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
+    except (ValueError, KeyError, TypeError, OverflowError, binascii.Error) as exc:
         raise ValidationError("Invalid sync cursor") from exc
 
 
@@ -1044,7 +1050,7 @@ def _parse_since(since: str) -> datetime:
         ) if since.endswith("Z") or "+" in since[10:] or since.count("-") > 2 else (
             datetime.fromisoformat(since).replace(tzinfo=None)
         )
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise ValidationError("since must be an ISO-8601 timestamp") from exc
 
 

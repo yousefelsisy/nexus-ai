@@ -159,7 +159,7 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         content=error_response(
             status_code=exc.status_code,
             code=_codes.get(exc.status_code, ErrorCodes.INTERNAL_ERROR),
-            message=exc.detail or "An unexpected error occurred",
+            message=exc.detail if isinstance(exc.detail, str) and exc.detail else "An unexpected error occurred",
         ),
         headers=getattr(exc, "headers", None) or {},
     )

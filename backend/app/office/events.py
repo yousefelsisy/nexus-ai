@@ -1,7 +1,7 @@
 """Events: In-process pub/sub for SSE events."""
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Optional
 
 import structlog
@@ -51,7 +51,7 @@ class EventPublisher:
         event = {
             "type": event_type,
             "data": data,
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         }
 
         if event_type in self._subscribers:

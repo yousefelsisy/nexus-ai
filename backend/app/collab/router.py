@@ -118,7 +118,7 @@ class JoinInviteRequest(BaseModel):
     @field_validator("code")
     @classmethod
     def validate_code(cls, v: str) -> str:
-        if not v or len(v.strip()) < 10:
+        if not v or len(v.strip()) < 10 or len(v.strip()) > 200:
             raise ValueError("Invalid invite code")
         return v.strip()
 
@@ -244,9 +244,10 @@ async def list_members(
 
         # Also include owner if not in memberships (back-compat)
         company = await session.get(Company, company_id)
+        if company and company.owner_user_id == user.id:
+            my_role = CompanyRole.OWNER.value
         if (
             company
-            and company.owner_user_id == user.id
             and not any(m.user_id == company.owner_user_id for m in members)
         ):
             owner_email = await get_user_email(session, company.owner_user_id)

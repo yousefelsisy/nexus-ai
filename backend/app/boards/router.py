@@ -3,7 +3,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, select
 
 from app import db
@@ -35,13 +35,20 @@ class BoardCardCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     board: str  # tasks/memory/hr
-    column: str
-    title: str
-    body: str | None = None
+    column: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=255)
+    body: str | None = Field(default=None, max_length=20_000)
     task_id: str | None = None
     memory_id: str | None = None
     employee_id: str | None = None
-    position: int = 0
+    position: int = Field(default=0, ge=-1_000_000, le=1_000_000)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Title cannot be empty")
+        return v.strip()
 
     @field_validator("board")
     @classmethod
@@ -54,10 +61,17 @@ class BoardCardCreate(BaseModel):
 class BoardCardUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    column: str | None = None
-    title: str | None = None
-    body: str | None = None
-    position: int | None = None
+    column: str | None = Field(default=None, min_length=1, max_length=64)
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    body: str | None = Field(default=None, max_length=20_000)
+    position: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Title cannot be empty")
+        return v.strip() if v is not None else v
 
 
 class BoardCardPublic(BaseModel):
@@ -106,6 +120,10 @@ TASK_STATUS_TO_COLUMN = {
 }
 
 COLUMN_ORDER = ["planned", "in_progress", "done"]
+BOARD_COLUMNS = {
+    BoardType.TASKS.value: set(COLUMN_ORDER),
+    BoardType.MEMORY.value: {"company", "employee", "task", "user"},
+}
 COLUMN_TITLES = {
     "planned": "Planned",
     "in_progress": "In Progress",
@@ -210,6 +228,12 @@ async def create_board_card(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
+        # A card in an unknown column is invisible on its board.
+        _known = BOARD_COLUMNS.get(card_in.board)
+        if _known is not None and card_in.column not in _known:
+            raise ValidationError(
+                f"Column must be one of: {', '.join(sorted(_known))}"
+            )
         # Validate references
         if card_in.task_id:
             task = await session.get(Task, card_in.task_id)
@@ -266,10 +290,15 @@ async def update_board_card(
             raise ValidationError("Cannot update task-generated cards. Update the task instead.")
 
         if card_in.column is not None:
+            _known = BOARD_COLUMNS.get(card.board)
+            if _known is not None and card_in.column not in _known:
+                raise ValidationError(
+                    f"Column must be one of: {', '.join(sorted(_known))}"
+                )
             card.column = card_in.column
         if card_in.title is not None:
             card.title = card_in.title
-        if card_in.body is not None:
+        if "body" in card_in.model_fields_set:
             card.body = card_in.body
         if card_in.position is not None:
             card.position = card_in.position

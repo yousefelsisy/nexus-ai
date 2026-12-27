@@ -81,6 +81,8 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
     slug = slugify(name)
+    if not slug:
+        raise ValidationError("Skill name must contain letters or digits")
     ex = (
         await session.execute(select(Skill).where(Skill.company_id == company_id, Skill.name == slug))
     ).scalar_one_or_none()
@@ -221,6 +223,10 @@ async def patch_skill(
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         s = await session.get(Skill, skill_id)
         if not s or (s.company_id not in (company_id, None)):
+            raise NotFoundError("Skill not found")
+        if s.company_id is None and not getattr(user, "is_admin", False):
+            # A global (company-less) skill is shared by every company;
+            # one company's admin must not rewrite it for all of them.
             raise NotFoundError("Skill not found")
         if s.is_builtin:
             raise ValidationError("Builtin skills are read-only")

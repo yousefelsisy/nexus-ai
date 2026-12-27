@@ -21,6 +21,9 @@ describe('PresenceStrip', () => {
     })
     const onNavigate = vi.fn()
     render(<PresenceStrip companyId="c1" onNavigate={onNavigate} />)
+    // Compact presence bar by default; expand to see people chips.
+    expect(await screen.findByText('الحضور')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('إظهار شريط الحضور'))
     const chips = await screen.findAllByTitle(/—/)
     expect(chips[0].getAttribute('title')).toContain('عمر')
     expect(screen.getAllByText(/ينتظر ردك/)[0]).toBeTruthy()

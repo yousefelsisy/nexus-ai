@@ -13,7 +13,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -431,9 +431,21 @@ async def post_message(
 
 
 class DirectiveCreate(BaseModel):
-    kind: str  # hiring | department
-    title: str
+    kind: str = Field(max_length=32)  # hiring | department
+    title: str = Field(min_length=1, max_length=255)
     department_id: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Title cannot be empty")
+        return v.strip()
+
+    @field_validator("department_id", mode="before")
+    @classmethod
+    def _blank_dept(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 @router.post("/threads/{employee_id}/directive")

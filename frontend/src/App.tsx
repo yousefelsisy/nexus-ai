@@ -38,6 +38,11 @@ import { NotificationsCenter } from './components/Round4'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { SkeletonCards } from './components/uiStates'
 import { adminBoard } from './api/skills'
+import { listCompanies } from './api/companies'
+import { listProjects } from './api/projects'
+import { listTasks } from './api/tasks'
+import { listEmployees } from './api/employees'
+import { ThemeToggle } from './components/ThemeToggle'
 import { checkForUpdate } from './api/updates'
 import { listMembers } from './api/collab'
 import { accessTokenExpiresAt, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
@@ -45,7 +50,7 @@ import { GettingStartedWizard } from './components/GettingStartedWizard'
 import { shouldAutoOpenWizard } from './components/gettingStartedState'
 import { getDirection, getLocale, t } from './i18n'
 
-type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates' | 'settings'
+type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'office2d' | 'office3d' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates' | 'settings'
 
 interface NavItem {
   id: View
@@ -64,47 +69,64 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "العمل",
     items: [
-      { id: 'dashboard', label: "نظرة عامة", icon: <IconOffice />, requiresCompany: true },
+      { id: 'dashboard', label: "نظرة عامة", icon: <IconGrid />, requiresCompany: true },
       { id: 'companies', label: "الشركات", icon: <IconBuilding /> },
-      { id: 'projects', label: "المشاريع", icon: <IconLayout /> },
-      { id: 'employees', label: "الموظفون", icon: <IconUsers />, requiresCompany: true },
-      { id: 'departments', label: "الأقسام", icon: <IconLayout />, requiresCompany: true },
-      { id: 'team', label: "الفريق", icon: <IconUserGroup />, requiresCompany: true },
-    ],
-  },
-  {
-    label: "التشغيل",
-    items: [
+      { id: 'projects', label: "المشاريع", icon: <IconFolder /> },
       { id: 'tasks', label: "المهام", icon: <IconTask />, requiresCompany: true },
       { id: 'boards', label: "اللوحات", icon: <IconBoard />, requiresCompany: true },
       { id: 'approvals', label: "الموافقات", icon: <IconApproval />, requiresCompany: true },
-      { id: 'adminboard', label: "لوحة الأدمن", icon: <IconAdmin />, requiresCompany: true },
-      { id: 'features7', label: "الاجتماعات والنمو", icon: <IconChat />, requiresCompany: true },
+      { id: 'memory', label: "الذاكرة", icon: <IconMemory />, requiresCompany: true },
     ],
   },
   {
-    label: "الموارد",
+    label: "الفريق",
     items: [
+      { id: 'employees', label: "الموظفون", icon: <IconUsers />, requiresCompany: true },
+      { id: 'departments', label: "الأقسام", icon: <IconLayout />, requiresCompany: true },
+      { id: 'team', label: "الفريق", icon: <IconUserGroup />, requiresCompany: true },
+      { id: 'features7', label: "الاجتماعات والنمو", icon: <IconCalendar />, requiresCompany: true },
+      { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
+      { id: 'adminboard', label: "لوحة الأدمن", icon: <IconAdmin />, requiresCompany: true },
+    ],
+  },
+  {
+    label: "المكتب",
+    items: [
+      { id: 'office2d', label: "مكتب ثنائي الأبعاد", icon: <IconOffice />, requiresCompany: true },
+      { id: 'office3d', label: "مكتب ثلاثي الأبعاد", icon: <IconCube />, requiresCompany: true },
+    ],
+  },
+  {
+    label: "النظام",
+    items: [
+      { id: 'skills', label: "المهارات وMCP", icon: <IconSkill />, requiresCompany: true },
       { id: 'providers', label: "مزودو الخدمة", icon: <IconProvider /> },
       { id: 'tools', label: "الأدوات", icon: <IconTool />, requiresCompany: true },
-      { id: 'skills', label: "المهارات وMCP", icon: <IconSkill />, requiresCompany: true },
-      { id: 'memory', label: "الذاكرة", icon: <IconMemory />, requiresCompany: true },
       { id: 'budgets', label: "الميزانية", icon: <IconBudget />, requiresCompany: true },
-    ],
-  },
-  {
-    label: "التواصل",
-    items: [
-      { id: 'office', label: "المكتب", icon: <IconOffice />, requiresCompany: true },
-      { id: 'chat', label: "المحادثات", icon: <IconChat />, requiresCompany: true },
       { id: 'pair', label: "الشبكة المحلية", icon: <IconLan /> },
-      { id: 'updates', label: "التحديثات والنسخ الاحتياطي", icon: <IconAdmin /> },
+      { id: 'updates', label: "التحديثات والنسخ الاحتياطي", icon: <IconRefresh /> },
       { id: 'settings', label: "الإعدادات", icon: <IconSettings /> },
     ],
   },
 ]
 
 // SVG Icons (inline, stroke currentColor, 20px)
+function IconGrid({ className = '' }: { className?: string }) {
+  return (<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>)
+}
+function IconFolder({ className = '' }: { className?: string }) {
+  return (<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>)
+}
+function IconCalendar({ className = '' }: { className?: string }) {
+  return (<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>)
+}
+function IconCube({ className = '' }: { className?: string }) {
+  return (<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><path d="M12 2.5 21 7v10l-9 4.5L3 17V7z"/><path d="M3 7l9 4.5L21 7M12 11.5V21.5"/></svg>)
+}
+function IconRefresh({ className = '' }: { className?: string }) {
+  return (<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>)
+}
+
 function IconBuilding({ className = '' }: { className?: string }) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
@@ -274,7 +296,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [healthStatus, setHealthStatus] = useState<'connected' | 'disconnected' | 'checking'>('checking')
-  const [lastHealthCheck, setLastHealthCheck] = useState<Date | null>(null)
+  const [, setLastHealthCheck] = useState<Date | null>(null)
   const [adminCount, setAdminCount] = useState(0)
   const [updateVersion, setUpdateVersion] = useState<string | null>(null)
   const [myRole, setMyRole] = useState('viewer')
@@ -286,6 +308,9 @@ function App() {
   const [prefs, setPrefs] = useUiPrefs(user?.id)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [wizardInitialStep, setWizardInitialStep] = useState<number | undefined>(undefined)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [companyName, setCompanyName] = useState<string | null>(null)
+  const [navCounts, setNavCounts] = useState<Record<string, number>>({})
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('collapsedNavGroups') || '{}') } catch { return {} } })
 
   // Persist sidebar collapsed state
@@ -414,6 +439,32 @@ function App() {
     return () => clearInterval(i)
   }, [user, view])
 
+  // Sidebar counts + current company name (reference shell). Real
+  // figures only; a failed fetch simply leaves that count hidden.
+  useEffect(() => {
+    if (!user) return
+    const cid = selectedCompany || (() => { try { return JSON.parse(localStorage.getItem('selectedCompany') || 'null') } catch { return null } })()
+    let alive = true
+    listCompanies().then(cs => {
+      if (!alive) return
+      setCompanyName(cs.find(c => c.id === cid)?.name ?? null)
+      setNavCounts(prev => ({ ...prev, companies: cs.length }))
+    }).catch(() => {})
+    if (cid) {
+      Promise.allSettled([listProjects(undefined, cid), listTasks(cid), listEmployees(cid)])
+        .then(([pr, tk, em]) => {
+          if (!alive) return
+          setNavCounts(prev => ({
+            ...prev,
+            ...(pr.status === 'fulfilled' ? { projects: pr.value.filter(x => x.status === 'active' || x.status === 'unfinished').length } : {}),
+            ...(tk.status === 'fulfilled' ? { tasks: tk.value.filter(x => ['queued', 'running'].includes(x.status)).length } : {}),
+            ...(em.status === 'fulfilled' ? { employees: em.value.length } : {}),
+          }))
+        })
+    }
+    return () => { alive = false }
+  }, [user, selectedCompany, view])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -443,7 +494,7 @@ function App() {
           case 't': go('tasks'); break
           case 'a': go('approvals'); break
           case 'c': go('chat'); break
-          case 'o': go('office'); break
+          case 'o': go('office2d'); break
         }
         if (/^[1-9]$/.test(e.key)) {
           // Numbers follow the sidebar as the user actually sees it:
@@ -557,65 +608,60 @@ function App() {
   const storedCompanyId = localStorage.getItem('selectedCompany')
   const currentCompanyId = selectedCompany || (storedCompanyId ? JSON.parse(storedCompanyId) : null)
 
-  const formatTime = (date: Date | null) => {
-    if (!date) return ''
-    return date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  }
-
   // Flatten nav items for rendering with group context
   const allNavItems = NAV_GROUPS.flatMap(group =>
     group.items.map(item => ({ ...item, groupLabel: group.label }))
   )
+  const currentNav = allNavItems.find(i => i.id === view)
+    || allNavItems.find(i => i.id === 'office2d')
+  const userName = (user?.email || '').split('@')[0] || 'Owner'
+  const userInitials = userName.replace(/[^a-zA-Z\u0600-\u06FF ]/g, ' ').trim().split(/\s+/)
+    .slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'N'
+  const companyInitials = (companyName || t("الشركات")).trim().split(/\s+/)
+    .slice(0, 2).map(w => w[0]).join('').toUpperCase()
+  const roleLabel = myRole === 'owner' ? t("مالك") : myRole === 'member' ? t("عضو")
+    : myRole === 'viewer' ? t("مشاهد") : myRole
+  const navCount = (id: string): number | null => {
+    if (id === 'adminboard') return adminCount > 0 ? adminCount : null
+    const n = navCounts[id]
+    return typeof n === 'number' ? n : null
+  }
+  const goView = (v: View) => { setView(v); setMobileNavOpen(false) }
 
   return (
     <ToastProvider>
-    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} lang={getLocale()} dir={getDirection()}>
+    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${mobileNavOpen ? 'mobile-nav-open' : ''}`} lang={getLocale()} dir={getDirection()}>
+      {mobileNavOpen && (
+        <button type="button" className="sidebar-backdrop" aria-label={t("إغلاق")}
+          onClick={() => setMobileNavOpen(false)} />
+      )}
       <header className="app-header" role="navigation" aria-label={t("التنقل الرئيسي")}>
         <div className="brand-block">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
-              <path d="M5 21V5l16 16V5" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-              <circle cx="5" cy="21" r="2.4" fill="#e9a13b"/><circle cx="21" cy="5" r="2.4" fill="#e9a13b"/>
-            </svg>
-          </div>
+          <div className="brand-mark" aria-hidden="true">N</div>
           {!sidebarCollapsed && (
-            <>
-              <h1 className="app-title">{t("نيكسوس آي")}</h1>
-              <p className="app-description">{t("شركاتك الافتراضية وموظفوك، على جهازك")}</p>
-            </>
+            <div className="brand-text">
+              <h1 className="app-title">NEXUS AI</h1>
+              <p className="app-description">{t("شركات افتراضية")}</p>
+            </div>
           )}
-          <div className="health-pill" style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 'var(--spacing-xs)',
-            padding: '4px 10px',
-            borderRadius: '999px',
-            backgroundColor: healthStatus === 'connected' ? 'rgba(34, 211, 238, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-            border: healthStatus === 'connected' ? '1px solid rgba(34, 211, 238, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            color: healthStatus === 'connected' ? '#22d3ee' : '#ef4444',
-          }}>
-            <span className={healthStatus === 'connected' ? 'status-dot-connected' : 'status-dot-disconnected'} style={{
-              display: 'inline-block',
-              width: '7px',
-              height: '7px',
-              borderRadius: '50%',
-              backgroundColor: healthStatus === 'connected' ? '#22d3ee' : '#ef4444',
-              animation: healthStatus === 'connected' ? 'pulse 2s ease-in-out infinite' : 'none',
-            }}></span>
-            <span>{healthStatus === 'connected' ? t("متصل") : t("غير متصل")}</span>
-          </div>
         </div>
 
-        <button type="button" className="nav_button search-trigger" onClick={() => setPaletteOpen(true)} aria-label={t("بحث شامل")}>
-          <span className="nav_icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span>
-          {!sidebarCollapsed && <span className="nav_label">{t("بحث شامل")}</span>}
-          {!sidebarCollapsed && <kbd className="kbd">Ctrl K</kbd>}
+        <button type="button" className="company-switcher" onClick={() => goView('companies')}
+          title={companyName || t("الشركات")}>
+          <span className="company-avatar" aria-hidden="true">{companyInitials}</span>
+          {!sidebarCollapsed && (
+            <>
+              <span className="company-switcher-text">
+                <strong>{companyName || t("الشركات")}</strong>
+                <small><span className={`health-dot ${healthStatus}`} aria-hidden="true" />{t("مساحة عمل محلية")}</small>
+              </span>
+              <svg className="company-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+            </>
+          )}
         </button>
-        <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
+
         <nav className="nav_tabs" data-tour="nav" aria-label={t("أقسام التطبيق")}>
-          {NAV_GROUPS.map((group, groupIndex) => {
+          {NAV_GROUPS.map((group) => {
             const visibleItems = applyOrder(
               group.items.filter(item =>
                 (ESSENTIAL_NAV.includes(item.id) || !prefs.hiddenNav.includes(item.id)) &&
@@ -634,28 +680,24 @@ function App() {
               )}
               <div className="nav-group-items">
               {visibleItems.map(item => {
-                const isActive = view === item.id
+                const isActive = view === item.id || (view === 'office' && item.id === 'office2d')
                 const isDisabled = item.requiresCompany && !currentCompanyId
-                const showBadge = item.badge || (item.id === 'adminboard' && adminCount > 0)
+                const count = navCount(item.id)
                 return (
                   <button
                     key={item.id}
                     className={`nav_button ${isActive ? 'active' : ''} ${isDisabled ? 'disabled' : ''}`}
-                    onClick={() => !isDisabled && setView(item.id)}
+                    onClick={() => !isDisabled && goView(item.id)}
                     disabled={isDisabled}
                     title={isDisabled ? t("لا توجد شركات. أنشئ شركة جديدة أولاً.") : sidebarCollapsed ? t(item.label) : undefined}
                     aria-current={isActive ? 'page' : undefined}
                     aria-disabled={isDisabled}
-                    style={{ '--icon-color': isActive ? 'var(--amber)' : '#c4d2e2' } as React.CSSProperties}
                   >
                     <span className="nav_icon" aria-hidden="true">{item.icon}</span>
                     {!sidebarCollapsed && <span className="nav_label">{t(item.label)}</span>}
-                    {showBadge && !sidebarCollapsed && (
-                      <span className={`nav_badge ${item.badge ? 'nav_badge-beta' : ''}`}>
-                        {item.badge === 'beta' ? t("تجريبي") : adminCount > 0 ? adminCount : ''}
-                      </span>
+                    {!sidebarCollapsed && count !== null && (
+                      <span className="nav_badge">{count}</span>
                     )}
-                    {sidebarCollapsed && isActive && <span className="nav_indicator" aria-hidden="true" />}
                   </button>
                 )
               })}
@@ -665,39 +707,70 @@ function App() {
           })}
         </nav>
 
-        <button
-          className={`btn btn-secondary nav_logout ${sidebarCollapsed ? 'collapsed' : ''}`}
-          onClick={handleLogout}
-          title={sidebarCollapsed ? t("تسجيل الخروج") : undefined}
-          aria-label={sidebarCollapsed ? t("تسجيل الخروج") : t("تسجيل الخروج")}
-        >
-          <span className="nav_icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-          </span>
-          {!sidebarCollapsed && <span>{t("تسجيل الخروج")}</span>}
-        </button>
-
-        <button
-          className="sidebar_toggle"
-          onClick={toggleSidebar}
-          aria-label={sidebarCollapsed ? t("توسيع الشريط الجانبي") : t("طي الشريط الجانبي")}
-          aria-expanded={!sidebarCollapsed}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            {sidebarCollapsed ? (
-              <path d="M9 18l6-6-6-6" />
-            ) : (
-              <path d="M15 18l-6-6 6-6" />
+        <div className="sidebar-footer">
+          {!sidebarCollapsed && (
+            <div className="local-first-pill" role="status"
+              title={healthStatus === 'connected' ? t("متصل") : t("غير متصل")}>
+              <span className={`health-dot ${healthStatus}`} aria-hidden="true" />
+              <span>{t("المحلي أولًا")} · {healthStatus === 'connected' ? t("متصل") : t("غير متصل")}</span>
+            </div>
+          )}
+          <div className="sidebar-user">
+            <span className="user-avatar" aria-hidden="true">{userInitials}</span>
+            {!sidebarCollapsed && (
+              <span className="sidebar-user-text">
+                <strong>{userName}</strong>
+                <small>{roleLabel}</small>
+              </span>
             )}
-          </svg>
-        </button>
+            <button
+              className="nav_logout"
+              onClick={handleLogout}
+              title={t("تسجيل الخروج")}
+              aria-label={t("تسجيل الخروج")}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              {!sidebarCollapsed && <span className="nav_logout-label">{t("تسجيل الخروج")}</span>}
+            </button>
+          </div>
+        </div>
       </header>
 
-      <main className="app-content" role="main"><ErrorBoundary key={view}><Suspense fallback={<SkeletonCards count={4} />}>
+      <div className="app-main">
+      <div className="topbar">
+        <button type="button" className="topbar-icon-btn mobile-menu-btn"
+          onClick={() => setMobileNavOpen(true)} aria-label={t("القائمة")}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <button type="button" className="topbar-icon-btn sidebar-collapse-btn" onClick={toggleSidebar}
+          aria-label={sidebarCollapsed ? t("توسيع الشريط الجانبي") : t("طي الشريط الجانبي")}
+          aria-expanded={!sidebarCollapsed}>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9.5 4v16" /></svg>
+        </button>
+        <nav className="breadcrumb" aria-label={t("التنقل الرئيسي")}>
+          <span className="breadcrumb-group">{currentNav ? t(currentNav.groupLabel) : ''}</span>
+          <span className="breadcrumb-sep" aria-hidden="true">›</span>
+          <span className="breadcrumb-current" aria-current="page">{currentNav ? t(currentNav.label) : ''}</span>
+        </nav>
+        <div className="topbar-actions">
+          <button type="button" className="search-trigger" onClick={() => setPaletteOpen(true)} aria-label={t("بحث شامل")}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <span className="search-trigger-label">{t("ابحث عن الموظفين والمشاريع...")}</span>
+            <kbd className="kbd">⌘K</kbd>
+          </button>
+          <ThemeToggle />
+          <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
+          <span className="user-avatar topbar-avatar" title={user?.email || userName} aria-hidden="true">{userInitials}</span>
+        </div>
+      </div>
+      {currentCompanyId && (
+        <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
+      )}
+      <main className="app-content" role="main"><div key={view} className="page-transition"><ErrorBoundary key={view}><Suspense fallback={<SkeletonCards count={4} />}>
         {error && (
           <div className="error-message">
             <span>{error}</span>
@@ -716,9 +789,6 @@ function App() {
           </div>
         )}
 
-        {currentCompanyId && view !== 'office' && (
-          <PresenceStrip companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
-        )}
         {currentCompanyId && (
           <DailyReportPrompt companyId={currentCompanyId} userId={user?.id} />
         )}
@@ -784,9 +854,11 @@ function App() {
           </div>
         )}
 
-        {view === 'office' && currentCompanyId && (
+        {(view === 'office' || view === 'office2d' || view === 'office3d') && currentCompanyId && (
           <div className="section">
-            <OfficeSection companyId={currentCompanyId} />
+            <OfficeSection key="office" companyId={currentCompanyId}
+              initialViewMode={view === 'office3d' ? '3d' : '2d'}
+              onViewModeChange={(m) => setView(m === '3d' ? 'office3d' : 'office2d')} />
           </div>
         )}
 
@@ -832,13 +904,14 @@ function App() {
         {view === 'features7' && currentCompanyId && (
           <div className="section"><Features7Section companyId={currentCompanyId} onCompanyCreated={(id) => handleCompanySelect(id)} /></div>
         )}
-      </Suspense></ErrorBoundary></main>
+      </Suspense></ErrorBoundary></div></main>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} companyId={currentCompanyId}
-        onNavigate={(v) => setView(v as View)} onSelectCompany={(id) => handleCompanySelect(id)} />
       <footer className="app-footer">
         <p>{t("نيكسوس آي يعمل على جهازك. بياناتك تبقى عندك.")}</p>
       </footer>
+      </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} companyId={currentCompanyId}
+        onNavigate={(v) => setView(v as View)} onSelectCompany={(id) => handleCompanySelect(id)} />
       {customizeOpen && (
         <CustomizePanel
           prefs={prefs}
@@ -849,9 +922,10 @@ function App() {
             items: g.items.map(i => ({ id: i.id, label: t(i.label) })),
           }))}
           cards={[
-            { id: 'employees', label: t("الموظفون") },
+            { id: 'employees', label: t("موظفون نشطون") },
+            { id: 'projects', label: t("مشاريع جارية") },
             { id: 'running', label: t("مهام جارية") },
-            { id: 'completed', label: t("مهام مكتملة") },
+            { id: 'completed', label: t("مهام اكتملت اليوم") },
             { id: 'approvals', label: t("موافقات معلقة") },
             { id: 'admin', label: t("يحتاج ردك") },
             { id: 'spent', label: t("المنفق هذا الشهر") },
@@ -864,7 +938,7 @@ function App() {
         <InteractiveTour
           userId={user?.id}
           onNavigate={(v) => {
-            const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
+            const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v || (v === 'office' && i.id === 'office2d'))
             if (item && (!item.requiresCompany || currentCompanyId)) setView(v as View)
           }}
           onClose={() => setTourOpen(false)}

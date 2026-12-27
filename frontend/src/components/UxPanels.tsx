@@ -187,7 +187,7 @@ export function DailyReportButton({ companyId }: { companyId: string }) {
   }
   return (
     <>
-      <button type="button" className="btn" onClick={open}>{t("تقرير اليوم الماضي")}</button>
+      <button type="button" className="btn btn-secondary" onClick={open}>↓ {t("تصدير التقرير")}</button>
       {error && <span className="form-error" role="alert">{error}</span>}
       {report && <DailyReportModal report={report} onClose={() => setReport(null)} />}
     </>

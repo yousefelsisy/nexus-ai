@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Request
@@ -604,7 +604,7 @@ async def office_events(
                     "version": layout.version,
                     "layout": json.loads(layout.layout),
                 },
-                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             }
             yield f"data: {json.dumps(data)}\n\n"
 
@@ -631,7 +631,7 @@ async def office_events(
                                 "company_id": company_id,
                                 "employees": current_presence,
                             },
-                            "timestamp": datetime.utcnow().isoformat() + "Z",
+                            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                         }
                         yield f"data: {json.dumps(event)}\n\n"
 
@@ -650,7 +650,7 @@ async def office_events(
                                 "version": current_layout.version,
                                 "layout": json.loads(current_layout.layout),
                             },
-                            "timestamp": datetime.utcnow().isoformat() + "Z",
+                            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                         }
                         yield f"data: {json.dumps(event)}\n\n"
 

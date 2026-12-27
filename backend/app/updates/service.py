@@ -97,9 +97,15 @@ def _is_secret(p: Path) -> bool:
     return p.name in SECRET_NAMES or p.suffix in SECRET_SUFFIXES
 
 
+def _ro_uri(path: Path) -> str:
+    from urllib.parse import quote
+
+    return f"file:{quote(str(path))}?mode=ro"
+
+
 def _sqlite_snapshot(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    s = sqlite3.connect(_ro_uri(src), uri=True)
     d = sqlite3.connect(dest)
     try:
         s.backup(d)
@@ -114,7 +120,7 @@ def _external_project_folders(snapshot_db: Path) -> list[str]:
         return []
     root = projects_root().resolve(strict=False)
     try:
-        con = sqlite3.connect(f"file:{snapshot_db}?mode=ro", uri=True)
+        con = sqlite3.connect(_ro_uri(snapshot_db), uri=True)
         try:
             rows = con.execute("SELECT folder_path FROM projects").fetchall()
         finally:
@@ -311,6 +317,8 @@ def validate_backup(path: Path, *, allow_secrets: bool = False) -> dict:
         manifest = json.loads(z.read("manifest.json"))
     except Exception as e:
         raise ValueError("Unreadable manifest.json") from e
+    if not isinstance(manifest, dict):
+        raise ValueError("Unreadable manifest.json")
     if manifest.get("app") != "nexus-ai" or manifest.get("format") != 1:
         raise ValueError("Not a NEXUS AI backup (format 1)")
     if manifest.get("includes_secrets") and not allow_secrets:
@@ -321,7 +329,11 @@ def validate_backup(path: Path, *, allow_secrets: bool = False) -> dict:
             "Export for a file you can import anywhere."
         )
     listed = manifest.get("files")
-    if isinstance(listed, list) and not set(listed).issubset(set(names)):
+    if listed is not None and (
+        not isinstance(listed, list)
+        or not all(isinstance(item, str) for item in listed)
+        or not set(listed).issubset(set(names))
+    ):
         raise ValueError("Backup is incomplete: manifest lists missing files")
     if "database/nexus.db" not in names:
         # Without the database a restore would replace files while
@@ -332,15 +344,22 @@ def validate_backup(path: Path, *, allow_secrets: bool = False) -> dict:
             p = Path(td) / "nexus.db"
             # Stream: the entry may be up to MAX_UNCOMPRESSED, never
             # buffer it whole in memory.
-            with z.open("database/nexus.db") as src, open(p, "wb") as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
-            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
             try:
-                ok = con.execute("PRAGMA integrity_check").fetchone()[0]
-                tables = {r[0] for r in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'")}
-            finally:
-                con.close()
+                with z.open("database/nexus.db") as src, open(p, "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            except Exception as e:
+                raise ValueError("Backup database entry is unreadable") from e
+            try:
+                con = sqlite3.connect(_ro_uri(p), uri=True)
+                try:
+                    row = con.execute("PRAGMA integrity_check").fetchone()
+                    ok = row[0] if row else None
+                    tables = {r[0] for r in con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'")}
+                finally:
+                    con.close()
+            except sqlite3.Error as e:
+                raise ValueError("Backup database failed integrity check") from e
             if ok != "ok" or "users" not in tables:
                 raise ValueError("Backup database failed integrity check")
     return manifest
@@ -369,11 +388,13 @@ def list_local_backups() -> list[dict]:
     if not backups.is_dir():
         return []
     out = []
-    for p in sorted(backups.glob("nexus-backup-*.zip"), reverse=True):
-        if p.is_file() and not p.is_symlink():
-            out.append({"name": p.name, "size_bytes": p.stat().st_size,
-                        "created_at": datetime.fromtimestamp(
-                            p.stat().st_mtime, UTC).isoformat()})
+    candidates = [p for p in backups.glob("nexus-backup-*.zip") if p.is_file() and not p.is_symlink()]
+    # Newest first by mtime: sorting by name groups by backup kind
+    # (pre-import vs pre-update) before the timestamp.
+    for p in sorted(candidates, key=lambda q: q.stat().st_mtime, reverse=True):
+        out.append({"name": p.name, "size_bytes": p.stat().st_size,
+                    "created_at": datetime.fromtimestamp(
+                        p.stat().st_mtime, UTC).isoformat()})
     return out
 
 

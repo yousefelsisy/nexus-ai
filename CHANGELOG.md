@@ -3,6 +3,37 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.10.0] - 2026-12-27
+
+Redesign release: warm clean design language across the whole app,
+Elastic Rise page transitions, password visibility toggles, and a
+full UI/backend sweep. README screenshots refreshed with clean
+English-default captures of the new design.
+
+### Changed
+- New warm light design (white cards, amber accent, generous
+  spacing, soft borders) with a grouped sidebar (WORK / TEAM /
+  OFFICE / SYSTEM) carrying real counts, a top presence/search bar,
+  and a matching warm dark mode; responsive on phone, tablet and
+  desktop with natural whole-page scrolling.
+- Office 2D is now isometric in the same visual language as the 3D
+  office (diamond floor, walls, modelled desks, name labels) while
+  keeping drag editing and user-placed decor; Office 3D gained
+  Camera and "In the room" panels in the same style.
+- Page transitions now use Elastic Rise: content-only spring overshoot
+  with a subtle squash (340ms, staggered cards), sidebar/topbar stay
+  still, and reduced-motion disables it.
+
+### Added
+- Show/hide password eye toggle on login, registration, provider-key
+  and MCP secret fields; stored secrets are never returned by the
+  server to reveal.
+
+### Fixed
+- Full sweep fixes across backup/secrets handling, task
+  delete/edit and running-task guards, cross-company approvals and
+  permissions, field clearing, org chart, LAN and cron paths.
+
 ## [0.9.2] - 2026-12-27
 
 ### Changed

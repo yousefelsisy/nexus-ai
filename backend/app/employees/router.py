@@ -2,7 +2,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,7 @@ class EmployeeCreate(BaseModel):
 
     name: str = Field(min_length=1, max_length=255)
     role: str = Field(min_length=1, max_length=255)
-    system_prompt: str | None = None
+    system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = None
     per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
@@ -45,7 +45,7 @@ class EmployeeCreate(BaseModel):
     memory_scopes: list[str] | None = None
     task_scope: str = EmployeeTaskScope.OWN.value
     assigner_id: str | None = None
-    action_permissions: dict | None = None
+    action_permissions: dict[str, StrictBool] | None = None
 
     @field_validator("name")
     @classmethod
@@ -86,6 +86,16 @@ class EmployeeCreate(BaseModel):
                 if scope not in valid_scopes:
                     raise ValueError(f"Invalid memory scope: {scope}. Must be one of: {', '.join(valid_scopes)}")
         return v
+    @field_validator(
+        "provider_connection_id", "provider_model_id", "department_id",
+        "manager_id", "assigner_id", mode="before",
+    )
+    @classmethod
+    def blank_ref_is_none(cls, v):
+        # "" from a cleared dropdown means "none", not an FK to "".
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
 
 class EmployeeUpdate(BaseModel):
@@ -93,19 +103,19 @@ class EmployeeUpdate(BaseModel):
 
     name: str | None = Field(default=None, max_length=255)
     role: str | None = Field(default=None, max_length=255)
-    system_prompt: str | None = None
+    system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = None
     per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    status: str | None = None
+    status: str | None = Field(default=None, max_length=32)
     # New fields
     department_id: str | None = None
-    rank: str | None = None
+    rank: str | None = Field(default=None, max_length=32)
     manager_id: str | None = None
     memory_scopes: list[str] | None = None
-    task_scope: str | None = None
+    task_scope: str | None = Field(default=None, max_length=32)
     assigner_id: str | None = None
-    action_permissions: dict | None = None
+    action_permissions: dict[str, StrictBool] | None = None
 
     @field_validator("name")
     @classmethod
@@ -148,11 +158,21 @@ class EmployeeUpdate(BaseModel):
                 if scope not in valid_scopes:
                     raise ValueError(f"Invalid memory scope: {scope}. Must be one of: {', '.join(valid_scopes)}")
         return v
+    @field_validator(
+        "provider_connection_id", "provider_model_id", "department_id",
+        "manager_id", "assigner_id", mode="before",
+    )
+    @classmethod
+    def blank_ref_is_none(cls, v):
+        # "" from a cleared dropdown means "none", not an FK to "".
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 
 
 def _parse_json_field(v: Any) -> Any:
@@ -174,7 +194,7 @@ class EmployeePublic(BaseModel):
     company_id: str
     name: str
     role: str
-    system_prompt: str | None = None
+    system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = None
     per_task_cap_usd: float | None = None
@@ -428,7 +448,7 @@ async def update_employee(
         )
 
         # Validate provider connection if provided
-        if employee_in.provider_connection_id is not None:
+        if employee_in.provider_connection_id:
             from app.models.company import Company
             from app.models.provider_connection import ProviderConnection
 
@@ -456,14 +476,17 @@ async def update_employee(
             employee.name = employee_in.name
         if employee_in.role is not None:
             employee.role = employee_in.role
-        if employee_in.system_prompt is not None:
+        _fields = employee_in.model_fields_set
+        if "system_prompt" in _fields:
             employee.system_prompt = employee_in.system_prompt
-        if employee_in.provider_connection_id is not None:
+        if "provider_connection_id" in _fields:
             employee.provider_connection_id = employee_in.provider_connection_id
-        if employee_in.provider_model_id is not None:
+            if employee_in.provider_connection_id is None:
+                employee.provider_model_id = None
+        if "provider_model_id" in _fields:
             employee.provider_model_id = employee_in.provider_model_id
-        if employee_in.per_task_cap_usd is not None:
-            if employee_in.per_task_cap_usd < 0:
+        if "per_task_cap_usd" in _fields:
+            if employee_in.per_task_cap_usd is not None and employee_in.per_task_cap_usd < 0:
                 raise ValidationError("per_task_cap_usd cannot be negative")
             employee.per_task_cap_usd = employee_in.per_task_cap_usd
         if employee_in.status is not None:
@@ -472,17 +495,17 @@ async def update_employee(
             if employee_in.status not in [st.value for st in EmployeeStatus]:
                 raise ValidationError("Invalid employee status")
             employee.status = employee_in.status
-        if employee_in.department_id is not None:
+        if "department_id" in _fields:
             employee.department_id = employee_in.department_id
         if employee_in.rank is not None:
             employee.rank = employee_in.rank
-        if employee_in.manager_id is not None:
+        if "manager_id" in _fields:
             employee.manager_id = employee_in.manager_id
         if employee_in.memory_scopes is not None:
             employee.memory_scopes = json.dumps(employee_in.memory_scopes)
         if employee_in.task_scope is not None:
             employee.task_scope = employee_in.task_scope
-        if employee_in.assigner_id is not None:
+        if "assigner_id" in _fields:
             employee.assigner_id = employee_in.assigner_id
         if employee_in.action_permissions is not None:
             employee.action_permissions = json.dumps(employee_in.action_permissions)
@@ -493,8 +516,14 @@ async def update_employee(
 
     logger.info("employee_updated", employee_id=employee.id, user_id=user.id)
     emp_public = EmployeePublic.model_validate(employee)
-    emp_public.memory_scopes = json.loads(employee.memory_scopes)
-    emp_public.action_permissions = json.loads(employee.action_permissions)
+    try:
+        emp_public.memory_scopes = json.loads(employee.memory_scopes)
+    except (json.JSONDecodeError, TypeError):
+        emp_public.memory_scopes = []
+    try:
+        emp_public.action_permissions = json.loads(employee.action_permissions)
+    except (json.JSONDecodeError, TypeError):
+        emp_public.action_permissions = {}
     return emp_public
 
 

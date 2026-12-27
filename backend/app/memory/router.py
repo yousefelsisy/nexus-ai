@@ -4,7 +4,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -27,9 +27,9 @@ router = APIRouter(prefix="/memory", tags=["memory"])
 class MemoryCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str
-    content: str
-    scope: str
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=100_000)
+    scope: str = Field(max_length=32)
     company_id: str | None = None
     employee_id: str | None = None
     task_id: str | None = None
@@ -73,11 +73,18 @@ class MemoryCreate(BaseModel):
 class MemoryUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    title: str | None = None
-    content: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+    content: str | None = Field(default=None, max_length=100_000)
     pinned: bool | None = None
     archived: bool | None = None
     expires_at: datetime | None = None
+
+    @field_validator("title", "content")
+    @classmethod
+    def _not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Cannot be empty")
+        return v.strip() if v is not None else v
 
 
 class MemoryPublic(BaseModel):
@@ -102,11 +109,11 @@ class MemoryPublic(BaseModel):
 class MemorySearchRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    q: str
+    q: str = Field(min_length=1, max_length=500)
     scope: str | None = None
     company_id: str | None = None
     employee_id: str | None = None
-    limit: int = 20
+    limit: int = Field(default=20, ge=1, le=100)
 
 
 class MemorySearchResponse(BaseModel):
@@ -325,6 +332,8 @@ async def update_memory(
             pinned=memory_in.pinned,
             archived=memory_in.archived,
             expires_at=memory_in.expires_at,
+            clear_expires_at="expires_at" in memory_in.model_fields_set
+            and memory_in.expires_at is None,
         )
         await session.commit()
         await session.refresh(memory)

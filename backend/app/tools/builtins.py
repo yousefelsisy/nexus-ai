@@ -30,13 +30,13 @@ def _redact_args(args: dict) -> dict:
 async def execute_filesystem_read(args: dict) -> dict:
     """Read a file from the filesystem."""
     path = args.get("path")
-    if not path:
+    if not isinstance(path, str) or not path:
         return {"ok": False, "error": "Missing 'path' argument"}
 
     # Resolve path
     try:
         resolved = Path(path).resolve()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError) as e:
         return {"ok": False, "error": f"Invalid path: {e}"}
 
     # Check if file exists
@@ -67,8 +67,10 @@ async def execute_filesystem_write(args: dict) -> dict:
     path = args.get("path")
     content = args.get("content", "")
 
-    if not path:
+    if not isinstance(path, str) or not path:
         return {"ok": False, "error": "Missing 'path' argument"}
+    if not isinstance(content, str):
+        return {"ok": False, "error": "'content' must be a string"}
 
     # Check content size
     content_bytes = content.encode("utf-8")
@@ -78,7 +80,7 @@ async def execute_filesystem_write(args: dict) -> dict:
     # Resolve path
     try:
         resolved = Path(path).resolve()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError) as e:
         return {"ok": False, "error": f"Invalid path: {e}"}
 
     # Create parent directories
@@ -98,12 +100,12 @@ async def execute_filesystem_write(args: dict) -> dict:
 async def execute_filesystem_list(args: dict) -> dict:
     """List files and directories at a path."""
     path = args.get("path")
-    if not path:
+    if not isinstance(path, str) or not path:
         return {"ok": False, "error": "Missing 'path' argument"}
 
     try:
         resolved = Path(path).resolve()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError) as e:
         return {"ok": False, "error": f"Invalid path: {e}"}
 
     if not resolved.exists():
@@ -161,7 +163,7 @@ def _ssrf_blocked(url: str) -> str | None:
 async def execute_web_fetch(args: dict) -> dict:
     """Fetch content from a URL (GET only)."""
     url = args.get("url")
-    if not url:
+    if not isinstance(url, str) or not url:
         return {"ok": False, "error": "Missing 'url' argument"}
 
     # Only allow HTTP/HTTPS
@@ -266,7 +268,7 @@ def _parse_ddg_html(html: str, limit: int = 10) -> list[dict]:
 async def execute_web_search(args: dict) -> dict:
     """Search the web using DuckDuckGo HTML endpoint."""
     query = args.get("query")
-    if not query:
+    if not isinstance(query, str) or not query.strip():
         return {"ok": False, "error": "Missing 'query' argument"}
 
     # DuckDuckGo HTML endpoint
@@ -319,7 +321,7 @@ async def execute_web_search(args: dict) -> dict:
 async def execute_code_execute(args: dict) -> dict:
     """Execute Python code in sandbox."""
     code = args.get("code")
-    if not code:
+    if not isinstance(code, str) or not code:
         return {"ok": False, "error": "Missing 'code' argument"}
 
     language = args.get("language", "python")

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
 import { register } from '../api/auth'
 import { RememberMeField } from './RememberMeField'
@@ -56,9 +57,9 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
 
       <div className="form-group">
         <label htmlFor="password-register">{t("كلمة المرور")}</label>
-        <input
-          type="password"
+        <PasswordInput
           id="password-register"
+          autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="••••••••"
@@ -69,9 +70,9 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
 
       <div className="form-group">
         <label htmlFor="confirm-password">{t("تأكيد كلمة المرور")}</label>
-        <input
-          type="password"
+        <PasswordInput
           id="confirm-password"
+          autoComplete="new-password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
           placeholder="••••••••"
