@@ -6,17 +6,48 @@ import {
   createCompany,
   updateCompany,
   archiveCompany,
+  deleteCompany,
+  restoreCompany,
   CompanyPublic,
 } from '../api/companies'
+import { leaveCompany } from '../api/collab'
 import { t } from '../i18n'
 import { SkeletonCards } from './uiStates'
 import { draftKey, useDraftState } from '../shared/drafts'
+import { pickInitialCompany } from '../shared/selectedCompany'
 
-export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string | null) => void; userId?: string } = {}) {
+const ROLE_LABEL: Record<string, string> = {
+  owner: "مالك",
+  admin: "مشرف",
+  member: "عضو",
+  viewer: "مشاهد",
+}
+
+interface CompaniesSectionProps {
+  onSelect?: (id: string | null) => void
+  userId?: string
+  /** Currently selected company, for the selected badge/state. */
+  selectedCompanyId?: string | null
+  /**
+   * The selected company was deleted/left: App re-points the
+   * selection (next active company or null) without navigating away
+   * from this page.
+   */
+  onSelectedRemoved?: (nextId: string | null) => void
+}
+
+export function CompaniesSection({
+  onSelect,
+  userId,
+  selectedCompanyId,
+  onSelectedRemoved,
+}: CompaniesSectionProps = {}) {
   const [companies, setCompanies] = useState<CompanyPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
+  const [showArchived, setShowArchived] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const [companyDraft, setCompanyDraft, companyDraftMeta] = useDraftState(
     draftKey('company-create', undefined, userId), { name: '', description: '' },
   )
@@ -56,11 +87,13 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string 
     }
   }
 
+  const active = companies.filter(c => c.status !== 'archived')
+  const archived = companies.filter(c => c.status === 'archived')
+
   const handleCreateCompany = async () => {
     if (submitting) return
     if (!newCompanyName.trim()) { setError(t("أدخل اسم الشركة")); return }
     setSubmitting(true)
-
     try {
       const company = await createCompany(newCompanyName, newCompanyDesc)
       notify('success', t("تم إنشاء الشركة"))
@@ -77,46 +110,237 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string 
   }
 
   const handleUpdateCompany = async (id: string) => {
-    if (!editName.trim()) return
-
+    if (!editName.trim() || busyId) return
+    setBusyId(id)
     try {
       const company = await updateCompany(id, { name: editName, description: editDesc })
       setCompanies(prev => prev.map(c => c.id === id ? company : c))
       setEditingId(null)
+      notify('success', t("تم التنفيذ"))
     } catch (err) {
       setError(friendlyError(err, t("فشل تحديث الشركة")))
+    } finally { setBusyId(null) }
+  }
+
+  // After the selected company goes away, point the workspace at the
+  // next active company (or none) instead of leaving a dead id that
+  // locks every company page.
+  const afterRemoval = (removedId: string, remaining: CompanyPublic[]) => {
+    if (selectedCompanyId === removedId) {
+      onSelectedRemoved?.(pickInitialCompany(remaining, null))
     }
   }
 
-  const handleArchiveCompany = async (id: string) => {
-    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
+  const handleArchiveCompany = async (company: CompanyPublic) => {
+    if (busyId) return
+    setBusyId(company.id)
     try {
-      await archiveCompany(id)
-      setCompanies(prev => prev.filter(c => c.id !== id))
-      // Archiving the selected company must clear the selection, or
-      // every company page keeps fetching the archived id.
-      try {
-        if (JSON.parse(localStorage.getItem('selectedCompany') || 'null') === id) {
-          localStorage.removeItem('selectedCompany')
-          onSelect?.(null)
-        }
-      } catch { /* storage unavailable */ }
+      const archivedCompany = await archiveCompany(company.id)
+      notify('success', t("تمت أرشفة الشركة"))
+      setError(null)
+      const next = companies.map(c => c.id === company.id ? archivedCompany : c)
+      setCompanies(next)
+      afterRemoval(company.id, next)
     } catch (err) {
-      setError(friendlyError(err, t("فشل أرشفة الشركة")))
-    }
+      setError(friendlyError(err, t("فشل التنفيذ")))
+    } finally { setBusyId(null) }
+  }
+
+  // TRUE hard delete: confirm is mandatory, wording says permanent
+  // and points at archive as the reversible alternative. The row is
+  // gone afterwards — it must not reappear in the archived list.
+  const handleDeleteCompany = async (company: CompanyPublic) => {
+    if (busyId) return
+    if (!window.confirm(
+      `${t("حذف الشركة نهائيًا")}: ${company.name}\n` +
+      `${t("سيتم حذف الشركة وكل بياناتها نهائيًا ولا يمكن استعادتها. الأرشفة تبقي البيانات ويمكن التراجع عنها.")}\n` +
+      t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."),
+    )) return
+    setBusyId(company.id)
+    try {
+      await deleteCompany(company.id)
+      notify('success', t("تم حذف الشركة نهائيًا"))
+      setError(null)
+      const next = companies.filter(c => c.id !== company.id)
+      setCompanies(next)
+      afterRemoval(company.id, next)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل التنفيذ")))
+    } finally { setBusyId(null) }
+  }
+
+  const handleRestoreCompany = async (company: CompanyPublic) => {
+    if (busyId) return
+    setBusyId(company.id)
+    try {
+      const restored = await restoreCompany(company.id)
+      notify('success', t("تم التنفيذ"))
+      setError(null)
+      setCompanies(prev => prev.map(c => c.id === company.id ? restored : c))
+    } catch (err) {
+      setError(friendlyError(err, t("فشل التنفيذ")))
+    } finally { setBusyId(null) }
+  }
+
+  const handleLeaveCompany = async (company: CompanyPublic) => {
+    if (busyId) return
+    if (!window.confirm(`${t("مغادرة الشركة")}: ${company.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) return
+    setBusyId(company.id)
+    try {
+      await leaveCompany(company.id)
+      notify('success', t("تم التنفيذ"))
+      setError(null)
+      const next = companies.filter(c => c.id !== company.id)
+      setCompanies(next)
+      afterRemoval(company.id, next)
+    } catch (err) {
+      setError(friendlyError(err, t("فشل مغادرة الشركة")))
+    } finally { setBusyId(null) }
   }
 
   if (loading && companies.length === 0) {
     return <SkeletonCards />
   }
 
+  const renderCompany = (company: CompanyPublic) => {
+    const role = company.my_role || 'viewer'
+    const isOwner = role === 'owner'
+    // Controls come from the server permission matrix only, never
+    // re-derived from my_role (admin+ may delete/archive; member and
+    // viewer must not even see the buttons).
+    const perm = (key: string, flag?: boolean) =>
+      flag ?? company.permissions?.[key] ?? false
+    const canEdit = perm('can_update_company', company.can_update_company)
+    const canArchive = perm('can_archive_company')
+    const canDelete = perm('can_delete_company', company.can_delete_company)
+    const isArchived = company.status === 'archived'
+    const isSelected = !isArchived && selectedCompanyId === company.id
+    const busy = busyId === company.id
+    return (
+      <div key={company.id}
+        className={`company-card${isSelected ? ' company-card-selected' : ''}${isArchived ? ' company-card-archived' : ''}`}
+        aria-current={isSelected || undefined}>
+        {editingId === company.id ? (
+          <div className="company-edit-form">
+            <div className="form-group">
+              <label htmlFor={`company-edit-name-${company.id}`}>{t("اسم الشركة")}</label>
+              <input
+                id={`company-edit-name-${company.id}`}
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label htmlFor={`company-edit-desc-${company.id}`}>{t("وصف الشركة")}</label>
+              <textarea
+                id={`company-edit-desc-${company.id}`}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                rows={2}
+              />
+            </div>
+            <div className="company-actions">
+              <button className="btn btn-success" disabled={busy} onClick={() => handleUpdateCompany(company.id)}>
+                {t("حفظ")}
+              </button>
+              <button className="btn btn-secondary" disabled={busy} onClick={() => setEditingId(null)}>
+                {t("إلغاء")}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="company-card-content">
+            <div className="company-info">
+              <h3>{company.name}</h3>
+              {company.description && <p className="company-desc">{company.description}</p>}
+              <div className="company-badges">
+                <span className={`status-badge status-${company.status}`}>
+                  {isArchived ? t("مؤرشفة") : company.status === 'active' ? t("نشطة") : company.status}
+                </span>
+                <span className="status-badge company-role-badge">
+                  {ROLE_LABEL[role] ? t(ROLE_LABEL[role]) : role}
+                </span>
+                {isSelected && <span className="status-badge company-selected-badge">✓</span>}
+              </div>
+            </div>
+            <div className="company-actions">
+              {!isArchived && (
+                <button className="btn btn-primary" disabled={busy} onClick={() => onSelect?.(company.id)}>
+                  {t("فتح الشركة")}
+                </button>
+              )}
+              {canEdit && !isArchived && (
+                <button
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditingId(company.id)
+                    setEditName(company.name)
+                    setEditDesc(company.description || '')
+                  }}
+                >
+                  {t("تعديل")}
+                </button>
+              )}
+              {canArchive && !isArchived && (
+                <button
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => handleArchiveCompany(company)}
+                >
+                  {t("أرشفة")}
+                </button>
+              )}
+              {canEdit && isArchived && (
+                <button
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => handleRestoreCompany(company)}
+                >
+                  {t("إلغاء الأرشفة")}
+                </button>
+              )}
+              {canDelete && (
+                <button
+                  className="btn btn-danger"
+                  disabled={busy}
+                  onClick={() => handleDeleteCompany(company)}
+                >
+                  {t("حذف الشركة نهائيًا")}
+                </button>
+              )}
+              {!isOwner && !isArchived && (
+                <button
+                  className="btn btn-danger"
+                  disabled={busy}
+                  onClick={() => handleLeaveCompany(company)}
+                >
+                  {t("مغادرة الشركة")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <section className="section">
+    <section className="section companies-section">
       <div className="section-header">
         <h2>{t("الشركات")}</h2>
-        <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
-          {showCreateForm ? t("إلغاء") : t("إنشاء شركة جديدة")}
-        </button>
+        <div className="companies-header-actions">
+          {archived.length > 0 && (
+            <button type="button" className="btn btn-secondary" aria-expanded={showArchived}
+              onClick={() => setShowArchived(v => !v)}>
+              {showArchived ? t("إخفاء") : t("إظهار المؤرشفة")} ({archived.length})
+            </button>
+          )}
+          <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
+            {showCreateForm ? t("إلغاء") : t("إنشاء شركة جديدة")}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -127,7 +351,7 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string 
       )}
 
       {showCreateForm && (
-        <form className="card" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}>
+        <form className="card company-create-form" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}>
           <h3>{t("إنشاء شركة جديدة")}</h3>
           <div className="form-group">
             <label htmlFor="company-name">{t("اسم الشركة")}</label>
@@ -165,74 +389,25 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string 
 
       {loading && companies.length > 0 && <div className="section-loading" role="status">{t("جاري التحميل...")}</div>}
 
-      {hasLoaded && !loading && !error && companies.length === 0 && (
+      {hasLoaded && !loading && !error && active.length === 0 && (
         <div className="empty-state">
           <p>{t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
         </div>
       )}
 
-      {companies.length > 0 && (
+      {active.length > 0 && (
         <div className="companies-list">
-          {companies.map((company) => (
-            <div key={company.id} className="company-card">
-              {editingId === company.id ? (
-                <div className="company-edit-form">
-                  <div className="form-group">
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <textarea
-                      value={editDesc}
-                      onChange={(e) => setEditDesc(e.target.value)}
-                      rows={2}
-                    />
-                  </div>
-                  <div className="company-actions">
-                    <button className="btn btn-success" onClick={() => handleUpdateCompany(company.id)}>
-                      {t("حفظ")}
-                    </button>
-                    <button className="btn btn-secondary" onClick={() => setEditingId(null)}>
-                      {t("إلغاء")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="company-card-content">
-                  <div className="company-info">
-                    <h3>{company.name}</h3>
-                    {company.description && <p className="company-desc">{company.description}</p>}
-                    <span className={`status-badge status-${company.status}`}>{company.status === 'active' ? t("نشطة") : company.status}</span>
-                  </div>
-                  <div className="company-actions">
-                    <button className="btn btn-primary" onClick={() => onSelect?.(company.id)}>
-                      {t("فتح الشركة")}
-                    </button>
-                    <button
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        setEditingId(company.id)
-                        setEditName(company.name)
-                        setEditDesc(company.description || '')
-                      }}
-                    >
-                      {t("تعديل")}
-                    </button>
-                    <button
-                      className="btn btn-danger"
-                      onClick={() => handleArchiveCompany(company.id)}
-                    >
-                      {t("أرشفة")}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
+          {active.map(renderCompany)}
         </div>
+      )}
+
+      {showArchived && archived.length > 0 && (
+        <>
+          <h3 className="companies-archived-title">{t("مؤرشفة")}</h3>
+          <div className="companies-list">
+            {archived.map(renderCompany)}
+          </div>
+        </>
       )}
     </section>
   )

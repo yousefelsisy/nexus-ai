@@ -1,0 +1,135 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { CompaniesSection } from './CompaniesSection'
+import {
+  archiveCompany, listCompanies, deleteCompany, restoreCompany, type CompanyPublic,
+} from '../api/companies'
+import { leaveCompany } from '../api/collab'
+
+vi.mock('../api/companies', () => ({
+  listCompanies: vi.fn(),
+  createCompany: vi.fn(),
+  updateCompany: vi.fn(),
+  archiveCompany: vi.fn(),
+  deleteCompany: vi.fn(),
+  restoreCompany: vi.fn(),
+}))
+vi.mock('../api/collab', () => ({ leaveCompany: vi.fn() }))
+
+const ADMIN_PERMS = {
+  can_update_company: true, can_archive_company: true, can_delete_company: true,
+}
+function company(partial: Partial<CompanyPublic>): CompanyPublic {
+  return {
+    id: 'c1', name: 'Acme', description: null, status: 'active',
+    created_at: '', updated_at: '', my_role: 'owner',
+    permissions: { ...ADMIN_PERMS },
+    can_delete_company: true, can_update_company: true,
+    ...partial,
+  }
+}
+
+const COMPANIES = [
+  company({ id: 'own', name: 'Mine', my_role: 'owner' }),
+  company({ id: 'adm', name: 'AdminCo', my_role: 'admin' }),
+  company({
+    id: 'mem', name: 'MemberCo', my_role: 'member',
+    permissions: { can_update_company: false, can_archive_company: false, can_delete_company: false },
+    can_delete_company: false, can_update_company: false,
+  }),
+  company({ id: 'old', name: 'OldCo', status: 'archived', my_role: 'owner' }),
+]
+
+describe('CompaniesSection owner controls', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    vi.mocked(listCompanies).mockResolvedValue(COMPANIES)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+  afterEach(() => cleanup())
+
+  it('shows controls by server permissions: admin+ delete/archive, member neither', async () => {
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    // Hard delete + archive for owner AND admin companies, not member.
+    expect(screen.getAllByRole('button', { name: 'حذف الشركة نهائيًا' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'أرشفة' })).toHaveLength(2)
+    // Edit for owner + admin, not member.
+    expect(screen.getAllByRole('button', { name: 'تعديل' })).toHaveLength(2)
+    // Leave for admin + member (non-owners), not owner.
+    expect(screen.getAllByRole('button', { name: 'مغادرة الشركة' })).toHaveLength(2)
+    // Archived hidden until asked, then owner can restore it.
+    expect(screen.queryByText('OldCo')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /إظهار المؤرشفة/ }))
+    expect(await screen.findByText('OldCo')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'إلغاء الأرشفة' })).toBeInTheDocument()
+    // Archived company can still be hard-deleted by admin+.
+    expect(screen.getAllByRole('button', { name: 'حذف الشركة نهائيًا' })).toHaveLength(3)
+  })
+
+  it('archive is separate from hard delete and reversible', async () => {
+    vi.mocked(archiveCompany).mockResolvedValue(
+      company({ id: 'own', name: 'Mine', status: 'archived', my_role: 'owner' }),
+    )
+    const onSelectedRemoved = vi.fn()
+    render(
+      <CompaniesSection userId="u1" selectedCompanyId="own"
+        onSelectedRemoved={onSelectedRemoved} />,
+    )
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getAllByRole('button', { name: 'أرشفة' })[0])
+    await waitFor(() => expect(archiveCompany).toHaveBeenCalledWith('own'))
+    expect(deleteCompany).not.toHaveBeenCalled()
+    await waitFor(() => expect(onSelectedRemoved).toHaveBeenCalledWith('adm'))
+    await waitFor(() => expect(screen.queryByText('Mine')).toBeNull())
+  })
+
+  it('hard delete needs confirm; cancelling does nothing', async () => {
+    vi.mocked(window.confirm).mockReturnValue(false)
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getAllByRole('button', { name: 'حذف الشركة نهائيًا' })[0])
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('حذف الشركة نهائيًا'),
+    )
+    expect(deleteCompany).not.toHaveBeenCalled()
+    expect(screen.getByText('Mine')).toBeInTheDocument()
+  })
+
+  it('hard-deleting the selected company removes it for good and re-points selection', async () => {
+    vi.mocked(deleteCompany).mockResolvedValue(
+      company({ id: 'own', name: 'Mine', status: 'deleted', deleted: true, my_role: 'owner' }),
+    )
+    const onSelectedRemoved = vi.fn()
+    render(
+      <CompaniesSection userId="u1" selectedCompanyId="own"
+        onSelectedRemoved={onSelectedRemoved} />,
+    )
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getAllByRole('button', { name: 'حذف الشركة نهائيًا' })[0])
+    await waitFor(() => expect(deleteCompany).toHaveBeenCalledWith('own'))
+    await waitFor(() => expect(onSelectedRemoved).toHaveBeenCalledWith('adm'))
+    // Hard-deleted: gone entirely, not in the archived list either.
+    await waitFor(() => expect(screen.queryByText('Mine')).toBeNull())
+    expect(screen.queryByRole('button', { name: /إظهار المؤرشفة/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /إظهار المؤرشفة/ }))
+    expect(await screen.findByText('OldCo')).toBeInTheDocument()
+    expect(screen.queryByText('Mine')).toBeNull()
+  })
+
+  it('restore and leave call their APIs', async () => {
+    vi.mocked(restoreCompany).mockResolvedValue(
+      company({ id: 'old', name: 'OldCo', status: 'active', my_role: 'owner' }),
+    )
+    vi.mocked(leaveCompany).mockResolvedValue({ success: true, message: 'ok' })
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getByRole('button', { name: /إظهار المؤرشفة/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'إلغاء الأرشفة' }))
+    await waitFor(() => expect(restoreCompany).toHaveBeenCalledWith('old'))
+    const leaveButtons = screen.getAllByRole('button', { name: 'مغادرة الشركة' })
+    fireEvent.click(leaveButtons[leaveButtons.length - 1])
+    await waitFor(() => expect(leaveCompany).toHaveBeenCalledWith('mem'))
+  })
+})

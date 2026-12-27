@@ -334,10 +334,44 @@ export function tzOffsetMinutes(now = new Date()): number {
   return -now.getTimezoneOffset()
 }
 
-export const getDailyReport = (companyId: string, date?: string) => {
+export const getDailyReport = async (companyId: string, date?: string) => {
   const params = new URLSearchParams({ tz_offset_minutes: String(tzOffsetMinutes()) })
   if (date) params.set('date', date)
-  return req<DailyReport>(`${c(companyId)}/daily-report?${params}`)
+  const r = await req<Partial<DailyReport>>(`${c(companyId)}/daily-report?${params}`)
+  // A partial/malformed payload must never crash the shell prompt:
+  // missing counters read as 0, missing lists as empty.
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const tasks = (r.tasks ?? {}) as Record<string, unknown>
+  const approvals = (r.approvals ?? {}) as Record<string, unknown>
+  const notifications = (r.notifications ?? {}) as Record<string, unknown>
+  const usage = (r.usage ?? {}) as Partial<UsageSummary>
+  const totals = (usage.totals ?? {}) as Record<string, unknown>
+  return {
+    ...r,
+    date: r.date ?? '',
+    tasks: {
+      created: num(tasks.created), started: num(tasks.started),
+      finished: num(tasks.finished), completed: num(tasks.completed),
+      failed: num(tasks.failed), cancelled: num(tasks.cancelled),
+      open_now: num(tasks.open_now),
+    },
+    approvals: {
+      requested: num(approvals.requested), approved: num(approvals.approved),
+      rejected: num(approvals.rejected), pending_now: num(approvals.pending_now),
+    },
+    notifications: {
+      received: num(notifications.received), unread_now: num(notifications.unread_now),
+    },
+    employees: Array.isArray(r.employees) ? r.employees : [],
+    usage: {
+      ...usage,
+      totals: {
+        ...totals,
+        total_tokens: num(totals.total_tokens),
+        recorded_cost_usd: num(totals.recorded_cost_usd),
+      },
+    },
+  } as DailyReport
 }
 
 // -------------------------------------------------------- plan preview (12)

@@ -4,8 +4,11 @@ import { OfficeSection } from './OfficeSection'
 import * as officeApi from '../api/office'
 import * as employeesApi from '../api/employees'
 
-// Mock API modules
-vi.mock('../api/office', () => ({
+// Mock API modules (real layout helpers like syncMainRoom stay real;
+// only network + parse/serialize are stubbed for object fixtures)
+vi.mock('../api/office', async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  getOfficeLayout: vi.fn(),
   getOfficeLayoutWithPresence: vi.fn(),
   updateOfficeLayout: vi.fn(),
   assignEmployeeToDesk: vi.fn(),
@@ -25,16 +28,29 @@ vi.mock('../api/office', () => ({
   parseLayout: vi.fn((layout) => layout),
   serializeLayout: vi.fn((layout) => layout),
   officeSizeOf: vi.fn((layout: any) => layout.office_size ?? { width: 32, depth: 20 }),
-  OFFICE_MIN_WIDTH: 16, OFFICE_MAX_WIDTH: 80, OFFICE_MIN_DEPTH: 12, OFFICE_MAX_DEPTH: 60,
 }))
 
 vi.mock('../api/employees', () => ({
   listEmployees: vi.fn(),
 }))
 
-// Mock the lazy-loaded 3D view component
+// Mock the lazy-loaded 3D view component; capture its props so tests can
+// drive the same callbacks the real 3D picking/dragging/placement uses
+// and assert the shared layout document it receives.
+let mock3dProps: any = null
 vi.mock('../features/office/Office3DView', () => ({
-  default: (props: any) => <div data-testid="mock-office-3d-view" {...props}>Mock 3D View</div>,
+  default: (props: any) => {
+    mock3dProps = props
+    return (
+      <div data-testid="mock-office-3d-view"
+        data-desks={props.layout.desks.length}
+        data-decor={(props.layout.decor ?? []).length}
+        data-office-size={props.layout.office_size
+          ? `${props.layout.office_size.width}x${props.layout.office_size.depth}` : ''}>
+        Mock 3D View
+      </div>
+    )
+  },
 }))
 
 const mockLayout = {
@@ -74,7 +90,11 @@ describe('OfficeSection - 3D View Toggle', () => {
     vi.clearAllMocks()
 
     // Setup default mock implementations
+    mock3dProps = null
     ;(officeApi.getOfficeLayoutWithPresence as any).mockResolvedValue(mockLayoutResponse)
+    ;(officeApi.getOfficeLayout as any).mockResolvedValue({ layout: mockLayout, version: 2 })
+    ;(officeApi.updateOfficeLayout as any).mockResolvedValue({ version: 3 })
+    ;(officeApi.assignEmployeeToDesk as any).mockResolvedValue({ success: true })
     ;(employeesApi.listEmployees as any).mockResolvedValue(mockEmployees)
     ;(officeApi.parseLayout as any).mockImplementation((layout: unknown) => layout)
     ;(officeApi.serializeLayout as any).mockImplementation((layout: unknown) => layout)
@@ -146,7 +166,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     expect(screen.getByRole('button', { name: 'ثلاثي الأبعاد' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows editing note in 3D mode', async () => {
+  it('shows the same drag/edit hint in 3D mode (editing works in both views)', async () => {
     render(<OfficeSection companyId="company1" />, { container })
 
     await waitFor(() => {
@@ -156,7 +176,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
 
     await waitFor(() => {
-      expect(screen.getByText('التحرير في العرض ثنائي الأبعاد')).toBeInTheDocument()
+      expect(screen.getByTestId('build-hint')).toHaveTextContent('اسحب المكاتب والحوائط والأبواب والديكور لتحريكها')
     }, { timeout: 15000 })
   })
 
@@ -260,5 +280,110 @@ describe('OfficeSection - 3D View Toggle', () => {
     // The 3D view mock doesn't actually call the callback, but we can verify
     // the component structure supports it
     expect(screen.getByTestId('mock-office-3d-view')).toBeInTheDocument()
+  })
+
+  it('add/move/resize/delete sync 3D -> 2D and 2D -> 3D, then persist', async () => {
+    const { unmount } = render(<OfficeSection companyId="company1" />, { container })
+    await waitFor(() => expect(screen.getByTestId('office-canvas')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
+    await waitFor(() => expect(screen.getByTestId('mock-office-3d-view')).toBeInTheDocument())
+
+    // ADD decor in 3D (build palette + floor placement callback)
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
+    expect(mock3dProps.placementSize).toEqual({ w: 5, h: 2 })
+    act(() => mock3dProps.onPlaceAtCell({ x: 10, y: 10 }))
+    expect(mock3dProps.layout.decor).toHaveLength(1)
+    const decorId = mock3dProps.layout.decor[0].id
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!) // stop placing
+
+    // MOVE it in 3D (drag callbacks, fractional cells like 2D)
+    act(() => mock3dProps.onItemDragStart('decor', decorId, { x: 10.2, y: 10.2 }))
+    act(() => mock3dProps.onItemDragMove({ x: 13.2, y: 12.2 }))
+    act(() => mock3dProps.onItemDragEnd())
+    expect(mock3dProps.layout.decor[0]).toMatchObject({ x: 13, y: 12 })
+
+    // RESIZE the office in 3D (preset) + resize the decor via the panel
+    fireEvent.click(document.querySelector('[data-office-preset="44x28"]')!)
+    expect(mock3dProps.layout.office_size).toEqual({ width: 44, depth: 28 })
+    expect(mock3dProps.layout.rooms.find((r: any) => r.id === 'room_main'))
+      .toMatchObject({ x: 0, y: 0, w: 44, h: 28 })
+    const widthInput = document.querySelector('.selected-properties input') as HTMLInputElement
+    fireEvent.change(widthInput, { target: { value: '7' } })
+    fireEvent.blur(widthInput)
+    expect(mock3dProps.layout.decor[0].w).toBe(7)
+
+    // Switch to 2D: same decor, same floor size
+    fireEvent.click(screen.getByRole('button', { name: 'ثنائي الأبعاد' }))
+    await waitFor(() => expect(screen.getByTestId('office-canvas')).toBeInTheDocument())
+    expect(document.querySelector(`[data-testid="decor-${decorId}"]`)).toBeTruthy()
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '44')
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-depth', '28')
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('44×28')
+
+    // MOVE a desk in 2D (click select + arrow), then check 3D sees it.
+    // Canvas depth is now 28: iso origin x = 28*18+28 = 532, y = 120.
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.click(canvas, { clientX: 532 + (6 - 2) * 18, clientY: 120 + (6 + 2) * 9 })
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
+    await waitFor(() => expect(screen.getByTestId('mock-office-3d-view')).toBeInTheDocument())
+    expect(mock3dProps.layout.desks.find((d: any) => d.id === 'desk2').x).toBe(6)
+    expect(mock3dProps.selectedItem).toEqual({ type: 'desk', id: 'desk2' })
+
+    // DELETE the decor in 3D (picking selection + Delete key)
+    act(() => mock3dProps.onSelectItem({ type: 'decor', id: decorId }))
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(mock3dProps.layout.decor).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'ثنائي الأبعاد' }))
+    await waitFor(() => expect(screen.getByTestId('office-canvas')).toBeInTheDocument())
+    expect(document.querySelector(`[data-testid="decor-${decorId}"]`)).toBeNull()
+
+    // SAVE persists the shared document; RELOAD shows the same state.
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(officeApi.updateOfficeLayout).toHaveBeenCalled())
+    const savedLayout = (officeApi.updateOfficeLayout as any).mock.calls.at(-1)[1].layout
+    expect(savedLayout.office_size).toEqual({ width: 44, depth: 28 })
+    expect(savedLayout.decor).toEqual([])
+    expect(savedLayout.desks.find((d: any) => d.id === 'desk2').x).toBe(6)
+    unmount()
+    ;(officeApi.getOfficeLayoutWithPresence as any).mockResolvedValue({
+      ...mockLayoutResponse, layout: savedLayout, version: 3,
+    })
+    render(<OfficeSection companyId="company1" />)
+    await waitFor(() => expect(screen.getByTestId('office-canvas')).toBeInTheDocument())
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '44')
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
+  })
+
+  it('assigning in 3D preserves unsaved edits and adopts the new version', async () => {
+    render(<OfficeSection companyId="company1" />, { container })
+    await waitFor(() => expect(screen.getByTestId('office-canvas')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'ثلاثي الأبعاد' }))
+    await waitFor(() => expect(screen.getByTestId('mock-office-3d-view')).toBeInTheDocument())
+
+    // Unsaved decor added in 3D
+    fireEvent.click(document.querySelector('[data-decor-kind="plant"]')!)
+    act(() => mock3dProps.onPlaceAtCell({ x: 8, y: 8 }))
+    fireEvent.click(document.querySelector('[data-decor-kind="plant"]')!)
+    expect(mock3dProps.layout.decor).toHaveLength(1)
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+
+    // Assign Bob to desk2 by clicking it in 3D assign mode
+    fireEvent.click(screen.getByText('Bob'))
+    expect(mock3dProps.assignMode).toBe(true)
+    act(() => mock3dProps.onSelectItem({ type: 'desk', id: 'desk2' }))
+    await waitFor(() => expect(
+      mock3dProps.layout.desks.find((d: any) => d.id === 'desk2').employee_id).toBe('emp2'))
+    // Unsaved decor survived the assign (no wholesale reload)
+    expect(mock3dProps.layout.decor).toHaveLength(1)
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+
+    // Save uses the post-assign server version (2), not the stale one (1)
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(officeApi.updateOfficeLayout).toHaveBeenCalled())
+    const body = (officeApi.updateOfficeLayout as any).mock.calls.at(-1)[1]
+    expect(body.version).toBe(2)
+    expect(body.layout.decor).toHaveLength(1)
+    expect(body.layout.desks.find((d: any) => d.id === 'desk2').employee_id).toBe('emp2')
   })
 })

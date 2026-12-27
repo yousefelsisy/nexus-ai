@@ -102,11 +102,12 @@ class TestCollab:
         cid = _company(client, owner)
         admin, _ = _user(client, "admin")
         _join(client, admin, _invite(client, owner, cid, "admin"))
-        # admin can invite member but not admin
+        # admin has full permissions over own company: member and
+        # admin invites alike (owner row itself stays protected)
         assert client.post(f"/companies/{cid}/invites", json={"role": "member"},
                            headers=_h(admin)).status_code == 201
         assert client.post(f"/companies/{cid}/invites", json={"role": "admin"},
-                           headers=_h(admin)).status_code == 403
+                           headers=_h(admin)).status_code == 201
         # owner membership cannot be removed/demoted by admin
         members = client.get(f"/companies/{cid}/members", headers=_h(owner)).json()["members"]
         owner_uid = [m for m in members if m["role"] == "owner"][0]["user_id"]

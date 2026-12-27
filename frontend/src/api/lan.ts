@@ -11,8 +11,16 @@ import { apiFetch } from './auth'
 // break the page; the canonical field names above are what we send/read
 // first.
 
+export type LanState = 'stopped' | 'starting' | 'running' | 'stopping'
+
 export interface LanStatus {
   running: boolean
+  /** Explicit backend state machine; transitional states included. */
+  state: LanState
+  starting: boolean
+  stopping: boolean
+  /** Monotonic per transition: drop responses with a lower version. */
+  stateVersion: number | null
   port: number | null
   addresses: string[]
   https: boolean
@@ -76,7 +84,13 @@ function pickAddresses(raw: Raw): string[] {
   }
   for (const k of ['address', 'host', 'ip', 'url']) {
     const v = raw[k]
-    if (typeof v === 'string') push(/^https?:\/\//i.test(v.trim()) ? urls : bare, v)
+    // The backend's `host` is the bind address ("0.0.0.0" while
+    // running), not an address another device can open. Never present
+    // an unspecified/loopback host as the LAN address: with no real
+    // LAN IP the page truthfully says none is available instead.
+    if (typeof v === 'string' && !/^(https?:\/\/)?(0\.0\.0\.0|\[?::\]?|127\.0\.0\.1|localhost)(:\d+)?\/?$/i.test(v.trim())) {
+      push(/^https?:\/\//i.test(v.trim()) ? urls : bare, v)
+    }
   }
   if (urls.length) return urls
   return bare
@@ -86,11 +100,23 @@ export function normalizeLanStatus(data: unknown): LanStatus {
   const raw = asRecord(data)
   const nested = asRecord(raw.status ?? raw.lan)
   const merged = { ...nested, ...raw }
+  const rawState = typeof merged.state === 'string' ? merged.state.toLowerCase() : ''
   const running =
     merged.running ?? merged.enabled ?? merged.active ?? merged.listening ??
-    (typeof merged.state === 'string' ? merged.state.toLowerCase() === 'running' : undefined)
+    (rawState ? rawState === 'running' : undefined)
+  const isRunning = running === true
+  const state: LanState =
+    rawState === 'starting' || merged.starting === true ? 'starting'
+    : rawState === 'stopping' || merged.stopping === true ? 'stopping'
+    : isRunning || rawState === 'running' ? 'running'
+    : 'stopped'
+  const version = merged.state_version ?? merged.stateVersion
   return {
-    running: running === true,
+    running: state === 'running',
+    state,
+    starting: state === 'starting',
+    stopping: state === 'stopping',
+    stateVersion: typeof version === 'number' && Number.isFinite(version) ? version : null,
     port: pickPort(merged),
     addresses: pickAddresses(merged),
     https: merged.https === true,
@@ -144,4 +170,21 @@ export async function listLanDevices(): Promise<LanDevice[]> {
 
 export async function disconnectLanDevice(id: string): Promise<void> {
   await apiFetch(`/lan/devices/${encodeURIComponent(id)}/disconnect`, { method: 'POST' })
+}
+
+/**
+ * True when `next` is older than what is already shown: a slow
+ * status poll must never resurrect "running" after stop (or vice
+ * versa). Equal versions are the same transition, safe to apply.
+ * A missing version (older backend) never blocks an update.
+ */
+export function isStaleLanStatus(
+  current: Pick<LanStatus, 'stateVersion'> | null,
+  next: Pick<LanStatus, 'stateVersion'>,
+): boolean {
+  return (
+    current?.stateVersion != null &&
+    next.stateVersion != null &&
+    next.stateVersion < current.stateVersion
+  )
 }

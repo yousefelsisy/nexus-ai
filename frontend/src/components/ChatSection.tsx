@@ -251,7 +251,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
           }}>
             <h3 style={{ margin: 0 }}>{t("المحادثات")}</h3>
             {canManage(myRole) && (
-              <button className="btn btn-primary" onClick={() => setShowNewChat(true)} style={{ fontSize: '0.75rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
+              <button className="btn btn-primary" onClick={() => setShowNewChat(true)} style={{ fontSize: '0.82rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
                 {t("محادثة جديدة")}
               </button>
             )}
@@ -264,12 +264,12 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
               borderBottom: '1px solid var(--color-border)',
               backgroundColor: 'var(--color-bg-secondary)',
             }}>
-              <h4 style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.75rem', color: 'var(--color-primary)' }}>{t("إجراءات الرئيس التنفيذي السريعة")}</h4>
+              <h4 style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.82rem', color: 'var(--color-primary)' }}>{t("إجراءات الرئيس التنفيذي السريعة")}</h4>
               <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>
-                <button className="btn btn-secondary" onClick={() => handleQuickAction('hire')} style={{ fontSize: '0.7rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
+                <button className="btn btn-secondary" onClick={() => handleQuickAction('hire')} style={{ fontSize: '0.82rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
                   {t("طلب توظيف")}
                 </button>
-                <button className="btn btn-secondary" onClick={() => handleQuickAction('department')} style={{ fontSize: '0.7rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
+                <button className="btn btn-secondary" onClick={() => handleQuickAction('department')} style={{ fontSize: '0.82rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}>
                   {t("قسم جديد")}
                 </button>
               </div>
@@ -316,19 +316,19 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                             <div>
                               <strong style={{ fontSize: '0.875rem' }}>{employee?.name || t("موظف")}</strong>
                               <br />
-                              <span style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                              <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                                 {employee ? RANK_LABELS[employee.rank] ? t(RANK_LABELS[employee.rank]) : employee.rank : ''}
                               </span>
                             </div>
                           </div>
                           {thread.last_message_at && (
-                            <span style={{ fontSize: '0.65rem', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
+                            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                               {formatTime(thread.last_message_at)}
                             </span>
                           )}
                         </div>
                         {lastMessage && (
-                          <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: isArabicText(lastMessage.content) ? 'rtl' : 'ltr' }}>
+                          <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: isArabicText(lastMessage.content) ? 'rtl' : 'ltr' }}>
                             {lastMessage.role === 'user' ? t("أنت:") : lastMessage.role === 'employee' ? t("{0}:", { 0: employee?.name || t("الموظف") }) : t("النظام:")}
                             {lastMessage.content.slice(0, 50)}
                           </div>
@@ -363,7 +363,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                   }}></span>
                   <div>
                     <h3 style={{ margin: 0, fontSize: '1rem' }}>{employees.find(e => e.id === activeThread.employee_id)?.name || t("موظف")}</h3>
-                    <span style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                       {employees.find(e => e.id === activeThread.employee_id) ? t(RANK_LABELS[employees.find(e => e.id === activeThread.employee_id)!.rank] || '') : ''}
                     </span>
                   </div>
@@ -371,7 +371,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                 {isTyping && (
                   <span className="typing-indicator" style={{
                     display: 'flex', alignItems: 'center', gap: '4px',
-                    color: 'var(--color-primary)', fontSize: '0.75rem',
+                    color: 'var(--color-primary)', fontSize: '0.82rem',
                   }}>
                     <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'currentColor', animation: 'typingBounce 1.4s infinite ease-in-out' }}></span>
                     <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'currentColor', animation: 'typingBounce 1.4s infinite ease-in-out 0.2s' }}></span>
@@ -515,7 +515,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                   <div>
                     <strong>{emp.name}</strong>
                     <br />
-                    <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                       {emp.role} • {RANK_LABELS[emp.rank] ? t(RANK_LABELS[emp.rank]) : emp.rank}
                     </span>
                   </div>

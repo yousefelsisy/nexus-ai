@@ -1,7 +1,8 @@
 import { getAccessToken } from '../api/auth'
-import { useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, lazy } from 'react'
 import { friendlyError } from '../shared/errors'
 import {
+  getOfficeLayout,
   getOfficeLayoutWithPresence,
   updateOfficeLayout,
   assignEmployeeToDesk,
@@ -50,6 +51,12 @@ import {
   walkCycle,
   pointAlongPath,
   MAX_WALKERS,
+  syncMainRoom,
+  isMainRoom,
+  seatedCell,
+  strollTargetCell,
+  strollAisleY,
+  strollWanderCell,
   ISO_WALL_H,
   isoOriginFor,
   isoProject,
@@ -462,7 +469,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const fittedRef = useRef(false)
   const viewAdjustedRef = useRef(false)
-  const isoOriginRef = useRef<IsoOrigin | null>(null)
+  const prevCanvasCellsRef = useRef<{ w: number; d: number } | null>(null)
   const panStartRef = useRef<{ x: number; y: number } | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
   const lastSavedRef = useRef<string | null>(null)
@@ -480,10 +487,6 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       ])
       setDepartments(depts)
       const parsed = parseLayout(layoutRes.layout)
-      if (!isoOriginRef.current) {
-        const size = layoutToCanvasSize(parsed)
-        isoOriginRef.current = isoOriginFor(size.height / GRID_SIZE)
-      }
       setLayoutData(parsed)
       lastSavedRef.current = serializeLayout(parsed)
       setHistory([])
@@ -549,6 +552,27 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     return () => window.clearInterval(id)
   }, [viewMode, reducedMotion, hasIdleSeated])
 
+  // Presence with name/title fallback from the employee list, so 3D
+  // labels show the same names as 2D even before an SSE snapshot lands.
+  const effectivePresenceMap = useMemo(() => {
+    const merged = new Map(presenceMap)
+    for (const desk of layoutData?.desks ?? []) {
+      if (!desk.employee_id) continue
+      const existing = merged.get(desk.employee_id)
+      const emp = allEmployees.find((e) => e.id === desk.employee_id)
+      if (!existing && emp) {
+        merged.set(desk.employee_id, {
+          employee_id: emp.id, name: emp.name, title: emp.role,
+          status: 'idle', status_text: '', current_task: null, model_name: null,
+        })
+      } else if (existing && !existing.name && emp) {
+        merged.set(desk.employee_id, { ...existing, name: emp.name, title: existing.title || emp.role })
+      }
+    }
+    return merged
+  }, [presenceMap, layoutData, allEmployees])
+
+
   // SSE connection. layoutVersion/unsavedChanges are read through a ref:
   // depending on presenceMap/layoutVersion here closed and reopened the
   // EventSource on every snapshot, causing an endless reconnect loop.
@@ -583,6 +607,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
           return newPresence
         })
       } else if (event.type === 'layout_updated') {
+        const eventVersion = (event.data as { layout_version?: number }).layout_version
+          ?? event.data.version
+        if (eventVersion !== undefined && eventVersion <= currentVersion) return
         if (!dirty) {
           loadData()
         } else {
@@ -605,7 +632,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     const el = canvasContainerRef.current
     if (!el || !layoutData || el.clientWidth === 0 || el.clientHeight === 0) return false
     const cells = layoutToCanvasSize(layoutData)
-    const origin = isoOriginRef.current ?? isoOriginFor(cells.height / GRID_SIZE)
+    const origin = isoOriginFor(cells.height / GRID_SIZE)
     const size = isoCanvasSize(cells.width / GRID_SIZE, cells.height / GRID_SIZE, origin)
     const z = Math.min(1.9, (el.clientWidth - 32) / size.width, (el.clientHeight - 32) / size.height)
     const zoomFit = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z))
@@ -632,6 +659,25 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     })
     observer.observe(el)
     return () => observer.disconnect()
+  }, [layoutData, viewMode, fitCanvas])
+
+  // Office/canvas size changed (resize or grow-to-fit, in either view):
+  // refit if the user has not taken over pan/zoom; otherwise shift pan
+  // by the iso-origin delta so the scene stays put on screen.
+  useEffect(() => {
+    if (!layoutData || viewMode !== '2d') return
+    const cells = layoutToCanvasSize(layoutData)
+    const next = { w: cells.width / GRID_SIZE, d: cells.height / GRID_SIZE }
+    const prev = prevCanvasCellsRef.current
+    prevCanvasCellsRef.current = next
+    if (!prev || (prev.w === next.w && prev.d === next.d)) return
+    if (!viewAdjustedRef.current) {
+      fitCanvas()
+    } else {
+      const dx = isoOriginFor(next.d).x - isoOriginFor(prev.d).x
+      if (dx) setPan((p) => ({ x: p.x - dx * zoom, y: p.y }))
+    }
+    // zoom is read for the pan shift only; refitting on zoom would loop.
   }, [layoutData, viewMode, fitCanvas])
 
   // Pan handlers
@@ -695,8 +741,10 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const clientToCellFloat = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect) return null
-    const origin = isoOriginRef.current
-      ?? isoOriginFor(layoutData ? layoutToCanvasSize(layoutData).height / GRID_SIZE : 18)
+    // Origin follows the CURRENT canvas depth (office size / content),
+    // never a stale first-load depth: after a resize in either view the
+    // floor is neither clipped nor offset in 2D.
+    const origin = isoOriginFor(layoutData ? layoutToCanvasSize(layoutData).height / GRID_SIZE : 18)
     return isoUnproject(
       (clientX - rect.left) / zoom,
       (clientY - rect.top) / zoom,
@@ -727,7 +775,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       decor: layoutData.decor ?? [],
       office_size: officeSizeOf(layoutData),
     }
-    setLayoutData(fn(normalized))
+    // Every edit funnels through here and re-syncs the main room to the
+    // office floor, so 2D and 3D always render the same state.
+    setLayoutData(syncMainRoom(fn(normalized)))
     setUnsavedChanges(true)
     setSaveState('idle')
   }
@@ -830,11 +880,16 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       return
     }
 
+    // Same selection priority as 3D picking: desk, decor, wall/door,
+    // zone, then room (the main room covers the whole floor, so it is
+    // last or zones/rooms inside it could never be selected).
     const desk = layoutData && getDeskAt(layoutData, x, y)
-    if (desk && desk.employee_id) {
-      const presence = presenceMap.get(desk.employee_id)
-      if (presence) {
-        setShowDetailPanel({ employee: { ...presence, deskId: desk.id, deskPosition: { x: desk.x, y: desk.y, w: desk.w, h: desk.h } }, deskId: desk.id })
+    if (desk) {
+      if (desk.employee_id) {
+        const presence = effectivePresenceMap.get(desk.employee_id)
+        if (presence) {
+          setShowDetailPanel({ employee: { ...presence, deskId: desk.id, deskPosition: { x: desk.x, y: desk.y, w: desk.w, h: desk.h } }, deskId: desk.id })
+        }
       }
       setSelectedItem({ type: 'desk', id: desk.id })
       return
@@ -846,9 +901,11 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       return
     }
 
-    const room = layoutData && getRoomAt(layoutData, x, y)
-    if (room) {
-      setSelectedItem({ type: 'room', id: room.id })
+    const seg = layoutData && [...(layoutData.walls ?? []).map((w) => ({ ...w, segType: 'wall' as const })),
+      ...(layoutData.doors ?? []).map((d) => ({ ...d, segType: 'door' as const }))]
+      .find((w) => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h)
+    if (seg) {
+      setSelectedItem({ type: seg.segType, id: seg.id })
       return
     }
 
@@ -858,10 +915,32 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       return
     }
 
+    const room = layoutData && getRoomAt(layoutData, x, y)
+    if (room) {
+      setSelectedItem({ type: 'room', id: room.id })
+      return
+    }
+
     setSelectedItem(null)
   }
 
-  // Drag desks / walls / doors with 1-cell grid snap
+  // Drag desks / walls / doors / decor with 1-cell grid snap. The drag
+  // state is in layout cells, shared by the 2D canvas and the 3D view:
+  // a move made in either view is the same layout edit.
+  const startDragAtCell = (
+    type: 'desk' | 'wall' | 'door' | 'decor', id: string, f: { x: number; y: number },
+  ) => {
+    if (tool !== 'select' || assignState || !layoutData) return
+    const key = type === 'desk' ? 'desks' : type === 'wall' ? 'walls' : type === 'decor' ? 'decor' : 'doors'
+    const item = (layoutData[key] ?? []).find((i) => i.id === id)
+    if (!item) return
+    setDraggedItem({
+      type, id, startX: f.x, startY: f.y,
+      origX: item.x, origY: item.y, snapshot: layoutData, moved: false,
+    })
+    setSelectedItem({ type, id })
+  }
+
   const startDrag = (
     e: { clientX: number; clientY: number; stopPropagation: () => void },
     type: 'desk' | 'wall' | 'door' | 'decor',
@@ -871,20 +950,14 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     e.stopPropagation()
     const f = clientToCellFloat(e.clientX, e.clientY)
     if (!f) return
-    // Walls/doors have no canvas-click action of their own; desks keep
-    // theirs (detail panel) unless the drag actually moved.
+    // Walls/doors/decor have no canvas-click action of their own; desks
+    // keep theirs (detail panel) unless the drag actually moved.
     if (type !== 'desk') suppressCanvasClickRef.current = true
-    setDraggedItem({
-      type, id: item.id, startX: f.x, startY: f.y,
-      origX: item.x, origY: item.y, snapshot: layoutData, moved: false,
-    })
-    setSelectedItem({ type, id: item.id })
+    startDragAtCell(type, item.id, f)
   }
 
-  const dragMove = (clientX: number, clientY: number) => {
+  const dragMoveToCell = (f: { x: number; y: number }) => {
     if (!draggedItem || !layoutData) return
-    const f = clientToCellFloat(clientX, clientY)
-    if (!f) return
     const key = draggedItem.type === 'desk' ? 'desks' : draggedItem.type === 'wall' ? 'walls' : draggedItem.type === 'decor' ? 'decor' : 'doors'
     const current = (layoutData[key] ?? []).find((i) => i.id === draggedItem.id)
     if (!current) return
@@ -904,18 +977,25 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       pushHistory(draggedItem.snapshot)
       setDraggedItem({ ...draggedItem, moved: true })
     }
-    setLayoutData(growOfficeToFit({
+    setLayoutData(syncMainRoom(growOfficeToFit({
       ...layoutData,
       [key]: (layoutData[key] ?? []).map((i) =>
         i.id === draggedItem.id ? { ...i, x: newX, y: newY } : i),
-    }, { x: newX, y: newY, w: current.w, h: current.h }))
+    }, { x: newX, y: newY, w: current.w, h: current.h })))
     setUnsavedChanges(true)
     setSaveState('idle')
   }
 
-  const endDrag = () => {
+  const dragMove = (clientX: number, clientY: number) => {
+    const f = clientToCellFloat(clientX, clientY)
+    if (f) dragMoveToCell(f)
+  }
+
+  // suppressClick only for the 2D canvas (the click after mouseup);
+  // a 3D drag must not swallow the next 2D click after switching views.
+  const endDrag = (suppressClick = true) => {
     if (draggedItem?.moved) {
-      suppressCanvasClickRef.current = true
+      if (suppressClick) suppressCanvasClickRef.current = true
       // Dropping a wall onto/next to a collinear wall joins them.
       if (draggedItem.type === 'wall' && layoutData) {
         setLayoutData({
@@ -1009,11 +1089,51 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     }
   }
 
-  // Assign employee to desk
+  // Assign employee to desk. The assign endpoint edits the SAVED layout
+  // and bumps its version; reloading it wholesale would silently discard
+  // unsaved moves/decor/resizes made in either view. Instead adopt the
+  // new server version, apply only the assignment to the local layout,
+  // and keep the unsaved-changes state exactly as it was.
   const handleAssign = async (employeeId: string, deskId: string | null) => {
     try {
       await assignEmployeeToDesk(companyId, { employee_id: employeeId, desk_id: deskId })
-      loadData()
+      const fresh = await getOfficeLayout(companyId).catch(() => null)
+      if (fresh) {
+        setLayoutVersion(fresh.version)
+        lastSavedRef.current = serializeLayout(parseLayout(fresh.layout))
+      } else if (!unsavedChanges) {
+        loadData()
+        return
+      }
+      setLayoutData((prev) => prev ? syncMainRoom({
+        ...prev,
+        desks: prev.desks.map((d) => {
+          if (deskId && d.id === deskId) return { ...d, employee_id: employeeId }
+          if (d.employee_id === employeeId) return { ...d, employee_id: undefined }
+          return d
+        }),
+      }) : prev)
+      setUnassignedEmployees((prev) => {
+        const without = prev.filter((e) => e.employee_id !== employeeId)
+        if (deskId) return without
+        const emp = allEmployees.find((e) => e.id === employeeId)
+        return emp && !without.some((e) => e.employee_id === employeeId)
+          ? [...without, { employee_id: emp.id, name: emp.name, role: emp.role }]
+          : without
+      })
+      setEmployeesPlacement((prev) => {
+        const without = prev.filter((e) => e.employee_id !== employeeId)
+        const desk = deskId ? layoutData?.desks.find((d) => d.id === deskId) : null
+        const emp = allEmployees.find((e) => e.id === employeeId)
+        return desk && emp
+          ? [...without, {
+              employee_id: employeeId, desk_id: desk.id, name: emp.name, role: emp.role,
+              desk_position: { x: desk.x, y: desk.y, w: desk.w, h: desk.h },
+            }]
+          : without
+      })
+      setLayoutUpdateNotice(false)
+      if (!unsavedChanges) setSaveState('saved')
     } catch (e) {
       setError(friendlyError(e, t("فشل التعيين")))
     }
@@ -1065,13 +1185,8 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     }
     const current = officeSizeOf(layoutData)
     if (next.width === current.width && next.depth === current.depth) return
-    mutateLayout((l) => ({
-      ...l,
-      office_size: next,
-      rooms: l.rooms.map((r) => (r.id === 'room_main' || (r.x === 0 && r.y === 0)
-        ? { ...r, x: 0, y: 0, w: next.width, h: next.depth }
-        : r)),
-    }))
+    // Main room follows via syncMainRoom in mutateLayout.
+    mutateLayout((l) => ({ ...l, office_size: next }))
     setCustomWidth('')
     setCustomDepth('')
   }
@@ -1082,6 +1197,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
 
   const moveSelected = (dx: number, dy: number) => {
     if (!selectedItem || !layoutData) return
+    // The main room IS the floor (origin + office_size in both views);
+    // it cannot be moved away from the origin.
+    if (selectedItem.type === 'room' && isMainRoom(layoutData, selectedItem.id)) return
     const key = itemKey(selectedItem.type)
     const item = ((layoutData[key] ?? []) as Array<{ id: string; x: number; y: number; w: number; h: number }>)
       .find((w) => w.id === selectedItem.id)
@@ -1096,6 +1214,11 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
 
   const rotateSelected = () => {
     if (!selectedItem || !layoutData) return
+    if (selectedItem.type === 'room' && isMainRoom(layoutData, selectedItem.id)) {
+      const size = officeSizeOf(layoutData)
+      resizeOffice(size.depth, size.width)
+      return
+    }
     const key = itemKey(selectedItem.type)
     const item = ((layoutData[key] ?? []) as Array<{ id: string; x: number; y: number; w: number; h: number }>)
       .find((w) => w.id === selectedItem.id)
@@ -1168,6 +1291,14 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     const nextW = Math.max(1, Math.round(w))
     const nextH = Math.max(1, Math.round(h))
     if (nextW === item.item.w && nextH === item.item.h) return
+    // Resizing the main room resizes the office floor itself, so the
+    // 2D floor, 3D floor and office_size never disagree.
+    if (item.type === 'room' && isMainRoom(layoutData, item.item.id)) {
+      resizeOffice(nextW, nextH)
+      setResizeWidth(nextW)
+      setResizeHeight(nextH)
+      return
+    }
     const key = itemKey(item.type)
     mutateLayout((l) => {
       const resized = {
@@ -1209,21 +1340,36 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     closeDetailPanel()
   }
 
-  // Handle employee selection from 3D view
+  // Handle employee selection from 3D view (assign mode assigns instead)
   const handle3DSelectEmployee = useCallback((employeeId: string) => {
     if (!layoutData) return
     const desk = layoutData.desks.find((d) => d.employee_id === employeeId)
-    if (desk) {
-      const presence = presenceMap.get(employeeId)
-      if (presence) {
-        setShowDetailPanel({
-          employee: { ...presence, deskId: desk.id, deskPosition: { x: desk.x, y: desk.y, w: desk.w, h: desk.h } },
-          deskId: desk.id,
-        })
-      }
-      setSelectedItem({ type: 'desk', id: desk.id })
+    if (!desk) return
+    if (assignState) {
+      handleAssign(assignState.employeeId, desk.id)
+      setAssignState(null)
+      return
     }
-  }, [layoutData, presenceMap])
+    const presence = effectivePresenceMap.get(employeeId)
+    if (presence) {
+      setShowDetailPanel({
+        employee: { ...presence, deskId: desk.id, deskPosition: { x: desk.x, y: desk.y, w: desk.w, h: desk.h } },
+        deskId: desk.id,
+      })
+    }
+    setSelectedItem({ type: 'desk', id: desk.id })
+    // handleAssign is recreated each render; assignState gates its use.
+  }, [layoutData, effectivePresenceMap, assignState, allEmployees, unsavedChanges])
+
+  // Item selection from 3D picking (assign mode: clicking a desk assigns)
+  const handle3DSelectItem = useCallback((item: SelectedItem) => {
+    if (assignState) {
+      if (item?.type === 'desk') handleAssign(assignState.employeeId, item.id)
+      setAssignState(null)
+      return
+    }
+    setSelectedItem(item)
+  }, [assignState, layoutData, allEmployees, unsavedChanges])
 
   // Build-mode keyboard: Esc cancels tool/assign, Ctrl+Z undo,
   // R rotates, Delete deletes, arrows nudge the selection by 1 cell.
@@ -1259,16 +1405,16 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const canvasSize = layoutData ? layoutToCanvasSize(layoutData) : { width: 480, height: 320 }
   const selected = selectedItem && layoutData ? findSelectedItem(layoutData, selectedItem.id) : null
 
-  // Update resize inputs when selection changes
+  // Update resize inputs when the selection (or its size) changes.
+  // Depending on the whole `selected` object re-ran this on every
+  // render and overwrote typed values before blur/Enter could apply.
+  const selectedId = selected?.item.id
+  const selectedW = selected?.item.w
+  const selectedH = selected?.item.h
   useEffect(() => {
-    if (selected) {
-      setResizeWidth(selected.item.w)
-      setResizeHeight(selected.item.h)
-    } else {
-      setResizeWidth(0)
-      setResizeHeight(0)
-    }
-  }, [selected])
+    setResizeWidth(selectedW ?? 0)
+    setResizeHeight(selectedH ?? 0)
+  }, [selectedId, selectedW, selectedH])
 
   const building = tool !== 'select' || draggedItem?.type === 'wall' || draggedItem?.type === 'door'
   const detectedRooms = layoutData ? detectRooms(layoutData) : []
@@ -1308,7 +1454,13 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   /* ---- Isometric 2D scene prep (same shape/style as the 3D office) ---- */
   const cellW = canvasSize.width / GRID_SIZE
   const cellD = canvasSize.height / GRID_SIZE
-  const isoOrigin = isoOriginRef.current ?? isoOriginFor(cellD)
+  // The floor is exactly office_size in both views; the canvas may be
+  // larger only to keep items visible after an explicit shrink below
+  // the content (they sit outside the floor, as in 3D).
+  const floorSize = layoutData ? officeSizeOf(layoutData) : { width: cellW, depth: cellD }
+  const floorW = floorSize.width
+  const floorD = floorSize.depth
+  const isoOrigin = isoOriginFor(cellD)
   const isoSize = isoCanvasSize(cellW, cellD, isoOrigin)
   const P = (cx: number, cy: number) => isoProject(cx, cy, isoOrigin)
   const customFloor = !!layoutData?.theme?.floor_color
@@ -1319,24 +1471,24 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     && layoutData.theme.desk_color !== DEFAULT_THEME.desk_color
   const gridLines = (
     <g stroke="var(--office-grid)" strokeWidth={0.7} opacity={0.5}>
-      {Array.from({ length: Math.floor(cellW / 2) + 1 }, (_, i) => i * 2).map((i) => (
-        <line key={`gx${i}`} x1={P(i, 0).x} y1={P(i, 0).y} x2={P(i, cellD).x} y2={P(i, cellD).y} />
+      {Array.from({ length: Math.floor(floorW / 2) + 1 }, (_, i) => i * 2).map((i) => (
+        <line key={`gx${i}`} x1={P(i, 0).x} y1={P(i, 0).y} x2={P(i, floorD).x} y2={P(i, floorD).y} />
       ))}
-      {Array.from({ length: Math.floor(cellD / 2) + 1 }, (_, j) => j * 2).map((j) => (
-        <line key={`gy${j}`} x1={P(0, j).x} y1={P(0, j).y} x2={P(cellW, j).x} y2={P(cellW, j).y} />
+      {Array.from({ length: Math.floor(floorD / 2) + 1 }, (_, j) => j * 2).map((j) => (
+        <line key={`gy${j}`} x1={P(0, j).x} y1={P(0, j).y} x2={P(floorW, j).x} y2={P(floorW, j).y} />
       ))}
     </g>
   )
   const wallPanelLines = (
     <g stroke="var(--office-wall-edge)" strokeWidth={0.8} opacity={0.45}>
-      {Array.from({ length: Math.floor(cellW / 4) + 1 }, (_, i) => i * 4).map((i) => (
+      {Array.from({ length: Math.floor(floorW / 4) + 1 }, (_, i) => i * 4).map((i) => (
         <line key={`wx${i}`} x1={P(i, 0).x} y1={P(i, 0).y} x2={P(i, 0).x} y2={P(i, 0).y - ISO_WALL_H} />
       ))}
-      {Array.from({ length: Math.floor(cellD / 4) + 1 }, (_, j) => j * 4).map((j) => (
+      {Array.from({ length: Math.floor(floorD / 4) + 1 }, (_, j) => j * 4).map((j) => (
         <line key={`wy${j}`} x1={P(0, j).x} y1={P(0, j).y} x2={P(0, j).x} y2={P(0, j).y - ISO_WALL_H} />
       ))}
-      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(cellW, 0).x} y2={P(cellW, 0).y - 10} />
-      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(0, cellD).x} y2={P(0, cellD).y - 10} />
+      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(floorW, 0).x} y2={P(floorW, 0).y - 10} />
+      <line x1={P(0, 0).x} y1={P(0, 0).y - 10} x2={P(0, floorD).x} y2={P(0, floorD).y - 10} />
     </g>
   )
 
@@ -1685,11 +1837,11 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             data-testid="office-canvas"
             onMouseDown={handlePanStart}
             onMouseMove={handleCanvasMouseMove}
-            onMouseUp={endDrag}
+            onMouseUp={() => endDrag()}
             onMouseLeave={() => { setGhost(null); endDrag() }}
             onTouchStart={handlePanStart}
             onTouchMove={handleCanvasTouchMove}
-            onTouchEnd={endDrag}
+            onTouchEnd={() => endDrag()}
             onWheel={handleWheel}
             onClick={handleCanvasClick}
           >
@@ -1708,23 +1860,24 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               {/* Isometric floor slab + two back walls (same shape as 3D) */}
               <g pointerEvents="none" aria-hidden="true" data-testid="office-iso-floor">
                 <polygon
-                  points={`${P(0, cellD).x},${P(0, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y + 12} ${P(0, cellD).x},${P(0, cellD).y + 12}`}
+                  points={`${P(0, floorD).x},${P(0, floorD).y} ${P(floorW, floorD).x},${P(floorW, floorD).y} ${P(floorW, floorD).x},${P(floorW, floorD).y + 12} ${P(0, floorD).x},${P(0, floorD).y + 12}`}
                   fill="var(--office-slab-left)" />
                 <polygon
-                  points={`${P(cellW, 0).x},${P(cellW, 0).y} ${P(cellW, cellD).x},${P(cellW, cellD).y} ${P(cellW, cellD).x},${P(cellW, cellD).y + 12} ${P(cellW, 0).x},${P(cellW, 0).y + 12}`}
+                  points={`${P(floorW, 0).x},${P(floorW, 0).y} ${P(floorW, floorD).x},${P(floorW, floorD).y} ${P(floorW, floorD).x},${P(floorW, floorD).y + 12} ${P(floorW, 0).x},${P(floorW, 0).y + 12}`}
                   fill="var(--office-slab-right)" />
-                <polygon points={isoRectPoints(0, 0, cellW, cellD, isoOrigin)}
+                <polygon points={isoRectPoints(0, 0, floorW, floorD, isoOrigin)}
+                  data-testid="office-floor" data-floor-width={floorW} data-floor-depth={floorD}
                   fill={customFloor ? layoutData?.theme?.floor_color : 'var(--office-floor)'}
                   stroke="var(--office-floor-line)" strokeWidth={1.2} />
                 {gridLines}
                 {/* back-left wall (x = 0 edge) */}
                 <polygon
-                  points={`${P(0, 0).x},${P(0, 0).y} ${P(0, cellD).x},${P(0, cellD).y} ${P(0, cellD).x},${P(0, cellD).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
+                  points={`${P(0, 0).x},${P(0, 0).y} ${P(0, floorD).x},${P(0, floorD).y} ${P(0, floorD).x},${P(0, floorD).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
                   fill={customWall ? layoutData?.theme?.wall_color : 'var(--office-wall-left)'}
                   stroke="var(--office-wall-edge)" strokeWidth={1} />
                 {/* back-right wall (y = 0 edge) */}
                 <polygon
-                  points={`${P(0, 0).x},${P(0, 0).y} ${P(cellW, 0).x},${P(cellW, 0).y} ${P(cellW, 0).x},${P(cellW, 0).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
+                  points={`${P(0, 0).x},${P(0, 0).y} ${P(floorW, 0).x},${P(floorW, 0).y} ${P(floorW, 0).x},${P(floorW, 0).y - ISO_WALL_H} ${P(0, 0).x},${P(0, 0).y - ISO_WALL_H}`}
                   fill={customWall ? layoutData?.theme?.wall_color : 'var(--office-wall-right)'}
                   fillOpacity={customWall ? 0.82 : 1}
                   stroke="var(--office-wall-edge)" strokeWidth={1} />
@@ -1782,10 +1935,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                 const statusText = presence ? tDynamic(presence.status_text) : ''
                 const { display: statusDisplay } = truncateWithTooltip(statusText, 20)
 
-                const home = {
-                  x: desk.x * GRID_SIZE + desk.w * GRID_SIZE / 2,
-                  y: desk.y * GRID_SIZE + desk.h * GRID_SIZE + 20,
-                }
+                // Same seated/stroll geometry (cells) as the 3D view.
+                const homeCell = seatedCell(desk)
+                const home = { x: homeCell.x * GRID_SIZE, y: homeCell.y * GRID_SIZE }
                 let charPos = home
                 let charMode: 'seated' | 'standing' | 'walking' = 'seated'
                 let facingLeft = false
@@ -1793,11 +1945,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                   ? walkerZones.get(desk.employee_id) : undefined
                 if (stroll) {
                   const { zone, slot, slots } = stroll
-                  const target = {
-                    x: (zone.x + zone.w * (slots === 1 ? 0.5 : 0.22 + 0.56 * (slot / (slots - 1)))) * GRID_SIZE,
-                    y: (zone.y + zone.h) * GRID_SIZE - 5,
-                  }
-                  const aisleY = Math.max(home.y + 30, target.y - 58)
+                  const targetCell = strollTargetCell(zone, slot, slots)
+                  const target = { x: targetCell.x * GRID_SIZE, y: targetCell.y * GRID_SIZE }
+                  const aisleY = strollAisleY(homeCell.y, targetCell.y) * GRID_SIZE
                   const path = [home, { x: home.x, y: aisleY }, { x: target.x, y: aisleY }, target]
                   const cycle = walkCycle(desk.employee_id, walkNow)
                   if (cycle.phase === 'to' || cycle.phase === 'back') {
@@ -1807,15 +1957,16 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                     charMode = 'walking'
                     facingLeft = (cycle.phase === 'to' ? pt.dx : -pt.dx) < -2
                   } else if (cycle.phase === 'at') {
+                    const wander = strollWanderCell(desk.employee_id, walkNow)
                     charPos = {
-                      x: target.x + Math.sin(walkNow * 0.6 + hashEmployeeId(desk.employee_id)) * 5,
-                      y: target.y,
+                      x: target.x + wander.x * GRID_SIZE,
+                      y: target.y + wander.y * GRID_SIZE,
                     }
                     charMode = 'standing'
                   }
                 }
                 const feet = charMode === 'seated'
-                  ? P(desk.x + desk.w / 2, desk.y + desk.h + 0.8)
+                  ? P(homeCell.x, homeCell.y)
                   : P(charPos.x / GRID_SIZE, charPos.y / GRID_SIZE)
                 const pillW = Math.max(58, Math.min(124,
                   Math.max(nameDisplay.length * 7.4, roleDisplay.length * 6, statusDisplay.length * 5.8) + 24))
@@ -1957,11 +2108,10 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               {camPreset === 'top' ? t("من الأعلى") : t("أيزومتري")} · 100%
             </span>
           </div>
-          {/* "Editing happens in 2D" note lives in the build hint above. */}
           <Suspense fallback={<div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-secondary)' }}>{t("جاري تحميل العرض ثلاثي الأبعاد...")}</div>}>
             <Office3DView
               layout={layoutData}
-              presenceMap={presenceMap}
+              presenceMap={effectivePresenceMap}
               onSelectEmployee={handle3DSelectEmployee}
               selectedEmployeeId={showDetailPanel?.employee.employee_id ?? null}
               onFallbackTo2D={() => setViewMode('2d')}
@@ -1969,6 +2119,12 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               cameraNonce={camNonce}
               placementSize={tool !== 'select' ? toolSize(tool) : null}
               onPlaceAtCell={tool !== 'select' ? (cell) => placeAt(tool, cell) : undefined}
+              selectedItem={selectedItem}
+              onSelectItem={handle3DSelectItem}
+              onItemDragStart={startDragAtCell}
+              onItemDragMove={dragMoveToCell}
+              onItemDragEnd={() => endDrag(false)}
+              assignMode={!!assignState}
             />
           </Suspense>
           {buildDock}
@@ -2140,7 +2296,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                               <span style={{
                                 background: 'var(--amber)',
                                 color: 'var(--ink)',
-                                fontSize: '0.7rem',
+                                fontSize: '0.82rem',
                                 fontWeight: 700,
                                 padding: '2px 8px',
                                 borderRadius: '999px',
@@ -2169,7 +2325,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                                     {card.title}
                                   </div>
                                   {card.body && (
-                                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                                       {card.body}
                                     </div>
                                   )}
@@ -2179,7 +2335,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                                 <div style={{
                                   textAlign: 'center',
                                   padding: '8px',
-                                  fontSize: '0.75rem',
+                                  fontSize: '0.82rem',
                                   color: 'var(--color-text-secondary)',
                                   borderTop: '1px dashed var(--color-border)',
                                   marginTop: '4px',
@@ -2265,7 +2421,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                             {card.body}
                           </div>
                         )}
-                        <div style={{ marginTop: '8px', fontSize: '0.7rem', color: 'var(--color-text-secondary)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                        <div style={{ marginTop: '8px', fontSize: '0.82rem', color: 'var(--color-text-secondary)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                           <span>📋 {card.column}</span>
                           {card.employee_id && <span>👤 {card.employee_id}</span>}
                           <span>🕐 {formatDate(card.updated_at)}</span>
@@ -2436,9 +2592,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             </button>
           </div>
           <div className="office-build-hint" role="status" aria-live="polite" data-testid="build-hint">
-            {viewMode !== '2d' && tool === 'select'
-              ? t("التحرير في العرض ثنائي الأبعاد")
-              : tool === 'select'
+            {tool === 'select'
                 ? t("اسحب المكاتب والحوائط والأبواب والديكور لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")
                 : tool === 'addDecor'
                   ? t("اضغط في أي مكان فاضي لوضع القطعة. تقدر تحركها وتدوّرها وتحذفها بعد كده.")

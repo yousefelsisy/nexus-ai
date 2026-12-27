@@ -468,6 +468,10 @@ describe('OfficeSection', () => {
     fireEvent.change(screen.getByTestId('office-custom-depth'), { target: { value: '12' } })
     fireEvent.click(screen.getByTestId('office-custom-apply'))
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('16×12')
+    // The 2D floor shrinks to exactly office_size (same as 3D), even
+    // though the canvas still covers wider placed content.
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '16')
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-depth', '12')
     fireEvent.click(document.querySelector('[data-office-preset="24x16"]')!)
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('24×16')
 
@@ -562,6 +566,16 @@ describe('bright office visuals (helpers)', () => {
   })
   it('character palette is deterministic per employee', () => {
     expect(officeHelpers.characterPalette('emp-1')).toEqual(officeHelpers.characterPalette('emp-1'))
+  })
+  it('seated/stroll geometry is shared by 2D and 3D (cells)', () => {
+    expect(officeHelpers.seatedCell({ x: 2, y: 3, w: 4, h: 2 })).toEqual({ x: 4, y: 5.8 })
+    const zone = { x: 0, y: 0, w: 24, h: 8 }
+    expect(officeHelpers.strollTargetCell(zone, 0, 1)).toEqual({ x: 12, y: 7.2 })
+    expect(officeHelpers.strollTargetCell(zone, 0, 2).x).toBeCloseTo(24 * 0.22)
+    expect(officeHelpers.strollTargetCell(zone, 1, 2).x).toBeCloseTo(24 * 0.78)
+    expect(officeHelpers.strollAisleY(5.8, 7.2)).toBeCloseTo(7.2)
+    expect(officeHelpers.strollWanderCell('emp_1', 10))
+      .toEqual(officeHelpers.strollWanderCell('emp_1', 10))
   })
   it('pointAlongPath interpolates waypoints', () => {
     const pt = officeHelpers.pointAlongPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], 0.75)
@@ -841,5 +855,76 @@ describe('bottom build palette + desk chairs', () => {
     await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
     expect(screen.getByTestId('desk-chair-desk_1')).toBeInTheDocument()
     expect(screen.getByTestId('desk-chair-desk_2')).toBeInTheDocument()
+  })
+})
+
+describe('2D/3D shared-state regressions (component)', () => {
+  beforeEach(() => {
+    localStorage.setItem('access_token', 'mock-token')
+    mockFetch.mockReset()
+    vi.clearAllMocks()
+  })
+  afterEach(() => { cleanup() })
+
+  it('assigning preserves unsaved decor and saves with the post-assign version', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+      'POST /office/company-1/assign': { success: true },
+      'GET /office/company-1': { id: 'l1', company_id: 'company-1', schema_version: 1, layout: JSON.stringify(layout()), version: 7, created_at: '', updated_at: '' },
+      'PUT /office/company-1': { ...layoutWithPresence(), version: 8 },
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+
+    // Unsaved decor
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.click(canvas, iso(10, 10))
+    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(1)
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+
+    // Assign the unassigned employee to desk_2 (x8 y2 w4 h3)
+    fireEvent.click(screen.getByText('فاطمة علي'))
+    fireEvent.click(canvas, iso(10, 3))
+    await waitFor(() => expect(screen.queryByText(/وضع التعيين/)).not.toBeInTheDocument())
+    // Decor + unsaved state survived the assign round-trip
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(1)
+    expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('حفظ'))
+    await waitFor(() => expect(screen.getByText('✓ تم حفظ التخطيط')).toBeInTheDocument())
+    const putCall = mockFetch.mock.calls.find(
+      ([u, o]) => String(u).endsWith('/office/company-1') && o?.method === 'PUT')
+    const body = JSON.parse(putCall![1].body)
+    expect(body.version).toBe(7)
+    const saved = JSON.parse(body.layout)
+    expect(saved.decor).toHaveLength(1)
+    expect(saved.desks.find((d: any) => d.id === 'desk_2').employee_id).toBe('emp_2')
+  })
+
+  it('resizing the selected main room resizes the office floor', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('28×18')
+
+    // Click empty floor (selects the main room), resize via the panel
+    fireEvent.click(screen.getByTestId('office-canvas'), iso(20, 14))
+    const widthInput = document.querySelector('.selected-properties input') as HTMLInputElement
+    expect(widthInput).toBeTruthy()
+    fireEvent.change(widthInput, { target: { value: '40' } })
+    fireEvent.blur(widthInput)
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('40×18')
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '40')
+
+    // Arrow keys cannot move the floor away from the origin
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('40×18')
+    expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '40')
   })
 })

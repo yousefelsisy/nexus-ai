@@ -74,17 +74,23 @@ export function ProvidersSection() {
   }
 
   const handleUpdateProvider = async (id: string) => {
-    const provider = providers.find(p => p.id === id)
-    if (!provider) return
-
+    if (!editName.trim() || !editBaseUrl.trim()) { setError(t("أدخل اسم المزود ورابطه")); return }
     try {
-      await updateProvider(id, {
-        name: newProviderName,
-        base_url: newProviderBaseUrl,
-        secret: newProviderSecret,
+      const u = new URL(editBaseUrl.trim())
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
+    } catch { setError(t("أدخل اسم المزود ورابطه")); return }
+    try {
+      // Blank secret field = keep the stored secret (never send '').
+      const updated = await updateProvider(id, {
+        name: editName.trim(),
+        base_url: editBaseUrl.trim(),
+        ...(editSecret ? { secret: editSecret } : {}),
       })
-      loadProviders()
+      setProviders(prev => prev.map(p => p.id === id ? updated : p))
       setEditingId(null)
+      setEditSecret('')
+      setError(null)
+      notify('success', t("تم التنفيذ"))
     } catch (err) {
       setError(friendlyError(err, t("فشل تحديث المزود")))
     }
@@ -139,8 +145,9 @@ export function ProvidersSection() {
         <div className="card">
           <h3>{t("إنشاء مزود خدمة جديد")}</h3>
           <div className="form-group">
-            <label>{t("اسم المزود")}</label>
+            <label htmlFor="provider-name">{t("اسم المزود")}</label>
             <input
+              id="provider-name"
               type="text"
               value={newProviderName}
               onChange={(e) => setNewProviderName(e.target.value)}
@@ -148,8 +155,9 @@ export function ProvidersSection() {
             />
           </div>
           <div className="form-group">
-            <label>{t("URL الأساسي")}</label>
+            <label htmlFor="provider-url">{t("URL الأساسي")}</label>
             <input
+              id="provider-url"
               type="url"
               value={newProviderBaseUrl}
               onChange={(e) => setNewProviderBaseUrl(e.target.value)}
@@ -157,8 +165,9 @@ export function ProvidersSection() {
             />
           </div>
           <div className="form-group">
-            <label>{t("المفتاح السري")}</label>
+            <label htmlFor="provider-secret">{t("المفتاح السري")}</label>
             <PasswordInput
+              id="provider-secret"
               autoComplete="off"
               value={newProviderSecret}
               onChange={(e) => setNewProviderSecret(e.target.value)}
@@ -204,7 +213,41 @@ export function ProvidersSection() {
                 </div>
               )}
 
+              {editingId === provider.id && (
+                <div className="form" style={{ display: 'grid', gap: 12, marginTop: 16 }}>
+                  <div className="form-group">
+                    <label htmlFor={`provider-edit-name-${provider.id}`}>{t("اسم المزود")}</label>
+                    <input id={`provider-edit-name-${provider.id}`} type="text" value={editName}
+                      onChange={(e) => setEditName(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor={`provider-edit-url-${provider.id}`}>{t("URL الأساسي")}</label>
+                    <input id={`provider-edit-url-${provider.id}`} type="url" dir="ltr" value={editBaseUrl}
+                      onChange={(e) => setEditBaseUrl(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor={`provider-edit-secret-${provider.id}`}>{t("المفتاح السري")}</label>
+                    <PasswordInput id={`provider-edit-secret-${provider.id}`} autoComplete="off"
+                      value={editSecret} onChange={(e) => setEditSecret(e.target.value)} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                    <button className="btn btn-primary" onClick={() => handleUpdateProvider(provider.id)}>{t("حفظ")}</button>
+                    <button className="btn btn-secondary" onClick={() => { setEditingId(null); setEditSecret('') }}>{t("إلغاء")}</button>
+                  </div>
+                </div>
+              )}
               <div className="provider-actions">
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setEditingId(provider.id)
+                    setEditName(provider.name)
+                    setEditBaseUrl(provider.base_url)
+                    setEditSecret('')
+                  }}
+                >
+                  {t("تعديل")}
+                </button>
                 <button
                   className="btn btn-secondary"
                   onClick={() => handleProbeProvider(provider.id)}

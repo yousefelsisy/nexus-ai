@@ -61,27 +61,32 @@ export function DashboardSection({ companyId, onNavigate, userId }: { companyId:
       if (!alive) return
       const failed = [e, tk, a, ab, b, pr, pj, dp].some(r => r.status === 'rejected')
       setLoadError(failed ? t("تعذر تحميل بعض بيانات النظرة العامة") : '')
-      const employees = e.status === 'fulfilled' ? e.value : []
-      const presence = a.status === 'fulfilled' ? a.value : null
-      setStats({
-        employees,
-        departments: dp.status === 'fulfilled' ? dp.value.length : 0,
-        projects: pj.status === 'fulfilled' ? pj.value : [],
-        hasCeo: employees.some((x) => x.rank === 'ceo'),
-        hasProvider: pr.status === 'fulfilled' && pr.value.length > 0,
-        tasks: tk.status === 'fulfilled' ? tk.value : [],
-        approvals: presence
-          ? (presence.summary?.pending_approvals
-            ?? presence.employees.filter((x) => x.status === 'waiting_approval').length)
-          : 0,
-        working: presence
-          ? (presence.summary?.working ?? presence.employees.filter((x) => x.status === 'working').length)
-          : 0,
-        waiting: presence
-          ? presence.employees.filter((x) => x.status === 'waiting_approval' || x.status === 'waiting_input').length
-          : 0,
-        admin: ab.status === 'fulfilled' ? ab.value.count : 0,
-        spent: b.status === 'fulfilled' ? (b.value.current_month_costs_usd ?? null) : null,
+      // A failed slice keeps the previous figure (same company)
+      // instead of flashing a false zero; first load has no previous.
+      setStats(prev => {
+        const keep = statsCompanyRef.current === companyId ? prev : null
+        const employees = e.status === 'fulfilled' ? e.value : (keep?.employees ?? [])
+        const presence = a.status === 'fulfilled' ? a.value : null
+        return {
+          employees,
+          departments: dp.status === 'fulfilled' ? dp.value.length : (keep?.departments ?? 0),
+          projects: pj.status === 'fulfilled' ? pj.value : (keep?.projects ?? []),
+          hasCeo: employees.some((x) => x.rank === 'ceo'),
+          hasProvider: pr.status === 'fulfilled' ? pr.value.length > 0 : (keep?.hasProvider ?? false),
+          tasks: tk.status === 'fulfilled' ? tk.value : (keep?.tasks ?? []),
+          approvals: presence
+            ? (presence.summary?.pending_approvals
+              ?? presence.employees.filter((x) => x.status === 'waiting_approval').length)
+            : (keep?.approvals ?? 0),
+          working: presence
+            ? (presence.summary?.working ?? presence.employees.filter((x) => x.status === 'working').length)
+            : (keep?.working ?? 0),
+          waiting: presence
+            ? presence.employees.filter((x) => x.status === 'waiting_approval' || x.status === 'waiting_input').length
+            : (keep?.waiting ?? 0),
+          admin: ab.status === 'fulfilled' ? ab.value.count : (keep?.admin ?? 0),
+          spent: b.status === 'fulfilled' ? (b.value.current_month_costs_usd ?? null) : (keep?.spent ?? null),
+        }
       })
     })
     return () => { alive = false }
@@ -131,7 +136,7 @@ export function DashboardSection({ companyId, onNavigate, userId }: { companyId:
       view: 'tasks', tone: 'green',
     },
     {
-      id: 'spent', label: t("المنفق هذا الشهر"), value: `$${(stats.spent ?? 0).toFixed(2)}`,
+      id: 'spent', label: t("المنفق هذا الشهر"), value: stats.spent == null ? '—' : `$${stats.spent.toFixed(2)}`,
       sub: t("الميزانية"), view: 'budgets', tone: 'teal',
     },
     {

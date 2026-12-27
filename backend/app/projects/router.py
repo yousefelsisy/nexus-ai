@@ -7,8 +7,10 @@ Permissions (consistent with companies/collab):
   in that company (viewer cannot).
 - Update (PATCH): project owner, instance admin, or admin+ of the
   linked company. (Re)linking to a company requires member+ there.
-- Delete: project owner, instance admin, or owner of the linked
-  company. Deletes the row only; the folder on disk is never removed.
+- Delete: project owner, instance admin, or admin+ (owner/admin)
+  of the linked company — full permissions over own project
+  resources. Deletes the row only; the folder on disk is never
+  removed.
 - Non-members / unrelated users get 404 (IDOR-safe, as in collab);
   members with an insufficient role get 403.
 
@@ -418,11 +420,11 @@ async def refresh_project_data(project_id: str, user: User = Depends(get_current
 async def delete_project(project_id: str, user: User = Depends(get_current_user)):
     """Delete the project row (folder on disk is kept).
 
-    Requires project owner, instance admin, or linked-company owner.
-    Returns the deleted project.
+    Requires project owner, instance admin, or admin+ of the
+    linked company. Returns the deleted project.
     """
     async with db.async_session_factory() as session:
-        project, role = await _get_project_for(session, project_id, user, CompanyRole.OWNER)
+        project, role = await _get_project_for(session, project_id, user, CompanyRole.ADMIN)
         snapshot = _public(project, role)
         await session.delete(project)
         await session.commit()

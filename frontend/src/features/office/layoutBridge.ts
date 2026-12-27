@@ -1,4 +1,5 @@
-import { brightenTheme, DEFAULT_THEME, officeSizeOf, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme, type DecorKind } from '../../api/office'
+import { brightenTheme, DEFAULT_THEME, officeSizeOf, mainRoomOf, MAIN_ROOM_ID, type OfficeLayoutData, type DeskItem, type PresenceItem, type OfficeTheme, type DecorKind } from '../../api/office'
+import { seatedCell } from '../../components/officeHelpers'
 import { detectRooms } from './rooms'
 export type { OfficeLayoutData }
 
@@ -73,10 +74,66 @@ export function layoutBounds(layout: OfficeLayoutData): LayoutBounds {
 }
 
 export function deskAvatarPosition(desk: DeskItem): AvatarPosition {
-  // Seated right at the desk edge, hands over the keyboard.
+  // Same seated cell the 2D view uses (seatedCell), in world metres.
+  const cell = seatedCell(desk)
+  return { x: cell.x * WORLD_SCALE, z: cell.y * WORLD_SCALE }
+}
+
+/** World point on the office floor -> fractional layout cells.
+ *  Inverse of the grid->world mapping (x->x, y->z, WORLD_SCALE). */
+export function worldPointToCellFloat(point: { x: number; z: number }): { x: number; y: number } {
+  return { x: point.x / WORLD_SCALE, y: point.z / WORLD_SCALE }
+}
+
+export type OfficeItemType = 'room' | 'desk' | 'zone' | 'wall' | 'door' | 'decor'
+
+/** Grid rect of one layout item (for selection highlight / picking). */
+export function itemRectOf(
+  layout: OfficeLayoutData, type: OfficeItemType, id: string,
+): { x: number; y: number; w: number; h: number } | null {
+  const pools: Record<OfficeItemType, Array<{ id: string; x: number; y: number; w: number; h: number }>> = {
+    room: layout.rooms, desk: layout.desks, zone: layout.zones,
+    wall: layout.walls ?? [], door: layout.doors ?? [], decor: layout.decor ?? [],
+  }
+  const item = pools[type].find((i) => i.id === id)
+  return item ? { x: item.x, y: item.y, w: item.w, h: item.h } : null
+}
+
+export interface CameraFrame {
+  position: { x: number; y: number; z: number }
+  target: { x: number; y: number; z: number }
+  maxDistance: number
+  span: number
+}
+
+/**
+ * Camera framing that fits the whole office floor for a container
+ * aspect ratio. Used on mount, on preset switch, and whenever the
+ * office is resized while in 3D, so the floor is never left cropped
+ * or off-centre after a resize made in either view.
+ */
+export function cameraFrameForBounds(
+  bounds: LayoutBounds, aspect: number, preset: 'iso' | 'top',
+): CameraFrame {
+  const span = Math.max(bounds.width, bounds.depth)
+  const vFov = (40 * Math.PI) / 180
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(aspect, 0.2))
+  const fitDistance = Math.max(
+    (bounds.width / 2 + 0.7) / Math.tan(hFov / 2),
+    (bounds.depth / 2 + 1.1) / Math.tan(vFov / 2),
+  ) * 1.12
+  const position = preset === 'top'
+    ? { x: bounds.centerX, y: fitDistance * 1.35, z: bounds.centerZ + 0.01 }
+    : {
+        x: bounds.centerX + fitDistance * 0.62,
+        y: fitDistance * 0.72,
+        z: bounds.centerZ + fitDistance * 0.62,
+      }
   return {
-    x: (desk.x + desk.w / 2) * WORLD_SCALE,
-    z: (desk.y + desk.h) * WORLD_SCALE + 0.32,
+    position,
+    target: { x: bounds.centerX, y: 0.35, z: bounds.centerZ },
+    maxDistance: span * 3,
+    span,
   }
 }
 
@@ -196,6 +253,7 @@ export interface SceneDesk {
 
 export interface SceneAvatar {
   employeeId: string
+  deskId: string
   name: string
   title: string
   status: PresenceItem['status']
@@ -243,11 +301,16 @@ export function buildSceneState(
   layout: OfficeLayoutData, presenceMap: Map<string, PresenceItem>, dark = false,
 ): SceneState {
   const size = officeSizeOf(layout)
-  const sourceRooms = layout.rooms.length
-    ? layout.rooms.map((room) => (room.id === 'room_main' || (room.x === 0 && room.y === 0)
-        ? { ...room, x: 0, y: 0, w: size.width, h: size.depth }
-        : room))
-    : [{ id: 'room_main', name: '', x: 0, y: 0, w: size.width, h: size.depth }]
+  // The floor is always exactly office_size (same as the 2D floor),
+  // whether or not a main-room item exists in the layout. The main
+  // room (canonical id, or a legacy origin room) renders as that floor;
+  // every other room renders at its own rect, exactly as in 2D.
+  const main = mainRoomOf(layout)
+  const floorRoom = {
+    id: MAIN_ROOM_ID, name: main?.name ?? '', x: 0, y: 0,
+    w: size.width, h: size.depth, color: main?.color,
+  }
+  const sourceRooms = [floorRoom, ...layout.rooms.filter((room) => room.id !== main?.id)]
   const rooms: SceneRoom[] = sourceRooms.map((room) => {
     const world = gridRectToWorld(room)
     return {
@@ -304,6 +367,7 @@ export function buildSceneState(
 
     avatars.push({
       employeeId: desk.employee_id,
+      deskId: desk.id,
       name: presence?.name ?? '',
       title: presence?.title ?? '',
       status,

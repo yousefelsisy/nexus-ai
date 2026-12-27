@@ -21,6 +21,8 @@ from app import db
 from app.auth import get_current_user
 from app.collab.permissions import (
     CompanyRole,
+    RoleRank,
+    parse_role,
     require_company_role,
 )
 from app.db import User
@@ -30,7 +32,6 @@ from app.errors import (
     ValidationError,
 )
 from app.models.agent_action_log import AgentActionLog
-from app.models.company import Company
 from app.models.department import Department
 from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
@@ -482,7 +483,9 @@ async def decide_proposal(
 ):
     """Make a decision on a proposal: approve, reject, or forward."""
     async with db.async_session_factory() as session:
-        await require_company_role(session, company_id, user, CompanyRole.MEMBER)
+        membership = await require_company_role(
+            session, company_id, user, CompanyRole.MEMBER
+        )
 
         # Get the proposal
         stmt = select(Proposal).where(
@@ -512,13 +515,12 @@ async def decide_proposal(
                     )
                 )
             ).scalar_one_or_none()
-        if True:
-            # Allow if user is owner (can always decide)
-            company_stmt = select(Company).where(Company.id == company_id, Company.owner_user_id == user.id)
-            company = (await session.execute(company_stmt)).scalar_one_or_none()
-
-            if not company:
-                raise PermissionDeniedError("Not the current reviewer or company owner")
+        # Owner/admin can always decide proposals in their own
+        # company (full permissions); plain members cannot.
+        if RoleRank.from_role(parse_role(membership.role).value) < RoleRank.ADMIN:
+            raise PermissionDeniedError(
+                "Not the current reviewer or a company owner/admin"
+            )
 
         if decision.decision == "approve":
             # Execute the action

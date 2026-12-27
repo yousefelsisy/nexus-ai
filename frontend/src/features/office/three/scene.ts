@@ -1,9 +1,11 @@
 import * as THREE from 'three'
-import type { SceneState, SceneRoom, SceneZone, SceneDesk, SceneAvatar, SceneWall, SceneDecor, QualityPreset } from '../layoutBridge'
+import type { SceneState, SceneRoom, SceneZone, SceneDesk, SceneAvatar, SceneWall, SceneDecor, QualityPreset, OfficeItemType } from '../layoutBridge'
+import { WORLD_SCALE } from '../layoutBridge'
 import { DEFAULT_THEME, type OfficeTheme } from '../../../api/office'
 import {
   zoneKind, ZONE_KIND_COLORS, characterPalette,
   hashEmployeeId, walkCycle, pointAlongPath, MAX_WALKERS, type WalkPhase,
+  strollTargetCell, strollAisleY, strollWanderCell,
 } from '../../../components/officeHelpers'
 
 interface GeometryCacheKey {
@@ -621,7 +623,7 @@ function buildDesk(desk: SceneDesk, quality: QualityPreset, theme: OfficeTheme):
   // seat centre matches deskAvatarPosition so a seated employee sits
   // in it instead of floating.
   group.add(buildOfficeChair(
-    desk.centerX, desk.centerZ + desk.depth / 2 + 0.32, quality, desk.id))
+    desk.centerX, desk.centerZ + desk.depth / 2 + 0.8 * WORLD_SCALE, quality, desk.id))
   return group
 }
 
@@ -835,6 +837,7 @@ function buildAvatar(avatar: SceneAvatar, quality: QualityPreset, template?: Cha
   const group = new THREE.Group()
   group.name = `avatar-${avatar.employeeId}`
   group.userData.employeeId = avatar.employeeId
+  group.userData.deskId = avatar.deskId
 
   // Position: avatar.x, avatar.z is the chair seat centre at the desk
   // (from deskAvatarPosition); the desk itself carries the chair.
@@ -1073,13 +1076,17 @@ export function updateAvatarAnimations(deltaTime: number, state: SceneState): vo
     if (strollZone) {
       const group = perZone.get(strollZone.id) ?? [employeeId]
       const slot = group.indexOf(employeeId)
-      const frac = group.length === 1 ? 0.5 : 0.22 + 0.56 * (slot / (group.length - 1))
-      const target = {
-        x: strollZone.centerX + (frac - 0.5) * strollZone.width,
-        y: strollZone.centerZ + strollZone.depth * 0.18,
+      // Same stroll geometry as 2D, defined in cells (officeHelpers).
+      const zoneCell = {
+        x: strollZone.centerX / WORLD_SCALE - strollZone.width / WORLD_SCALE / 2,
+        y: strollZone.centerZ / WORLD_SCALE - strollZone.depth / WORLD_SCALE / 2,
+        w: strollZone.width / WORLD_SCALE,
+        h: strollZone.depth / WORLD_SCALE,
       }
+      const targetCell = strollTargetCell(zoneCell, slot, group.length)
+      const target = { x: targetCell.x * WORLD_SCALE, y: targetCell.y * WORLD_SCALE }
       const home = { x: anim.baseX, y: anim.baseZ }
-      const aisleY = Math.max(home.y + 0.55, target.y - 1.1)
+      const aisleY = strollAisleY(home.y / WORLD_SCALE, targetCell.y) * WORLD_SCALE
       const path = [home, { x: home.x, y: aisleY }, { x: target.x, y: aisleY }, target]
       const cycle = walkCycle(employeeId, now)
       phase = cycle.phase
@@ -1089,9 +1096,11 @@ export function updateAvatarAnimations(deltaTime: number, state: SceneState): vo
         dir = phase === 'to' ? { x: pt.dx, y: pt.dy } : { x: -pt.dx, y: -pt.dy }
       } else if (phase === 'at') {
         // Linger: small slow wander around the slot, facing the room.
-        const a = now * 0.45 + hashEmployeeId(employeeId)
-        pos = { x: target.x + Math.cos(a) * 0.16, y: target.y + Math.sin(a) * 0.1 }
-        dir = { x: -Math.sin(a), y: Math.cos(a) }
+        // Same wander offset (cells) as the 2D view.
+        const wander = strollWanderCell(employeeId, now)
+        const a = now * 0.6 + hashEmployeeId(employeeId)
+        pos = { x: target.x + wander.x * WORLD_SCALE, y: target.y + wander.y * WORLD_SCALE }
+        dir = { x: Math.cos(a), y: -Math.sin(a) }
       }
     }
     const walking = phase === 'to' || phase === 'back'
@@ -1210,21 +1219,27 @@ export function buildOfficeScene(
   const avatarMeshes = new Map<string, THREE.Object3D>()
   const labelSprites = new Map<string, THREE.Sprite>()
 
+  // Tag every item group with its layout identity so 3D picking/dragging
+  // edits the same layout document the 2D view edits.
+  const tag = (group: THREE.Group, type: OfficeItemType, id: string) => {
+    group.userData.officeItem = { type, id }
+    rootGroup.add(group)
+  }
   for (const room of state.rooms) {
-    rootGroup.add(buildRoom(room, quality, (state.theme ?? DEFAULT_THEME)))
+    tag(buildRoom(room, quality, (state.theme ?? DEFAULT_THEME)), 'room', room.id)
   }
 
   for (const zone of state.zones) {
-    rootGroup.add(buildZone(zone, quality))
+    tag(buildZone(zone, quality), 'zone', zone.id)
   }
 
   for (const desk of state.desks) {
-    rootGroup.add(buildDesk(desk, quality, (state.theme ?? DEFAULT_THEME)))
+    tag(buildDesk(desk, quality, (state.theme ?? DEFAULT_THEME)), 'desk', desk.id)
   }
 
-  for (const item of state.decor ?? []) rootGroup.add(buildDecor(item, quality))
-  for (const wall of state.walls ?? []) rootGroup.add(buildWall(wall, quality, (state.theme ?? DEFAULT_THEME)))
-  for (const door of state.doors ?? []) rootGroup.add(buildDoor(door, (state.theme ?? DEFAULT_THEME)))
+  for (const item of state.decor ?? []) tag(buildDecor(item, quality), 'decor', item.id)
+  for (const wall of state.walls ?? []) tag(buildWall(wall, quality, (state.theme ?? DEFAULT_THEME)), 'wall', wall.id)
+  for (const door of state.doors ?? []) tag(buildDoor(door, (state.theme ?? DEFAULT_THEME)), 'door', door.id)
 
   for (const avatar of state.avatars) {
     const avatarGroup = buildAvatar(avatar, quality, template)

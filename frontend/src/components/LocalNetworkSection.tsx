@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  LanDevice, LanStatus, disconnectLanDevice, getLanStatus, listLanDevices,
-  startLan, stopLan,
+  LanDevice, LanStatus, disconnectLanDevice, getLanStatus, isStaleLanStatus,
+  listLanDevices, startLan, stopLan,
 } from '../api/lan'
 import { createPairingToken, PairToken } from '../api/pairing'
 import { formatDateTime, t } from '../i18n'
@@ -39,7 +39,12 @@ export function LocalNetworkSection() {
   const portTouched = useRef(false)
   const httpsTouched = useRef(false)
 
-  const applyStatus = useCallback((next: LanStatus) => {
+  const statusRef = useRef<LanStatus | null>(null)
+  const applyStatus = useCallback((next: LanStatus): boolean => {
+    // Drop stale responses: a slow poll issued before stop/start
+    // must never flip the page back to the older state.
+    if (isStaleLanStatus(statusRef.current, next)) return false
+    statusRef.current = next
     setStatus(next)
     if (next.port && (next.running || !portTouched.current)) {
       setPort(next.port)
@@ -49,6 +54,7 @@ export function LocalNetworkSection() {
     // Reflect the saved/running encryption choice until the owner
     // flips the toggle themselves.
     if (!httpsTouched.current) setHttps(next.running ? next.https : next.savedHttps)
+    return true
   }, [])
 
   const refreshDevices = useCallback(async (quiet = false) => {
@@ -63,10 +69,12 @@ export function LocalNetworkSection() {
     if (!quiet) setBusy('refresh')
     try {
       const next = await getLanStatus()
-      applyStatus(next)
+      const applied = applyStatus(next)
       setError(null)
-      if (next.running) await refreshDevices(true)
-      else setDevices([])
+      // Stale poll dropped: act on the newer status already shown.
+      const effective = applied ? next : statusRef.current
+      if (effective?.running) await refreshDevices(true)
+      else if (applied) setDevices([])
     } catch (e) {
       if (!quiet) setError(friendlyError(e, t("تعذر قراءة حالة الشبكة المحلية")))
     } finally {
@@ -86,6 +94,14 @@ export function LocalNetworkSection() {
     return () => { clearInterval(id); clearInterval(slow) }
   }, [status?.running, refresh, refreshDevices])
 
+  // Transitional states settle fast and truthfully: poll until the
+  // backend reports running/stopped instead of guessing locally.
+  useEffect(() => {
+    if (!status?.starting && !status?.stopping) return
+    const id = setInterval(() => { refresh(true) }, 600)
+    return () => clearInterval(id)
+  }, [status?.starting, status?.stopping, refresh])
+
   const changePort = (value: string) => {
     portTouched.current = true
     const n = Number(value)
@@ -104,9 +120,10 @@ export function LocalNetworkSection() {
     setError(null)
     try {
       try { localStorage.setItem(PORT_STORAGE_KEY, String(port)) } catch { /* ignore */ }
-      applyStatus(await startLan(port, https))
-      notify('success', t("تم تشغيل الوصول المحلي"))
-      await refreshDevices(true)
+      const started = await startLan(port, https)
+      applyStatus(started)
+      if (started.running) notify('success', t("تم تشغيل الوصول المحلي"))
+      await refresh(true)
     } catch (e) {
       setError(friendlyError(e, t("تعذر تشغيل الوصول المحلي. قد يكون المنفذ مستخدمًا من برنامج آخر؛ جرّب منفذًا آخر.")))
     } finally {
@@ -118,9 +135,13 @@ export function LocalNetworkSection() {
     setBusy('stop')
     setError(null)
     try {
-      applyStatus(await stopLan())
+      const stoppedStatus = await stopLan()
+      applyStatus(stoppedStatus)
       setDevices([])
-      notify('success', t("تم إيقاف الوصول المحلي"))
+      if (!stoppedStatus.running && !stoppedStatus.stopping) {
+        notify('success', t("تم إيقاف الوصول المحلي"))
+      }
+      await refresh(true)
     } catch (e) {
       setError(friendlyError(e, t("تعذر إيقاف الوصول المحلي")))
     } finally {
@@ -167,6 +188,9 @@ export function LocalNetworkSection() {
   }
 
   const running = status?.running === true
+  const starting = status?.starting === true
+  const stopping = status?.stopping === true
+  const transitional = starting || stopping
   const effectivePort = status?.port ?? port
   const pairOption = pair?.options[selected]
 
@@ -189,9 +213,13 @@ export function LocalNetworkSection() {
             <strong>
               {status === null
                 ? t("جاري التحقق من الحالة...")
-                : running
-                  ? t("الوصول المحلي يعمل")
-                  : t("الوصول المحلي متوقف")}
+                : starting
+                  ? t("جاري التشغيل...")
+                  : stopping
+                    ? t("جاري الإيقاف...")
+                    : running
+                      ? t("الوصول المحلي يعمل")
+                      : t("الوصول المحلي متوقف")}
             </strong>
           </p>
 
@@ -206,7 +234,7 @@ export function LocalNetworkSection() {
               inputMode="numeric"
               dir="ltr"
               value={port || ''}
-              disabled={running || busy === 'start'}
+              disabled={running || transitional || busy === 'start'}
               onChange={e => changePort(e.target.value)}
             />
             <small className="muted">
@@ -222,7 +250,7 @@ export function LocalNetworkSection() {
                 id="lan-https"
                 type="checkbox"
                 checked={https}
-                disabled={running || busy === 'start'}
+                disabled={running || transitional || busy === 'start'}
                 onChange={e => { httpsTouched.current = true; setHttps(e.target.checked) }}
               />{' '}
               {t("تشفير HTTPS (شهادة ذاتية التوقيع)")}
@@ -238,14 +266,14 @@ export function LocalNetworkSection() {
           </div>
 
           <div className="lan-actions">
-            {!running && (
-              <button className="btn btn-primary" onClick={start} disabled={busy !== ''}>
-                {busy === 'start' ? t("جاري التشغيل...") : t("تشغيل الوصول المحلي")}
+            {!running && !stopping && (
+              <button className="btn btn-primary" onClick={start} disabled={busy !== '' || starting}>
+                {busy === 'start' || starting ? t("جاري التشغيل...") : t("تشغيل الوصول المحلي")}
               </button>
             )}
-            {running && (
-              <button className="btn btn-danger" onClick={stop} disabled={busy !== ''}>
-                {busy === 'stop' ? t("جاري الإيقاف...") : t("إيقاف الوصول المحلي")}
+            {(running || stopping) && (
+              <button className="btn btn-danger" onClick={stop} disabled={busy !== '' || stopping}>
+                {busy === 'stop' || stopping ? t("جاري الإيقاف...") : t("إيقاف الوصول المحلي")}
               </button>
             )}
             <button className="btn btn-secondary" onClick={() => refresh()} disabled={busy !== ''}>

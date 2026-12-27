@@ -146,9 +146,9 @@ class TestCompanies:
         )
         company_id = create_response.json()["id"]
 
-        # Archive company
-        response = client.delete(
-            f"/companies/{company_id}",
+        # Archive company (soft; DELETE is the hard delete)
+        response = client.post(
+            f"/companies/{company_id}/archive",
             headers={"Authorization": f"Bearer {token}"},
         )
 

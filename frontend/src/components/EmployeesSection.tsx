@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import './officePeople.css'
 import { notify } from './Toasts'
@@ -269,26 +269,33 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
   const [profile, setProfile] = useState<EmployeePublic | null>(null)
   const [workingIds, setWorkingIds] = useState<Set<string>>(new Set())
 
+  const seqRef = useRef(0)
   useEffect(() => {
+    seqRef.current += 1
+    setEmployees([]); setDepartments([]); setWorkingIds(new Set())
     loadEmployees()
     loadProviders()
     loadDepartments()
     // Real presence: employees with a running task right now.
+    const seq = seqRef.current
     listTasks(companyId)
-      .then(tasks => setWorkingIds(new Set(tasks.filter(x => x.status === 'running').map(x => x.employee_id))))
-      .catch(() => setWorkingIds(new Set()))
+      .then(tasks => { if (seqRef.current === seq) setWorkingIds(new Set(tasks.filter(x => x.status === 'running').map(x => x.employee_id))) })
+      .catch(() => { if (seqRef.current === seq) setWorkingIds(new Set()) })
   }, [companyId])
 
   const loadEmployees = async () => {
+    const seq = ++seqRef.current
+    const forCompany = companyId
     try {
       setLoading(true)
-      const data = await listEmployees(companyId)
+      const data = await listEmployees(forCompany)
+      if (seqRef.current !== seq) return
       setEmployees(data)
       setError(null)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل الموظفين")))
+      if (seqRef.current === seq) setError(friendlyError(err, t("فشل تحميل الموظفين")))
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }
 
@@ -310,16 +317,12 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
     }
   }
 
-  const handleSave = async () => {
-    // Handled by form's onSaved callback
-  }
-
   const handleDeleteEmployee = async (id: string) => {
     if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
     try {
       await deleteEmployee(companyId, id)
       notify('success', t("تم حذف الموظف"))
-      setEmployees(employees.filter(e => e.id !== id))
+      setEmployees(prev => prev.filter(e => e.id !== id))
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف الموظف")))
     }

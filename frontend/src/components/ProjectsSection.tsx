@@ -33,7 +33,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
     const seq = ++seqRef.current
     setLoading(true)
     try {
-      const rows = await listProjects(filter || undefined)
+      const rows = await listProjects()
       if (seqRef.current !== seq) return
       setProjects(rows)
       setError(null)
@@ -47,7 +47,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
     } finally {
       if (seqRef.current === seq) setLoading(false)
     }
-  }, [filter])
+  }, [])
 
   useEffect(() => { load() }, [load])
 
@@ -121,8 +121,11 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
     })
   }
 
+  // Counts above are from the full list; the status filter only
+  // narrows what is shown, never the chip totals.
   const visible = projects.filter(p =>
-    !query.trim() || `${p.name} ${p.description || ''} ${p.folder_path}`.toLowerCase().includes(query.trim().toLowerCase()))
+    (!filter || p.status === filter) &&
+    (!query.trim() || `${p.name} ${p.description || ''} ${p.folder_path}`.toLowerCase().includes(query.trim().toLowerCase())))
   const counts = {
     active: projects.filter(p => p.status === 'active').length,
     unfinished: projects.filter(p => p.status === 'unfinished').length,

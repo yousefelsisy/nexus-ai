@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import './officePeople.css'
 import { notify } from './Toasts'
@@ -75,24 +75,28 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   // Delete confirm
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; name: string } | null>(null)
 
+  const seqRef = useRef(0)
   const loadData = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const [depts, chart] = await Promise.all([
-        listDepartments(companyId),
-        getOrgChart(companyId),
-      ])
-      setDepartments(depts)
-      setOrgChart(chart)
-    } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل البيانات")))
-    } finally {
-      setLoading(false)
-    }
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    setLoading(true)
+    // Settled: org chart failing must not blank the department list
+    // (and vice versa); a failed refetch keeps previous data.
+    const [depts, chart] = await Promise.allSettled([
+      listDepartments(forCompany),
+      getOrgChart(forCompany),
+    ])
+    if (seqRef.current !== seq) return
+    if (depts.status === 'fulfilled') setDepartments(depts.value)
+    if (chart.status === 'fulfilled') setOrgChart(chart.value)
+    setError(depts.status === 'rejected' || chart.status === 'rejected'
+      ? t("فشل تحميل البيانات") : null)
+    setLoading(false)
   }
 
   useEffect(() => {
+    seqRef.current += 1
+    setDepartments([]); setOrgChart(null)
     loadData()
   }, [companyId])
 
@@ -234,7 +238,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                 {/* Rank badge */}
                 <span className="status-badge" style={{
                   backgroundColor: getRankColor(node.rank), color: '#fff',
-                  fontSize: '0.7rem',
+                  fontSize: '0.82rem',
                   padding: '2px 8px',
                   minWidth: '80px',
                   textAlign: 'center',
@@ -252,7 +256,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                 {/* Name */}
                 <strong style={{ flex: 1, textAlign: 'start' }}>{node.name}</strong>
                 {/* Role */}
-                <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
+                <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.82rem' }}>
                   {node.role}
                 </span>
                 {/* Department color dot */}
@@ -417,14 +421,14 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                       <button
                         className="btn btn-secondary"
                         onClick={() => startEdit(dept)}
-                        style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.75rem' }}
+                        style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                       >
                         {t("تعديل")}
                       </button>
                       <button
                         className="btn btn-danger"
                         onClick={() => setDeleteConfirm({ id: dept.id, name: dept.name })}
-                        style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.75rem' }}
+                        style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                       >
                         {t("حذف")}
                       </button>

@@ -1181,5 +1181,9 @@
   "ملف النسخة الاحتياطية: تنزيل واستعادة": "Backup file: download and restore",
   "هذا هو ملف النسخة الاحتياطية الوحيد الذي تنقله بين الأجهزة: قاعدة البيانات والمشاريع والملفات في ملف zip واحد. لا يحتوي أبدًا على مفاتيح API أو كلمات المرور، فستحتاج إعادة إدخال مفاتيح المزودين بعد الاستعادة على جهاز جديد.": "This is the single backup file you move between devices: the database, projects and files in one zip file. It never contains API keys or passwords, so you will need to re-enter provider keys after restoring on a new device.",
   "استعادة من ملف": "Restore from file",
-  "المتابعة أو الاستعادة": "Continue or restore"
+  "المتابعة أو الاستعادة": "Continue or restore",
+  "حذف الشركة نهائيًا": "Delete company permanently",
+  "سيتم حذف الشركة وكل بياناتها نهائيًا ولا يمكن استعادتها. الأرشفة تبقي البيانات ويمكن التراجع عنها.": "The company and all its data will be permanently deleted and cannot be restored. Archiving keeps the data and can be undone.",
+  "تم حذف الشركة نهائيًا": "Company permanently deleted",
+  "تمت أرشفة الشركة": "Company archived"
 }

@@ -1,17 +1,30 @@
+"""Companies API.
+
+Permission contract (enforced here, mirrored in every
+CompanyPublic.permissions payload for the UI):
+- Read: viewer+ of the company.
+- Update / archive / unarchive: admin+ (owner or company admin).
+- Delete (hard, cascading): admin+ of that company. Member/viewer
+  get 403, non-members get the IDOR-safe 404, and no role in one
+  company grants anything in another.
+- Archive is the reversible soft state (POST /{id}/archive or
+  PATCH status); DELETE removes the company and its data for good.
+"""
+
 from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import or_, select
+from sqlalchemy import update as sa_update
 
 from app import db
 from app.auth import get_current_user
-from app.collab.permissions import require_company_role
+from app.collab.permissions import parse_role, require_company_role, role_permissions
 from app.db import User
-from app.errors import (
-    NotFoundError,
-)
+from app.errors import NotFoundError, ValidationError
 from app.models.company import Company, CompanyStatus
 from app.models.membership import CompanyMembership, CompanyRole
 
@@ -47,7 +60,7 @@ class CompanyUpdate(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def validate_name(cls, v: str) -> str:
+    def validate_name(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
             raise ValueError("Name cannot be empty")
         return v.strip() if v else v
@@ -73,6 +86,18 @@ class CompanyPublic(BaseModel):
     created_at: datetime
     updated_at: datetime
     my_role: str  # owner, admin, member, viewer
+    # UI contract: the same permission matrix the backend enforces,
+    # so the frontend shows/hides actions (incl. Delete company)
+    # without re-deriving rules from my_role. Owner/admin get every
+    # flag true for their own company; member/viewer do not.
+    permissions: dict[str, bool] = Field(default_factory=dict)
+    can_delete_company: bool = False
+    can_update_company: bool = False
+    # Only on the DELETE response: the row is gone, status reads
+    # "deleted", and deleted_counts reports the cascade per table
+    # (plus projects_unlinked: user projects survive, unlinked).
+    deleted: bool = False
+    deleted_counts: dict[str, int] | None = None
 
 
 class CompanyListResponse(BaseModel):
@@ -99,6 +124,27 @@ class CompanyPublicLegacy(BaseModel):
 # --- Helper Functions ---
 
 
+def _company_public(company: Company, my_role: str, **extra) -> CompanyPublic:
+    role = parse_role(my_role)
+    permissions = role_permissions(role)
+    return CompanyPublic(
+        id=company.id,
+        name=company.name,
+        description=company.description,
+        status=company.status,
+        monthly_budget_usd=company.monthly_budget_usd,
+        current_month_costs_usd=company.current_month_costs_usd,
+        total_costs_usd=company.total_costs_usd,
+        created_at=company.created_at,
+        updated_at=company.updated_at,
+        my_role=role.value,
+        permissions=permissions,
+        can_delete_company=permissions["can_delete_company"],
+        can_update_company=permissions["can_update_company"],
+        **extra,
+    )
+
+
 async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
     """All companies the user can access (owned + member), oldest first.
 
@@ -109,8 +155,6 @@ async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
     enough to queue other requests, and the list order changed
     between loads. Stable order + one round trip fixes both.
     """
-    from sqlalchemy import or_
-
     async with db.async_session_factory() as session:
         stmt = (
             select(Company, CompanyMembership.role)
@@ -146,22 +190,9 @@ async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
         my_role = (
             CompanyRole.OWNER.value
             if company.owner_user_id == user.id
-            else (membership_role or CompanyRole.MEMBER.value)
+            else parse_role(membership_role).value
         )
-        result.append(
-            CompanyPublic(
-                id=company.id,
-                name=company.name,
-                description=company.description,
-                status=company.status,
-                monthly_budget_usd=company.monthly_budget_usd,
-                current_month_costs_usd=company.current_month_costs_usd,
-                total_costs_usd=company.total_costs_usd,
-                created_at=company.created_at,
-                updated_at=company.updated_at,
-                my_role=my_role,
-            )
-        )
+        result.append(_company_public(company, my_role))
     return result
 
 
@@ -184,19 +215,176 @@ async def get_company_with_role(company_id: str, user: User) -> CompanyPublic | 
             ).scalar_one_or_none()
             if not membership:
                 return None
-            my_role = membership.role
-        return CompanyPublic(
-            id=company.id,
-            name=company.name,
-            description=company.description,
-            status=company.status,
-            monthly_budget_usd=company.monthly_budget_usd,
-            current_month_costs_usd=company.current_month_costs_usd,
-            total_costs_usd=company.total_costs_usd,
-            created_at=company.created_at,
-            updated_at=company.updated_at,
-            my_role=my_role,
+            my_role = parse_role(membership.role).value
+        return _company_public(company, my_role)
+
+
+# --- Hard-delete cascade ---
+
+# Tables that must never be cascade-deleted with a company: user
+# accounts, and user-owned projects (unlinked instead, folder and
+# row survive — deleting a company must not destroy a project).
+_PRESERVE_TABLES = {"users", "projects"}
+
+
+def _all_tables():
+    """Every mapped table, importing model modules that app.db does
+    not import itself so the cascade cannot miss a table just
+    because its router was not loaded yet."""
+    import importlib
+
+    for module in (
+        "app.features7.models",
+        "app.models.agent_action_log",
+        "app.models.board_card",
+        "app.models.chat",
+        "app.models.department",
+        "app.models.hiring_request",
+        "app.models.proposal",
+        "app.models.skill",
+    ):
+        importlib.import_module(module)
+    from app.db import Base
+
+    # Not sorted_tables: FK cycles (task<->approval etc.) make
+    # SQLAlchemy warn and return an arbitrary order; the
+    # cascade computes its own delete order below.
+    return list(Base.metadata.tables.values())
+
+
+async def _delete_company_cascade(session, company_id: str) -> tuple[dict[str, int], list[str]]:
+    """Delete every row belonging to the company, in one transaction
+    (caller commits). Returns (counts per table, MCP secret refs to
+    drop from the secret store after commit).
+
+    Generic over the schema: a row belongs to the company when its
+    company_id matches or it (transitively) references a row that
+    does — chat messages via threads, skill usages via employees,
+    and so on — so a future company-scoped table is covered without
+    editing this function. Rows in other companies that merely
+    reference a deleted row through a nullable FK are unlinked by
+    the null-out pass; non-nullable references are company data by
+    construction and are collected.
+    """
+    tables = _all_tables()
+    by_name = {t.name: t for t in tables}
+
+    # MCP secrets live outside the DB; collect refs before deleting.
+    secret_refs: list[str] = []
+    mcp = by_name.get("mcp_servers")
+    if mcp is not None and "secret_ref" in mcp.c:
+        rows = (
+            await session.execute(
+                select(mcp.c.secret_ref).where(
+                    mcp.c.company_id == company_id, mcp.c.secret_ref.is_not(None)
+                )
+            )
+        ).all()
+        secret_refs = [r[0] for r in rows if r[0]]
+
+    # Projects survive unlinked.
+    counts: dict[str, int] = {}
+    projects = by_name.get("projects")
+    if projects is not None:
+        result = await session.execute(
+            sa_update(projects)
+            .where(projects.c.company_id == company_id)
+            .values(company_id=None)
         )
+        if result.rowcount:
+            counts["projects_unlinked"] = result.rowcount
+
+    # Collect ids per table until stable (transitive FK closure).
+    ids: dict[str, set] = {"companies": {company_id}}
+    changed = True
+    while changed:
+        changed = False
+        for table in tables:
+            if table.name in _PRESERVE_TABLES or table.name == "companies":
+                continue
+            pk = list(table.primary_key.columns)
+            if len(pk) != 1:
+                continue
+            conditions = []
+            if "company_id" in table.c:
+                conditions.append(table.c.company_id == company_id)
+            for column in table.columns:
+                for fk in column.foreign_keys:
+                    ref_table = fk.column.table.name
+                    if ids.get(ref_table):
+                        conditions.append(column.in_(ids[ref_table]))
+            if not conditions:
+                continue
+            found = {
+                row[0]
+                for row in (
+                    await session.execute(select(pk[0]).where(or_(*conditions)))
+                ).all()
+            }
+            if not found <= ids.get(table.name, set()):
+                ids.setdefault(table.name, set()).update(found)
+                changed = True
+
+    # Null out nullable FKs pointing at rows about to be deleted.
+    # Breaks reference cycles (task <-> approval, employee <->
+    # department, employee manager chains) that no delete order
+    # satisfies, and unlinks surviving rows in other companies.
+    for table in tables:
+        if table.name == "companies":
+            continue
+        pk = list(table.primary_key.columns)
+        for column in table.columns:
+            if not column.nullable:
+                continue
+            for fk in column.foreign_keys:
+                ref_table = fk.column.table.name
+                if ids.get(ref_table):
+                    await session.execute(
+                        sa_update(table)
+                        .where(column.in_(ids[ref_table]))
+                        .values({column.key: None})
+                    )
+
+    # Delete children before parents. Order from non-nullable FK
+    # dependencies only (nullable FKs were nulled above, which
+    # breaks the task<->approval / employee<->department cycles
+    # that make a plain sorted_tables order unreliable).
+    nodes = {name for name, table_ids in ids.items() if table_ids}
+    before: dict[str, set[str]] = {name: set() for name in nodes}
+    for table in tables:
+        if table.name not in nodes:
+            continue
+        for column in table.columns:
+            if column.nullable:
+                continue
+            for fk in column.foreign_keys:
+                ref = fk.column.table.name
+                if ref in nodes and ref != table.name:
+                    before[table.name].add(ref)  # table before ref
+    order: list[str] = []
+    remaining = dict(before)
+    while remaining:
+        # A table can go once nothing remaining must precede it.
+        preceded = set().union(*remaining.values()) if remaining else set()
+        ready = sorted(name for name in remaining if name not in preceded)
+        if not ready:  # non-nullable cycle: should not exist; bail deterministically
+            ready = [sorted(remaining)[0]]
+        for name in ready:
+            order.append(name)
+            del remaining[name]
+    by_name = {t.name: t for t in tables}
+    for name in order:
+        table = by_name[name]
+        if table.name in _PRESERVE_TABLES:
+            continue
+        table_ids = ids.get(table.name)
+        if not table_ids:
+            continue
+        pk = next(iter(table.primary_key.columns))
+        result = await session.execute(sa_delete(table).where(pk.in_(table_ids)))
+        if result.rowcount:
+            counts[table.name] = result.rowcount
+    return counts, secret_refs
 
 
 # --- Endpoints ---
@@ -230,18 +418,7 @@ async def create_company(company_in: CompanyCreate, user: User = Depends(get_cur
     from app.project_data import refresh_instance_data_file
 
     await refresh_instance_data_file()
-    return CompanyPublic(
-        id=company.id,
-        name=company.name,
-        description=company.description,
-        status=company.status,
-        monthly_budget_usd=company.monthly_budget_usd,
-        current_month_costs_usd=company.current_month_costs_usd,
-        total_costs_usd=company.total_costs_usd,
-        created_at=company.created_at,
-        updated_at=company.updated_at,
-        my_role=CompanyRole.OWNER.value,
-    )
+    return _company_public(company, CompanyRole.OWNER.value)
 
 
 @router.get("", response_model=list[CompanyPublic])
@@ -252,9 +429,9 @@ async def list_companies(user: User = Depends(get_current_user)):
 
 @router.get("/{company_id}", response_model=CompanyPublic)
 async def get_company(company_id: str, user: User = Depends(get_current_user)):
-    """Get company by ID. Member+ readable incl my_role."""
+    """Get company by ID. Viewer+ readable incl my_role/permissions."""
     async with db.async_session_factory() as session:
-        # Verify member+ access (IDOR-safe)
+        # Verify viewer+ access (IDOR-safe)
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
     company_public = await get_company_with_role(company_id, user)
     if not company_public:
@@ -268,9 +445,8 @@ async def update_company(
     company_in: CompanyUpdate,
     user: User = Depends(get_current_user),
 ):
-    """Update company. Requires admin+ role."""
+    """Update company (incl. archive/unarchive via status). Admin+."""
     async with db.async_session_factory() as session:
-        # Verify admin+ role
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
 
         company = await session.get(Company, company_id)
@@ -284,16 +460,7 @@ async def update_company(
             company.description = company_in.description
         if company_in.status is not None:
             if company_in.status not in [st.value for st in CompanyStatus]:
-                from app.errors import ValidationError
-
                 raise ValidationError("Invalid company status")
-            # Archiving/unarchiving is owner-only (DELETE endpoint);
-            # a company admin must not bypass it through PATCH.
-            if (
-                company_in.status == CompanyStatus.ARCHIVED.value
-                or company.status == CompanyStatus.ARCHIVED.value
-            ) and company_in.status != company.status:
-                await require_company_role(session, company_id, user, CompanyRole.OWNER)
             company.status = company_in.status
         if "monthly_budget_usd" in fields:
             company.monthly_budget_usd = company_in.monthly_budget_usd
@@ -307,24 +474,23 @@ async def update_company(
 
     await refresh_instance_data_file()
 
-    # Get updated company with role
     company_public = await get_company_with_role(company_id, user)
     return company_public
 
 
-@router.delete("/{company_id}", response_model=CompanyPublic)
+@router.post("/{company_id}/archive", response_model=CompanyPublic)
 async def archive_company(company_id: str, user: User = Depends(get_current_user)):
-    """Archive (soft delete) company. Owner only."""
-    async with db.async_session_factory() as session:
-        # Verify owner role
-        await require_company_role(session, company_id, user, CompanyRole.OWNER)
+    """Archive (soft delete, reversible via PATCH status). Admin+.
 
+    Kept distinct from DELETE so the UI can offer both: archive
+    hides/locks the company but keeps its data; DELETE removes it.
+    """
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         company = await session.get(Company, company_id)
         if not company:
             raise NotFoundError("Company not found")
-
         company.status = CompanyStatus.ARCHIVED.value
-
         session.add(company)
         await session.commit()
         await session.refresh(company)
@@ -333,6 +499,49 @@ async def archive_company(company_id: str, user: User = Depends(get_current_user
     from app.project_data import refresh_instance_data_file
 
     await refresh_instance_data_file()
+    return await get_company_with_role(company_id, user)
 
-    company_public = await get_company_with_role(company_id, user)
-    return company_public
+
+@router.delete("/{company_id}", response_model=CompanyPublic)
+async def delete_company(company_id: str, user: User = Depends(get_current_user)):
+    """Permanently delete the company and all of its data. Admin+.
+
+    Owner and company admin may delete their own company;
+    member/viewer get 403 and non-members the IDOR-safe 404.
+    Employees, tasks, chats, memories, boards, memberships,
+    invites, office layout, company skills/MCP servers (and their
+    stored secrets) and every other company-scoped row are removed
+    in one transaction. User accounts, provider connections and
+    user projects survive (projects are unlinked, folders kept).
+    The response is the deleted company's snapshot with
+    status="deleted", deleted=true and per-table deleted_counts.
+    """
+    async with db.async_session_factory() as session:
+        membership = await require_company_role(
+            session, company_id, user, CompanyRole.ADMIN
+        )
+        company = await session.get(Company, company_id)
+        if not company:
+            raise NotFoundError("Company not found")
+        snapshot = _company_public(company, membership.role)
+        counts, secret_refs = await _delete_company_cascade(session, company_id)
+        await session.commit()
+
+    # Secrets go only after the DB commit succeeds.
+    if secret_refs:
+        from app.secret_store import delete_secret
+
+        for ref in secret_refs:
+            delete_secret(ref)
+
+    logger.info(
+        "company_deleted", company_id=company_id, user_id=user.id, counts=counts
+    )
+    from app.project_data import refresh_instance_data_file
+
+    await refresh_instance_data_file()
+
+    snapshot.status = "deleted"
+    snapshot.deleted = True
+    snapshot.deleted_counts = counts
+    return snapshot

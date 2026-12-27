@@ -87,18 +87,22 @@ CAN_MANAGE_INVITES = {
     CompanyRole.OWNER: True,
 }
 
-# Owner-only permissions
+# Owner/admin permissions: a company admin has full permissions
+# over the company's own resources, including managing other
+# admins and deleting the company. The owner row itself stays
+# protected (cannot be demoted/removed; see collab router), and
+# nothing here grants access to any other company.
 CAN_MANAGE_ADMINS = {
     CompanyRole.VIEWER: False,
     CompanyRole.MEMBER: False,
-    CompanyRole.ADMIN: False,
+    CompanyRole.ADMIN: True,
     CompanyRole.OWNER: True,
 }
 
 CAN_DELETE_COMPANY = {
     CompanyRole.VIEWER: False,
     CompanyRole.MEMBER: False,
-    CompanyRole.ADMIN: False,
+    CompanyRole.ADMIN: True,
     CompanyRole.OWNER: True,
 }
 
@@ -106,6 +110,43 @@ CAN_DELETE_COMPANY = {
 def has_permission(role: CompanyRole, permission_map: dict[CompanyRole, bool]) -> bool:
     """Check if a role has a specific permission."""
     return permission_map.get(role, False)
+
+
+def parse_role(value: str | None) -> CompanyRole:
+    """Stored role -> CompanyRole, least-privilege on garbage.
+
+    A corrupt/legacy role string used to raise ValueError out of
+    CompanyRole(...) and 500 every company page for that member.
+    Unknown roles read as viewer until an admin fixes the row.
+    """
+    try:
+        return CompanyRole((value or "").strip().lower())
+    except ValueError:
+        return CompanyRole.VIEWER
+
+
+def role_permissions(role: CompanyRole) -> dict[str, bool]:
+    """UI-discoverable permission flags for a company role.
+
+    Serialized on every CompanyPublic so the frontend can show or
+    hide actions (delete company, manage members, ...) from the
+    same matrix the backend enforces, instead of re-deriving it
+    from my_role and drifting.
+    """
+    admin_plus = RoleRank.from_role(role.value) >= RoleRank.ADMIN
+    member_plus = RoleRank.from_role(role.value) >= RoleRank.MEMBER
+    return {
+        "can_read": has_permission(role, CAN_READ),
+        "can_write": member_plus,
+        "can_manage_employees": has_permission(role, CAN_MANAGE_EMPLOYEES),
+        "can_manage_tools": has_permission(role, CAN_MANAGE_TOOLS),
+        "can_manage_budgets": has_permission(role, CAN_MANAGE_BUDGETS),
+        "can_manage_invites": has_permission(role, CAN_MANAGE_INVITES),
+        "can_manage_admins": has_permission(role, CAN_MANAGE_ADMINS),
+        "can_update_company": admin_plus,
+        "can_archive_company": admin_plus,
+        "can_delete_company": has_permission(role, CAN_DELETE_COMPANY),
+    }
 
 
 async def get_membership(session: AsyncSession, company_id: str, user_id: str) -> CompanyMembership | None:
@@ -130,7 +171,7 @@ async def get_user_role_in_company(session: AsyncSession, company_id: str, user_
     # Check membership
     membership = await get_membership(session, company_id, user_id)
     if membership:
-        return CompanyRole(membership.role)
+        return parse_role(membership.role)
 
     return None
 
@@ -160,7 +201,7 @@ async def require_company_role(
         # IDOR-safe: return 404 for non-members (don't leak company existence)
         raise NotFoundError("Company not found")
 
-    user_role = CompanyRole(membership.role)
+    user_role = parse_role(membership.role)
     if RoleRank.from_role(user_role.value) < RoleRank.from_role(min_role.value):
         raise PermissionDeniedError(f"Requires {min_role.value} role or higher")
 

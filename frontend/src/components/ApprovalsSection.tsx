@@ -90,7 +90,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
 
   return (
     <div>
-      <h2>{t("طلبات الموافقة")}</h2>
+      <div className="section-header"><h2>{t("طلبات الموافقة")}</h2></div>
       {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("موافقة")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
       {error && (
         <div className="error-message error-state" role="alert">
@@ -107,7 +107,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
               <strong>{a.approval_type === 'budget' ? t("موافقة ميزانية") : t("موافقة يدوية")}</strong>
             </div>
             {a.reason && <p style={{ marginBottom: 12 }}>{tDynamic(a.reason)}</p>}
-            <div style={{ display: 'flex', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               <button className="btn" disabled={busy === a.id} onClick={() => act(a.id, 'approve')}>{t("موافقة وتشغيل")}</button>
               <button className="btn btn-secondary" disabled={busy === a.id} onClick={() => act(a.id, 'reject')}>{t("رفض")}</button>
             </div>

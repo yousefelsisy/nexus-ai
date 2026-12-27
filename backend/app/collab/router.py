@@ -262,7 +262,8 @@ async def list_members(
                     updated_at=company.updated_at,
                 )
             )
-            my_role = CompanyRole.OWNER.value
+            # my_role is the CALLER's role (set above); appending the
+            # owner row must not promote every caller to owner.
 
         return MemberListResponse(members=members, my_role=my_role)
 
@@ -276,9 +277,8 @@ async def create_invite(
     invite_in: InviteCreate,
     user: User = Depends(get_current_user),
 ):
-    """Create a new invite. Requires admin+ role.
-    Only owner can create admin invites.
-    Returns plaintext code ONCE.
+    """Create a new invite. Requires admin+ role (admin invites
+    included). Returns plaintext code ONCE.
     """
     async with db.async_session_factory() as session:
         # Verify admin+ role
@@ -288,7 +288,7 @@ async def create_invite(
         if invite_in.role == CompanyRole.ADMIN.value:
             can_manage = await can_manage_admins(session, company_id, user.id)
             if not can_manage:
-                raise PermissionDeniedError("Only company owner can create admin invites")
+                raise PermissionDeniedError("Requires admin role or higher to create admin invites")
 
         # Generate code and hash
         plaintext_code = generate_invite_code()
@@ -489,10 +489,8 @@ async def update_member_role(
     member_update: MemberUpdate,
     user: User = Depends(get_current_user),
 ):
-    """Update a member's role.
-    Admin can set member/viewer.
-    Only owner can grant/remove admin.
-    Owner role cannot be changed/removed.
+    """Update a member's role. Admin+ (incl. granting/removing
+    admin). Owner role cannot be changed/removed.
     """
     async with db.async_session_factory() as session:
         # Get company and verify permissions
@@ -521,7 +519,7 @@ async def update_member_role(
             and new_role != CompanyRole.ADMIN
             and not await can_manage_admins(session, company_id, user.id)
         ):
-            raise PermissionDeniedError("Only company owner can demote an admin")
+            raise PermissionDeniedError("Requires admin role or higher to demote an admin")
         # Admin can only set member/viewer
         if new_role in (CompanyRole.MEMBER, CompanyRole.VIEWER):
             # Check requester is at least admin
@@ -531,7 +529,7 @@ async def update_member_role(
         elif new_role == CompanyRole.ADMIN:
             can_manage = await can_manage_admins(session, company_id, user.id)
             if not can_manage:
-                raise PermissionDeniedError("Only company owner can grant admin role")
+                raise PermissionDeniedError("Requires admin role or higher to grant admin role")
         # Owner role cannot be assigned
         elif new_role == CompanyRole.OWNER:
             raise ValidationError("Cannot assign owner role via this endpoint")
@@ -590,9 +588,8 @@ async def remove_member(
     user_id: str,
     user: User = Depends(get_current_user),
 ):
-    """Remove a member from the company.
-    Admin can remove member/viewer.
-    Owner can remove anyone except self/owner.
+    """Remove a member from the company. Admin+ can remove
+    anyone except the owner (and themselves; use /leave).
     """
     async with db.async_session_factory() as session:
         requester_membership = await require_company_role(session, company_id, user, CompanyRole.ADMIN)
@@ -620,7 +617,7 @@ async def remove_member(
         elif target_role == CompanyRole.ADMIN:
             can_manage = await can_manage_admins(session, company_id, user.id)
             if not can_manage:
-                raise PermissionDeniedError("Only company owner can remove admin")
+                raise PermissionDeniedError("Requires admin role or higher to remove admin")
         # Owner already checked above
 
         # Cannot remove yourself via this endpoint (use leave)

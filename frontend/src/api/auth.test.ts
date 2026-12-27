@@ -9,6 +9,7 @@ import {
   refreshSession,
   register,
   storeTokens,
+  updateOnboarding,
 } from './auth'
 
 const mockFetch = vi.fn()
@@ -146,5 +147,37 @@ describe('refreshSession', () => {
     expect(user.email).toBe('owner@example.com')
     expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/refresh')
     expect(localStorage.getItem('access_token')).toBe('a2')
+  })
+})
+
+describe('account-state contract', () => {
+  it('login response carries user/default_company/onboarding through', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      access_token: 'a', refresh_token: 'r', token_type: 'bearer', remember_me: true,
+      default_company_id: 'c1', onboarding_should_show: false,
+      user: {
+        id: 'u1', email: 'owner@example.com', is_active: true, is_admin: true,
+        created_at: '', updated_at: '', default_company_id: 'c1',
+        default_company: { id: 'c1', name: 'Acme', my_role: 'owner' },
+        company_count: 1, has_company: true,
+        onboarding: { status: 'completed', should_show: false, path: 'done' },
+      },
+    }))
+    const data = await login('owner@example.com', 'password123', true)
+    expect(data.default_company_id).toBe('c1')
+    expect(data.user?.has_company).toBe(true)
+    expect(data.user?.onboarding?.should_show).toBe(false)
+  })
+
+  it('updateOnboarding PATCHes /auth/me/onboarding', async () => {
+    localStorage.setItem('access_token', 'a1')
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      status: 'in_progress', should_show: true, path: 'new', step: 3, used_before: false,
+    }))
+    const r = await updateOnboarding({ step: 3, used_before: false })
+    expect(r.path).toBe('new')
+    expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/me/onboarding')
+    expect(mockFetch.mock.calls[0][1].method).toBe('PATCH')
+    expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({ step: 3, used_before: false })
   })
 })

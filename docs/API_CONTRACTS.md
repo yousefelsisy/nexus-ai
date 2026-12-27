@@ -13,6 +13,68 @@ Related: [COLLABORATION.md](COLLABORATION.md) (auth, roles), [SECURITY.md](SECUR
 
 > **All schemas below are Proposed** until Phase 1 freezes the wire format. Contracts follow the stack direction (FastAPI + WebSockets, SYSTEM_ARCHITECTURE §7); endpoints are grouped per resource and are the **single shared surface** for desktop and web clients (API-001) — no client-specific business logic or duplicate routes.
 
+
+## Current contract notes (2026-12-27, code wins)
+
+### Company delete vs archive, permissions
+
+- `DELETE /companies/{id}` is a **true hard delete** (owner or company
+  admin of that company only; member/viewer `403`, non-member `404`).
+  It cascades in one transaction over every company-scoped row
+  (employees, tasks, chats, memories, boards, memberships, invites,
+  office layout, company skills/MCP servers incl. their stored
+  secrets, …). User accounts, provider connections and user projects
+  survive; projects are unlinked (`company_id: null`), folders kept.
+  Response: the deleted snapshot with `status: "deleted"`,
+  `deleted: true`, and `deleted_counts` per table (plus
+  `projects_unlinked`). The UI must confirm before calling it; no
+  server-side confirm token is required.
+- Archive is separate and reversible: `POST /companies/{id}/archive`
+  (admin+) or `PATCH /companies/{id}` with `status: "archived"` /
+  `"active"`.
+- Every `CompanyPublic` carries `my_role`, a `permissions` object
+  (the exact matrix the backend enforces, incl.
+  `can_delete_company`), and flat `can_delete_company` /
+  `can_update_company` booleans. Owner/admin have every flag true
+  for their own company and nothing in any other company. Company
+  admin also manages admins/invites and deletes linked projects;
+  the owner row itself cannot be demoted or removed.
+
+### Login payload: default company + onboarding
+
+`POST /auth/login`, `POST /auth/register` and `GET /auth/me` carry
+account state so the UI needs no device-local guessing:
+
+- `default_company_id` / `default_company {id, name, my_role}` /
+  `has_company` / `company_count`: the oldest non-archived owned
+  company, else oldest non-archived membership company, else null.
+  An account with an existing company unlocks company pages
+  immediately on login from this alone.
+- `onboarding {status, should_show, path, step, used_before,
+  completed_at}` (token responses also flatten
+  `onboarding_should_show`): per-account, first-ever only, persisted
+  server-side (`users.onboarding_*`, incl. `onboarding_completed_at`).
+  `should_show` is true only while `pending`/`in_progress`.
+  `path: "returning_choice"` only for the first-ever account on the
+  install; every later new account is `path: "new"` with
+  `used_before: false` (never the returning/restore branch).
+  Existing accounts that finished, skipped, or predate the feature
+  report `should_show: false` forever.
+- `PATCH /auth/me/onboarding {status?, step?, used_before?}` persists
+  wizard progress for the caller's account only and returns the
+  onboarding object. Terminal states are sticky: a manual reopen
+  never resurrects auto-open.
+
+### LAN status truthfulness
+
+`GET /lan/status` / `POST /lan/start` / `POST /lan/stop` return
+`state` (`stopped|starting|running|stopping`), `starting`/`stopping`
+booleans and a monotonic `state_version` (drop stale responses with
+a lower version). From the moment stop begins, `running`/`enabled`/
+`saved_enabled` are false; start/stop are idempotent, and a start
+issued during a stop waits for it and then starts. See
+[LAN_SERVER.md](LAN_SERVER.md).
+
 ---
 
 ## 1. REST conventions (API-010)

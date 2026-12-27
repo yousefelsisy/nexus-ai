@@ -1,9 +1,18 @@
-export interface TokenResponse {
-  access_token: string
-  refresh_token: string
-  token_type: string
-  remember_me?: boolean
-  refresh_expires_at?: string | null
+export interface OnboardingPublic {
+  status: 'pending' | 'in_progress' | 'skipped' | 'completed' | string
+  /** The only auto-open signal: true once per account, never legacy. */
+  should_show: boolean
+  /** returning_choice only for the first-ever account; later = new. */
+  path: 'new' | 'returning_choice' | 'done' | string
+  step?: number | null
+  used_before?: boolean | null
+  completed_at?: string | null
+}
+
+export interface DefaultCompanyPublic {
+  id: string
+  name: string
+  my_role: string
 }
 
 export interface UserPublic {
@@ -13,6 +22,12 @@ export interface UserPublic {
   is_admin: boolean
   created_at: string
   updated_at: string
+  /** Unlock company pages immediately on login, no list round trip. */
+  default_company_id?: string | null
+  default_company?: DefaultCompanyPublic | null
+  company_count?: number
+  has_company?: boolean
+  onboarding?: OnboardingPublic | null
 }
 
 export interface AuthResponse {
@@ -21,7 +36,13 @@ export interface AuthResponse {
   token_type: string
   remember_me?: boolean
   refresh_expires_at?: string | null
+  /** Login/register carry account state alongside the tokens. */
+  user?: UserPublic | null
+  default_company_id?: string | null
+  onboarding_should_show?: boolean
 }
+
+export type TokenResponse = AuthResponse
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
@@ -226,6 +247,19 @@ export async function getCurrentUser(): Promise<UserPublic> {
   }
 
   return response.json()
+}
+
+/** Persist Getting Started progress for this account (server truth). */
+export async function updateOnboarding(body: {
+  status?: string
+  step?: number
+  used_before?: boolean
+}): Promise<OnboardingPublic> {
+  const r = await apiFetch('/auth/me/onboarding', {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+  return r.json()
 }
 
 export function logout(): void {

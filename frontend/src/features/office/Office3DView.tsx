@@ -5,11 +5,18 @@ import {
   buildSceneState,
   layoutBounds,
   labelsToShow,
+  cameraFrameForBounds,
+  itemRectOf,
+  worldPointToCellFloat,
   WORLD_SCALE,
   FIXED_QUALITY,
   QUALITY_PRESETS,
   type SceneState,
+  type OfficeItemType,
 } from './layoutBridge'
+
+export type { OfficeItemType }
+export type DraggableItemType = 'desk' | 'wall' | 'door' | 'decor'
 import { buildOfficeScene, updatePresenceColors, updateAvatarAnimations, clearAvatarAnimation, type CharacterTemplate } from './three/scene'
 import type { OfficeLayoutData, PresenceItem } from '../../api/office'
 import { t } from '../../i18n'
@@ -28,14 +35,23 @@ interface Office3DViewProps {
   placementSize?: { w: number; h: number } | null
   /** Click/tap on the 3D floor places the selected item at this cell. */
   onPlaceAtCell?: (cell: { x: number; y: number }) => void
+  /** Currently selected layout item (shared with 2D); outlined in 3D. */
+  selectedItem?: { type: OfficeItemType; id: string } | null
+  /** Clicking an item in 3D selects it in the shared layout state. */
+  onSelectItem?: (item: { type: OfficeItemType; id: string } | null) => void
+  /** Dragging a desk/decor/wall/door in 3D moves it in the shared
+   *  layout (fractional cells, same semantics as the 2D drag). */
+  onItemDragStart?: (type: DraggableItemType, id: string, cell: { x: number; y: number }) => void
+  onItemDragMove?: (cell: { x: number; y: number }) => void
+  onItemDragEnd?: () => void
+  /** Assign mode: clicks assign instead of selecting/dragging. */
+  assignMode?: boolean
 }
 
 /** World point on the office floor -> layout grid cell (origin bound). */
 export function floorPointToCell(point: { x: number; z: number }): { x: number; y: number } {
-  return {
-    x: Math.max(0, Math.floor(point.x / WORLD_SCALE)),
-    y: Math.max(0, Math.floor(point.z / WORLD_SCALE)),
-  }
+  const cell = worldPointToCellFloat(point)
+  return { x: Math.max(0, Math.floor(cell.x)), y: Math.max(0, Math.floor(cell.y)) }
 }
 
 /**
@@ -45,7 +61,7 @@ export function floorPointToCell(point: { x: number; z: number }): { x: number; 
  * fixed at the highest preset automatically (no quality selector, no
  * FPS cap, no auto-degrade); the FPS meter shows the true frame rate.
  */
-export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0, placementSize = null, onPlaceAtCell }: Office3DViewProps) {
+export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0, placementSize = null, onPlaceAtCell, selectedItem = null, onSelectItem, onItemDragStart, onItemDragMove, onItemDragEnd, assignMode = false }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
@@ -91,6 +107,8 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   presenceRef.current = presenceMap
   const placementRef = useRef({ placementSize, onPlaceAtCell })
   placementRef.current = { placementSize, onPlaceAtCell }
+  const editRef = useRef({ onSelectItem, onItemDragStart, onItemDragMove, onItemDragEnd, assignMode })
+  editRef.current = { onSelectItem, onItemDragStart, onItemDragMove, onItemDragEnd, assignMode }
 
   const layoutKey = useMemo(() => JSON.stringify(layout) + (dark ? '|dark' : '|light'), [layout, dark])
   const layoutRef = useRef(layout)
@@ -109,6 +127,9 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     state: SceneState | null
     builtLayoutKey: string
     ghost: THREE.Mesh | null
+    selectionLine: THREE.LineLoop | null
+    userOrbited: boolean
+    bounds: { width: number; depth: number; centerX: number; centerZ: number }
   } | null>(null)
 
   // Create renderer/scene/camera/controls exactly once (per retry).
@@ -140,30 +161,19 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 300)
     // Fit the whole office in frame for the container's aspect ratio
     // (a fixed offset cropped the sides/labels on narrow containers).
-    const vFov = THREE.MathUtils.degToRad(camera.fov)
-    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
-    const fitDistance = Math.max(
-      (bounds.width / 2 + 0.7) / Math.tan(hFov / 2),
-      (bounds.depth / 2 + 1.1) / Math.tan(vFov / 2),
-    ) * 1.12
-    if (cameraPresetRef.current === 'top') {
-      camera.position.set(bounds.centerX, fitDistance * 1.35, bounds.centerZ + 0.01)
-    } else {
-      // True isometric-style framing: 45° azimuth, equal x/z offsets.
-      camera.position.set(
-        bounds.centerX + fitDistance * 0.62,
-        fitDistance * 0.72,
-        bounds.centerZ + fitDistance * 0.62,
-      )
-    }
+    const frame = cameraFrameForBounds(bounds, camera.aspect, cameraPresetRef.current)
+    camera.position.set(frame.position.x, frame.position.y, frame.position.z)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
+    controls.target.set(frame.target.x, frame.target.y, frame.target.z)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
     controls.maxPolarAngle = Math.PI / 2 - 0.05
     controls.minDistance = 2.2
-    controls.maxDistance = span * 3
+    controls.maxDistance = frame.maxDistance
     controls.update()
+    controls.addEventListener('start', () => {
+      if (ctxRef.current) ctxRef.current.userOrbited = true
+    })
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = isDark ? 1.0 : 1.18
@@ -195,21 +205,65 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       group: null, disposeGroup: null,
       avatarMeshes: new Map(), labelSprites: new Map(),
       state: null, builtLayoutKey: '', ghost: null,
+      selectionLine: null, userOrbited: false, bounds,
     }
 
-    // Click (not drag): place the build-palette item on the floor while
-    // placing, otherwise select the clicked avatar + focus the camera.
+    // Pointer editing mirrors 2D on the SAME layout document: click an
+    // item to select it, drag desks/decor/walls/doors to move them,
+    // click an employee for their detail panel, click the floor while
+    // placing to add the build-palette item.
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
     const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
     const floorHit = new THREE.Vector3()
-    const cellAtPointer = (ev: PointerEvent) => {
+    const setPointer = (ev: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect()
       pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
       raycaster.setFromCamera(pointer, camera)
+    }
+    const cellFloatAtPointer = (ev: PointerEvent) => {
+      setPointer(ev)
       return raycaster.ray.intersectPlane(floorPlane, floorHit)
-        ? floorPointToCell(floorHit)
+        ? worldPointToCellFloat(floorHit)
+        : null
+    }
+    const cellAtPointer = (ev: PointerEvent) => {
+      const cell = cellFloatAtPointer(ev)
+      return cell ? { x: Math.max(0, Math.floor(cell.x)), y: Math.max(0, Math.floor(cell.y)) } : null
+    }
+    type Pick =
+      | { kind: 'employee'; employeeId: string; deskId: string }
+      | { kind: 'item'; type: OfficeItemType; id: string }
+    const pickAtPointer = (ev: PointerEvent): Pick | null => {
+      const ctx = ctxRef.current
+      if (!ctx?.group) return null
+      setPointer(ev)
+      const hits = raycaster.intersectObjects(ctx.group.children, true)
+      for (const hit of hits) {
+        let obj: THREE.Object3D | null = hit.object
+        while (obj) {
+          if (obj.userData.officeItem) {
+            const item = obj.userData.officeItem as { type: OfficeItemType; id: string }
+            return { kind: 'item', type: item.type, id: item.id }
+          }
+          if (obj.userData.deskId && obj.userData.employeeId) {
+            return {
+              kind: 'employee',
+              employeeId: obj.userData.employeeId as string,
+              deskId: obj.userData.deskId as string,
+            }
+          }
+          obj = obj.parent
+        }
+      }
+      return null
+    }
+    const draggableOf = (pick: Pick | null): { type: DraggableItemType; id: string } | null => {
+      if (!pick) return null
+      if (pick.kind === 'employee') return { type: 'desk', id: pick.deskId }
+      return pick.type === 'desk' || pick.type === 'decor' || pick.type === 'wall' || pick.type === 'door'
+        ? { type: pick.type, id: pick.id }
         : null
     }
     // Translucent footprint ghost that follows the pointer while placing.
@@ -223,44 +277,82 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     ghost.visible = false
     scene.add(ghost)
     if (ctxRef.current) ctxRef.current.ghost = ghost
+    let downAt = { x: 0, y: 0 }
+    let downCell: { x: number; y: number } | null = null
+    let dragTarget: { type: DraggableItemType; id: string } | null = null
+    let draggingItem = false
     const onMove = (ev: PointerEvent) => {
       const size = placementRef.current.placementSize
-      if (!size) { ghost.visible = false; return }
-      const cell = cellAtPointer(ev)
-      if (!cell) { ghost.visible = false; return }
-      ghost.scale.set(size.w * WORLD_SCALE, 1, size.h * WORLD_SCALE)
-      ghost.position.set(
-        (cell.x + size.w / 2) * WORLD_SCALE, 0.25, (cell.y + size.h / 2) * WORLD_SCALE)
-      ghost.visible = true
+      if (size) {
+        const cell = cellAtPointer(ev)
+        if (!cell) { ghost.visible = false; return }
+        ghost.scale.set(size.w * WORLD_SCALE, 1, size.h * WORLD_SCALE)
+        ghost.position.set(
+          (cell.x + size.w / 2) * WORLD_SCALE, 0.25, (cell.y + size.h / 2) * WORLD_SCALE)
+        ghost.visible = true
+        return
+      }
+      ghost.visible = false
+      if (!dragTarget || !downCell) return
+      if (!draggingItem && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) <= 6) return
+      const cell = cellFloatAtPointer(ev)
+      if (!cell) return
+      if (!draggingItem) {
+        draggingItem = true
+        editRef.current.onItemDragStart?.(dragTarget.type, dragTarget.id, downCell)
+      }
+      editRef.current.onItemDragMove?.(cell)
     }
-    let downAt = { x: 0, y: 0 }
-    const onDown = (ev: PointerEvent) => { downAt = { x: ev.clientX, y: ev.clientY } }
+    const onDown = (ev: PointerEvent) => {
+      downAt = { x: ev.clientX, y: ev.clientY }
+      downCell = cellFloatAtPointer(ev)
+      draggingItem = false
+      dragTarget = null
+      if (placementRef.current.placementSize || editRef.current.assignMode) return
+      dragTarget = draggableOf(pickAtPointer(ev))
+      // Starting on a movable item drags it instead of orbiting.
+      if (dragTarget) {
+        controls.enabled = false
+        try { renderer.domElement.setPointerCapture(ev.pointerId) } catch { /* noop */ }
+      }
+    }
     const onUp = (ev: PointerEvent) => {
+      controls.enabled = true
+      try { renderer.domElement.releasePointerCapture(ev.pointerId) } catch { /* noop */ }
+      const wasDragging = draggingItem
+      draggingItem = false
+      dragTarget = null
+      if (wasDragging) {
+        editRef.current.onItemDragEnd?.()
+        return
+      }
       if (Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 6) return
-      const ctx = ctxRef.current
-      if (!ctx) return
       const placing = placementRef.current
       if (placing.placementSize && placing.onPlaceAtCell) {
         const cell = cellAtPointer(ev)
         if (cell) placing.onPlaceAtCell(cell)
         return
       }
-      const rect = renderer.domElement.getBoundingClientRect()
-      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
-      raycaster.setFromCamera(pointer, camera)
-      const hits = raycaster.intersectObjects(Array.from(ctx.avatarMeshes.values()), true)
-      let obj: THREE.Object3D | null = hits[0]?.object ?? null
-      while (obj && !obj.userData.employeeId) obj = obj.parent
-      if (obj?.userData.employeeId) {
-        onSelectRef.current(obj.userData.employeeId as string)
-        const p = new THREE.Vector3()
-        obj.getWorldPosition(p)
-        controls.target.set(p.x, 0.8, p.z)
+      const pick = pickAtPointer(ev)
+      if (pick?.kind === 'employee') {
+        onSelectRef.current(pick.employeeId)
+        const ctx = ctxRef.current
+        const avatarObj = ctx?.avatarMeshes.get(pick.employeeId)
+        if (avatarObj && !editRef.current.assignMode) {
+          const p = new THREE.Vector3()
+          avatarObj.getWorldPosition(p)
+          controls.target.set(p.x, 0.8, p.z)
+          if (ctx) ctx.userOrbited = true
+        }
+      } else if (pick?.kind === 'item') {
+        editRef.current.onSelectItem?.({ type: pick.type, id: pick.id })
+      } else {
+        editRef.current.onSelectItem?.(null)
       }
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
+    renderer.domElement.addEventListener('pointercancel', onUp)
     renderer.domElement.addEventListener('pointermove', onMove)
 
     const onResize = () => {
@@ -350,9 +442,14 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       resizeObserver?.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
+      renderer.domElement.removeEventListener('pointercancel', onUp)
       renderer.domElement.removeEventListener('pointermove', onMove)
       ghost.geometry.dispose()
       ;(ghost.material as THREE.Material).dispose()
+      if (ctxRef.current?.selectionLine) {
+        ctxRef.current.selectionLine.geometry.dispose()
+        ;(ctxRef.current.selectionLine.material as THREE.Material).dispose()
+      }
       controls.dispose()
       ctxRef.current?.disposeGroup?.()
       // Clear all avatar animations
@@ -405,23 +502,93 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     if (sun) { sun.color.set(dark ? 0xffd9a0 : 0xfff1d6); sun.intensity = dark ? 1.5 : 2.1 }
   }, [dark])
 
-  // Camera panel preset: glide the orbit camera to iso / top framing.
+  // Camera panel preset: glide the orbit camera to iso / top framing
+  // (same framing as mount and post-resize, so presets never jump).
   useEffect(() => {
     if (!cameraNonce) return
     const ctx = ctxRef.current
     if (!ctx) return
     const bounds = layoutBounds(layoutRef.current)
-    const span = Math.max(bounds.width, bounds.depth)
-    const dist = span * 1.55
-    if (cameraPreset === 'top') {
-      ctx.camera.position.set(bounds.centerX, dist * 1.2, bounds.centerZ + 0.01)
-    } else {
-      ctx.camera.position.set(
-        bounds.centerX + dist * 0.62, dist * 0.72, bounds.centerZ + dist * 0.62)
-    }
-    ctx.controls.target.set(bounds.centerX, 0.35, bounds.centerZ)
+    const frame = cameraFrameForBounds(bounds, ctx.camera.aspect, cameraPreset)
+    ctx.camera.position.set(frame.position.x, frame.position.y, frame.position.z)
+    ctx.controls.target.set(frame.target.x, frame.target.y, frame.target.z)
+    ctx.controls.maxDistance = frame.maxDistance
+    ctx.userOrbited = false
+    ctx.bounds = bounds
     ctx.controls.update()
   }, [cameraNonce, cameraPreset])
+
+  // Office resized (in either view) while 3D is mounted: reframe so the
+  // new floor fits, and move fog/shadow/light bounds with it. If the
+  // user has orbited/focused, shift camera+target by the centre delta
+  // instead of resetting their viewpoint.
+  const boundsKey = useMemo(() => {
+    const b = layoutBounds(layout)
+    return `${b.width}x${b.depth}`
+  }, [layout])
+  useEffect(() => {
+    const ctx = ctxRef.current
+    if (!ctx) return
+    const bounds = layoutBounds(layoutRef.current)
+    const prev = ctx.bounds
+    if (prev.width === bounds.width && prev.depth === bounds.depth) return
+    const span = Math.max(bounds.width, bounds.depth)
+    ctx.scene.fog = new THREE.Fog(
+      darkRef.current ? 0x211a13 : 0xf7f4ee, span * 2.6, span * 5.5)
+    const sun = ctx.scene.getObjectByName('office-sun') as THREE.DirectionalLight | undefined
+    if (sun) {
+      sun.position.set(bounds.centerX - span * 0.7, span * 1.25, bounds.centerZ - span * 0.9)
+      sun.shadow.camera.left = -span; sun.shadow.camera.right = span
+      sun.shadow.camera.top = span; sun.shadow.camera.bottom = -span
+      sun.shadow.camera.updateProjectionMatrix()
+    }
+    const fill = ctx.scene.getObjectByName('office-fill') as THREE.DirectionalLight | undefined
+    if (fill) fill.position.set(bounds.centerX - span, span * 0.7, bounds.centerZ + span)
+    const frame = cameraFrameForBounds(bounds, ctx.camera.aspect, cameraPresetRef.current)
+    ctx.controls.maxDistance = frame.maxDistance
+    if (ctx.userOrbited) {
+      const dx = bounds.centerX - prev.centerX
+      const dz = bounds.centerZ - prev.centerZ
+      ctx.camera.position.x += dx
+      ctx.camera.position.z += dz
+      ctx.controls.target.x += dx
+      ctx.controls.target.z += dz
+    } else {
+      ctx.camera.position.set(frame.position.x, frame.position.y, frame.position.z)
+      ctx.controls.target.set(frame.target.x, frame.target.y, frame.target.z)
+    }
+    ctx.bounds = bounds
+    ctx.controls.update()
+  }, [boundsKey, retryNonce])
+
+  // Selection outline: same selected item as 2D, outlined on the floor.
+  useEffect(() => {
+    const ctx = ctxRef.current
+    if (!ctx) return
+    if (ctx.selectionLine) {
+      ctx.scene.remove(ctx.selectionLine)
+      ctx.selectionLine.geometry.dispose()
+      ;(ctx.selectionLine.material as THREE.Material).dispose()
+      ctx.selectionLine = null
+    }
+    if (!selectedItem) return
+    const rect = itemRectOf(layoutRef.current, selectedItem.type, selectedItem.id)
+    if (!rect) return
+    const y = 0.08
+    const points = [
+      new THREE.Vector3(rect.x * WORLD_SCALE, y, rect.y * WORLD_SCALE),
+      new THREE.Vector3((rect.x + rect.w) * WORLD_SCALE, y, rect.y * WORLD_SCALE),
+      new THREE.Vector3((rect.x + rect.w) * WORLD_SCALE, y, (rect.y + rect.h) * WORLD_SCALE),
+      new THREE.Vector3(rect.x * WORLD_SCALE, y, (rect.y + rect.h) * WORLD_SCALE),
+    ]
+    const line = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: 0xe8930c }),
+    )
+    line.name = 'selection-outline'
+    ctx.scene.add(line)
+    ctx.selectionLine = line
+  }, [selectedItem, layoutKey, retryNonce])
 
   // Presence updates recolor/relabel in place — never rebuild.
   useEffect(() => {

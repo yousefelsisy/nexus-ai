@@ -245,12 +245,12 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
                     <div>
                       <strong>{tool.name}</strong>
-                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
+                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.82rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
                     </div>
                     <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>
                   <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
-                  <details style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                  <details style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                     <summary>{t("المعاملات")}</summary>
                     <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 'var(--spacing-xs)', background: 'var(--color-bg-secondary)', padding: 'var(--spacing-xs)', borderRadius: 'var(--border-radius)' }}>
                       {JSON.stringify(tool.parameters, null, 2)}
@@ -270,7 +270,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-xs)' }}>
                     <div>
                       <strong>{tool.name}</strong>
-                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.7rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
+                      <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.82rem' }}>{tool.source === 'builtin' ? t("مدمجة") : tool.source}</span>
                     </div>
                     <span className={`status-badge ${riskClass(tool.risk)}`}>{RISK_LABELS[tool.risk] ? t(RISK_LABELS[tool.risk]) : tool.risk}</span>
                   </div>
@@ -359,13 +359,13 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-xs)' }}>
                       <strong>{employee?.name || grant.employee_id}</strong>
-                      <span className="status-badge" style={{ fontSize: '0.7rem' }}>{tool?.source || 'builtin'}</span>
+                      <span className="status-badge" style={{ fontSize: '0.82rem' }}>{tool?.source || 'builtin'}</span>
                     </div>
                     <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
                       {tool?.name || grant.tool_name}
                       {grant.constraints && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| القيود:")}{grant.constraints}</span>}
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>{t("تم الإنشاء:")}{formatDateTime(grant.created_at)}</div>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>{t("تم الإنشاء:")}{formatDateTime(grant.created_at)}</div>
                   </div>
                   <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("إلغاء")}</button>
                 </div>
@@ -460,7 +460,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                     <strong>{server.name}</strong>
-                    <span className={`status-badge ${server.enabled ? 'status-completed' : 'status-error'}`} style={{ fontSize: '0.7rem' }}>
+                    <span className={`status-badge ${server.enabled ? 'status-completed' : 'status-error'}`} style={{ fontSize: '0.82rem' }}>
                       {server.enabled ? t("مفعل") : t("معطل")}
                     </span>
                   </div>
@@ -500,10 +500,10 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                     <div key={idx} style={{ padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--spacing-xs)' }}>
                         <strong>{tool.name}</strong>
-                        <span className="status-badge" style={{ fontSize: '0.7rem' }}>{tool.source}</span>
+                        <span className="status-badge" style={{ fontSize: '0.82rem' }}>{tool.source}</span>
                       </div>
                       <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginBottom: 'var(--spacing-xs)' }}>{tDynamic(tool.description)}</p>
-                      <details style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                      <details style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                         <summary>{t("المعاملات")}</summary>
                         <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 'var(--spacing-xs)', background: 'var(--color-bg-secondary)', padding: 'var(--spacing-xs)', borderRadius: 'var(--border-radius)' }}>
                           {JSON.stringify(tool.parameters, null, 2)}

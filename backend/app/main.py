@@ -126,6 +126,13 @@ class RefreshRequest(BaseModel):
 
 
 class TokensResponse(BaseModel):
+    # Account state rides along with the tokens so the UI can
+    # unlock company pages (default_company_id) and decide on
+    # Getting Started (onboarding) immediately on login/register,
+    # without a follow-up round trip or device-local state.
+    user: UserPublic | None = None
+    default_company_id: str | None = None
+    onboarding_should_show: bool = False
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
@@ -349,6 +356,21 @@ async def health_check():
     return HealthResponse()
 
 
+async def _tokens_response(user, access_token, refresh_token, session_row) -> TokensResponse:
+    from app.account_state import build_user_public
+
+    public = await build_user_public(user)
+    return TokensResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        remember_me=bool(session_row.remember_me),
+        refresh_expires_at=session_row.expires_at,
+        user=public,
+        default_company_id=public.default_company_id,
+        onboarding_should_show=bool(public.onboarding and public.onboarding.should_show),
+    )
+
+
 @app.post("/auth/register", response_model=TokensResponse)
 async def register(user_in: UserCreate, request: Request):
     """Registration is always open, on computer, tablet and phone.
@@ -399,6 +421,12 @@ async def register(user_in: UserCreate, request: Request):
             email=email,
             hashed_password=hashed_password,
             is_admin=(user_count == 0),  # only the first account is admin
+            # Per-account Getting Started, first-ever only: the
+            # first account on the install may be a reinstall and
+            # gets the returning/restore choice; every later new
+            # account is guided setup, never treated as returning.
+            onboarding_status="pending",
+            onboarding_path="returning_choice" if user_count == 0 else "new",
         )
         session.add(user)
         try:
@@ -423,12 +451,7 @@ async def register(user_in: UserCreate, request: Request):
     _auth_rate_clear(f"login:{_host}:{email}")
     logger.info("user_registered", user_id=str(user.id), is_admin=bool(user.is_admin))
 
-    return TokensResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        remember_me=bool(_session.remember_me),
-        refresh_expires_at=_session.expires_at,
-    )
+    return await _tokens_response(user, access_token, refresh_token, _session)
 
 
 @app.post("/auth/login", response_model=TokensResponse)
@@ -469,12 +492,7 @@ async def login(
     _auth_rate_clear(_rate_key)
     logger.info("user_login", user_id=str(user.id))
 
-    return TokensResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        remember_me=bool(_session.remember_me),
-        refresh_expires_at=_session.expires_at,
-    )
+    return await _tokens_response(user, access_token, refresh_token, _session)
 
 
 @app.post("/auth/refresh", response_model=Token)
@@ -602,8 +620,36 @@ async def refresh_token(body: RefreshRequest, request: Request):
 
 @app.get("/auth/me", response_model=UserPublic)
 async def get_current_user_endpoint(current_user: User = Depends(get_current_user)):
+    """Current account + default_company_id (unlock company pages
+    immediately on login) + per-account onboarding state."""
+    from app.account_state import build_user_public
+
     logger.info("auth_me", user_id=str(current_user.id))
-    return UserPublic.model_validate(current_user)
+    return await build_user_public(current_user)
+
+
+class OnboardingUpdate(BaseModel):
+    status: str | None = Field(default=None, max_length=20)
+    step: int | None = Field(default=None, ge=0, le=64)
+    used_before: bool | None = None
+
+
+@app.patch("/auth/me/onboarding")
+async def update_my_onboarding(
+    body: OnboardingUpdate, current_user: User = Depends(get_current_user)
+):
+    """Persist Getting Started progress for this account only.
+
+    Terminal states (skipped/completed, incl. legacy accounts) are
+    sticky: auto-open never resurrects. used_before=true is only
+    honoured for the first-ever account; later accounts stay on
+    the guided new path. Returns the onboarding state object.
+    """
+    from app.account_state import update_onboarding
+
+    return await update_onboarding(
+        current_user, status=body.status, step=body.step, used_before=body.used_before
+    )
 
 
 add_exception_handlers(app)

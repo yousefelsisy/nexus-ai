@@ -71,7 +71,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   const pct = budget ? Math.min(100, budget.budget_percent_used || 0) : 0
   return (
     <div>
-      <h2>{t("الميزانية والتكاليف")}</h2>
+      <div className="section-header"><h2>{t("الميزانية والتكاليف")}</h2></div>
       {error && (
         <div className="error-message error-state" role="alert">
           <span>{error}</span>
@@ -91,10 +91,13 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
             </div>
             <p style={{ marginTop: 8 }}><bdi dir="ltr">{pct.toFixed(1)}%</bdi> {t("من الميزانية")}</p></>}
           </div>
-          <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
-            <input type="number" min="0" step="0.01" placeholder={t("ميزانية شهرية بالدولار")}
-              value={value} onChange={(e) => setValue(e.target.value)} />
-            <button className="btn" onClick={save}>{t("حفظ")}</button>
+          <div className="card" style={{ padding: 20, display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
+            <div className="form-group" style={{ flex: '1 1 240px', marginBottom: 0 }}>
+              <label htmlFor="budget-monthly">{t("ميزانية شهرية بالدولار")}</label>
+              <input id="budget-monthly" type="number" min="0" step="0.01" placeholder={t("ميزانية شهرية بالدولار")}
+                value={value} onChange={(e) => setValue(e.target.value)} />
+            </div>
+            <button className="btn btn-primary" onClick={save}>{t("حفظ")}</button>
           </div>
           <div className="card" style={{ padding: 16 }}>
             <h3>{t("تكلفة كل مهمة")}</h3>

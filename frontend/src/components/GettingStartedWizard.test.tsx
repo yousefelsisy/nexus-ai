@@ -13,8 +13,10 @@ import { createProvider } from '../api/providers'
 import { createEmployee } from '../api/employees'
 import { getLanStatus, startLan, stopLan } from '../api/lan'
 import { exportBackup, importBackup, listLocalBackups, restoreLocalBackup } from '../api/updates'
+import { updateOnboarding } from '../api/auth'
 
 vi.mock('../api/companies', () => ({ createCompany: vi.fn() }))
+vi.mock('../api/auth', () => ({ updateOnboarding: vi.fn() }))
 vi.mock('../api/providers', () => ({ createProvider: vi.fn() }))
 vi.mock('../api/employees', () => ({ createEmployee: vi.fn() }))
 vi.mock('../api/lan', () => ({
@@ -45,6 +47,7 @@ beforeEach(() => {
     status: 'active',
     created_at: '',
     updated_at: '',
+    my_role: 'owner',
   })
   vi.mocked(createProvider).mockResolvedValue({
     id: 'provider-1',
@@ -63,6 +66,7 @@ beforeEach(() => {
   vi.mocked(importBackup).mockResolvedValue({ restart_required: true })
   vi.mocked(listLocalBackups).mockResolvedValue([])
   vi.mocked(restoreLocalBackup).mockResolvedValue({ restart_required: true })
+  vi.mocked(updateOnboarding).mockResolvedValue({ status: 'in_progress', should_show: true, path: 'new' })
 })
 
 describe('wizard progress state', () => {
@@ -81,18 +85,39 @@ describe('wizard progress state', () => {
 })
 
 describe('GettingStartedWizard', () => {
-  it('is a full page whose first question is used-before, and can skip setup', () => {
+  it('path=new goes straight to guided setup, no used-before/restore branch', () => {
     const onClose = vi.fn()
-    const { container } = render(<GettingStartedWizard userId="u1" onClose={onClose} />)
+    const { container } = render(
+      <GettingStartedWizard userId="u1" onClose={onClose}
+        onboarding={{ status: 'pending', should_show: true, path: 'new', step: 0, used_before: false }} />,
+    )
     expect(container.querySelector('.wizard-page')).not.toBeNull()
     expect(container.querySelector('.wizard-overlay')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Welcome to NEXUS AI' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Have you used the program before?' })).toBeInTheDocument()
-    expect(screen.getByText(/Step 1 of 8/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    expect(screen.queryByRole('heading', { name: 'Have you used the program before?' })).toBeNull()
+    expect(screen.queryByText(/Restore a backup/)).toBeNull()
+    expect(screen.getByLabelText('Language')).toBeInTheDocument()
+    expect(screen.getByText(/Step 1 of 7/)).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Skip setup' })[0])
     expect(onClose).toHaveBeenCalledWith('skipped', null)
     expect(loadWizardProgress('u1')?.status).toBe('skipped')
+    // Terminal state persisted on the server for this account.
+    expect(updateOnboarding).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'skipped' }),
+    )
+  })
+
+  it('local usedBefore=true cannot resurrect restore branch on path=new', () => {
+    saveWizardProgress(
+      { ...defaultWizardProgress('en'), usedBefore: true, step: 1 },
+      'u1',
+    )
+    render(
+      <GettingStartedWizard userId="u1" onClose={vi.fn()}
+        onboarding={{ status: 'in_progress', should_show: true, path: 'new', step: 1, used_before: false }} />,
+    )
+    expect(screen.queryByText(/Continue with my current data/)).toBeNull()
+    expect(screen.getByLabelText('Language')).toBeInTheDocument()
   })
 
   it('resumes from saved progress', () => {
@@ -101,7 +126,7 @@ describe('GettingStartedWizard', () => {
       'u1',
     )
     render(<GettingStartedWizard userId="u1" onClose={vi.fn()} />)
-    expect(screen.getByText(/Step 7 of 8/)).toBeInTheDocument()
+    expect(screen.getByText(/Step 6 of 7/)).toBeInTheDocument()
     expect(screen.getByLabelText('Port')).toBeInTheDocument()
   })
 
@@ -109,9 +134,7 @@ describe('GettingStartedWizard', () => {
     const onClose = vi.fn()
     render(<GettingStartedWizard userId="u1" onClose={onClose} />)
 
-    // First time -> guided steps. Language (English stays) -> theme
-    fireEvent.click(screen.getByRole('radio', { name: /No, this is my first time/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // Guided steps start at language (English stays) -> theme
     expect(screen.getByLabelText('Language')).toHaveValue('en')
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByRole('heading', { name: 'Choose a theme' })).toBeInTheDocument()
@@ -127,7 +150,7 @@ describe('GettingStartedWizard', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'AI provider (optional)' })).toBeInTheDocument(),
     )
-    expect(JSON.parse(localStorage.getItem('selectedCompany') || 'null')).toBe('company-1')
+    expect(JSON.parse(localStorage.getItem('selectedCompany:u1') || 'null')).toBe('company-1')
 
     // Provider: empty optional step just moves on, no key needed.
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
@@ -189,7 +212,7 @@ describe('GettingStartedWizard', () => {
     render(<GettingStartedWizard userId="u1" initialStep={3} onClose={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Skip this step' }))
     expect(createCompany).not.toHaveBeenCalled()
-    expect(screen.getByText(/Step 5 of 8/)).toBeInTheDocument()
+    expect(screen.getByText(/Step 4 of 7/)).toBeInTheDocument()
     expect(loadWizardProgress('u1')?.step).toBe(4)
   })
 
@@ -199,7 +222,11 @@ describe('GettingStartedWizard', () => {
       { name: 'backup-1.zip', size_bytes: 2048, created_at: '' },
     ])
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(<GettingStartedWizard userId="u1" onClose={onClose} />)
+    render(
+      <GettingStartedWizard userId="u1" onClose={onClose}
+        onboarding={{ status: 'pending', should_show: true, path: 'returning_choice', step: 0, used_before: null }} />,
+    )
+    expect(screen.getByRole('heading', { name: 'Have you used the program before?' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: /Yes, I have used it before/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText(/Step 2 of 2/)).toBeInTheDocument()

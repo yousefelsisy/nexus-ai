@@ -3,6 +3,40 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.1] - 2026-12-28
+
+Desktop and tablet fix round from a page-by-page audit: owner
+permissions, truthful Local Network state, language-menu placement,
+device-aware layouts, and one shared office state for 2D and 3D.
+README screenshots refreshed with clean English-default captures.
+
+### Fixed
+- Sidebar: the "virtual companies" tagline is gone, the logo and
+  project name are exactly centered, the logout icon is centered in
+  its button, and the sidebar bottom aligns in both LTR and RTL.
+- An existing company opens straight after login on any device;
+  company pages no longer stay locked until a new company is made.
+- Local Network stopping is fast and truthful: after stopping and
+  refreshing, the page correctly reports the server as stopped.
+- The language menu opens directly under its button everywhere,
+  including tablet; login language/theme buttons sit in the empty
+  space opposite the form instead of sticking to it.
+- The app detects device dimensions and orientation and adapts;
+  on tablet portrait the sidebar shows names as well as icons.
+- Onboarding runs once per account: later accounts are not treated
+  as first-time users or assumed to want a backup restore.
+- Office edits are one shared state: decor, desks, positions and
+  room size changed in 2D appear in 3D and vice versa.
+- Page-by-page audit fixes for dead buttons, cramped text and older
+  UI errors across desktop, tablet and phone.
+
+### Changed
+- Companies can be permanently deleted (with confirmation) as well
+  as archived/restored; owners have full control of their company
+  and admins can manage and delete.
+- Admin page uses its space with wide cards and generous spacing.
+- UI strings grew to 1,187 across 57 languages.
+
 ## [0.11.0] - 2026-12-27
 
 Fix round from a full page-by-page review on desktop, tablet and

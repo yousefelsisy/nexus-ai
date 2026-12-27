@@ -116,3 +116,33 @@ export function shouldAutoOpenWizard(userId?: string | null): boolean {
   const progress = loadWizardProgress(userId)
   return progress === null || progress.status === 'in-progress'
 }
+
+/**
+ * Account-aware first-ever check. Local progress alone is not proof
+ * of a first run: a new device/browser, a restored backup, or a
+ * second account on a shared device has no local progress yet the
+ * account may already have companies. Such an account is NOT new —
+ * never greet it with the used-before/backup question or ask it to
+ * recreate a company; mark onboarding done for the account instead.
+ * The one resume case kept: an unfinished wizard whose own created
+ * company is in the list (setup genuinely interrupted mid-flow).
+ */
+export function shouldAutoOpenWizardForAccount(
+  userId: string | null | undefined,
+  companies: { id: string; status: string }[],
+): boolean {
+  const progress = loadWizardProgress(userId)
+  if (progress && progress.status !== 'in-progress') return false
+  if (companies.length > 0) {
+    const resumingOwnSetup =
+      progress !== null &&
+      progress.companyId !== null &&
+      companies.some((c) => c.id === progress.companyId)
+    if (resumingOwnSetup) return true
+    // Existing data = returning account, whatever local storage says.
+    const base = progress ?? defaultWizardProgress()
+    saveWizardProgress({ ...base, status: 'completed' }, userId)
+    return false
+  }
+  return progress === null || progress.status === 'in-progress'
+}

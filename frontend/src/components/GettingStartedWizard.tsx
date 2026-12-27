@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { LANGUAGES, getDirection, getLocale, setLocale, t } from '../i18n'
 import { createCompany } from '../api/companies'
+import { updateOnboarding, type OnboardingPublic } from '../api/auth'
 import { createProvider } from '../api/providers'
 import { createEmployee } from '../api/employees'
 import { getLanStatus, startLan, stopLan } from '../api/lan'
 import { exportBackup, importBackup, listLocalBackups, restoreLocalBackup, type LocalBackup } from '../api/updates'
 import { applyTheme as applyAppTheme, storedTheme } from '../shared/theme'
 import { friendlyError } from '../shared/errors'
+import { writeSelectedCompany } from '../shared/selectedCompany'
 import {
   WIZARD_STEP_COUNT,
   WizardProgress,
@@ -19,6 +21,13 @@ import {
 interface GettingStartedWizardProps {
   /** Account the progress belongs to (per-user storage key). */
   userId?: string | null
+  /**
+   * Server onboarding state. The used-before/restore branch exists
+   * ONLY on path="returning_choice" (first-ever account, still
+   * pending); path="new" (every later account) and manual reopens
+   * go straight to guided setup. Absent = guided, never returning.
+   */
+  onboarding?: OnboardingPublic | null
   /** Jump straight to a step (deep link / reopen); progress is kept. */
   initialStep?: number
   onClose: (result: 'completed' | 'skipped', companyId: string | null) => void
@@ -47,16 +56,25 @@ const RETURNING_STEP_LABELS = [
  * company, optional provider, CEO, local network, one backup file).
  * Progress persists locally and every step uses the main UI APIs.
  */
-export function GettingStartedWizard({ userId, initialStep, onClose }: GettingStartedWizardProps) {
+export function GettingStartedWizard({ userId, onboarding, initialStep, onClose }: GettingStartedWizardProps) {
+  const allowReturning = onboarding?.path === 'returning_choice' && onboarding.should_show
   const [progress, setProgress] = useState<WizardProgress>(() => {
     const saved = loadWizardProgress(userId) ?? defaultWizardProgress(getLocale(), storedTheme())
+    // Server step resumes across devices; local progress keeps the
+    // form fields. Never resurrect the returning branch from local
+    // state when the server path is not returning_choice.
+    const usedBefore = allowReturning ? saved.usedBefore : false
     return {
       ...saved,
+      usedBefore,
       status: 'in-progress',
       step: (() => {
-        const wanted = initialStep !== undefined ? initialStep : saved.step
-        const max = saved.usedBefore === true ? 1 : WIZARD_STEP_COUNT - 1
-        return Math.min(max, Math.max(0, wanted))
+        const wanted = initialStep !== undefined
+          ? initialStep
+          : Math.max(saved.step, onboarding?.step ?? 0)
+        const max = usedBefore === true ? 1 : WIZARD_STEP_COUNT - 1
+        const min = allowReturning ? 0 : 1
+        return Math.min(max, Math.max(min, wanted))
       })(),
       language: saved.language || getLocale(),
       theme: storedTheme(),
@@ -74,15 +92,36 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
   const lanTouchedRef = useRef(false)
 
   const step = progress.step
-  const returning = progress.usedBefore === true
-  const stepLabels = returning ? RETURNING_STEP_LABELS : GUIDED_STEP_LABELS
+  const returning = allowReturning && progress.usedBefore === true
+  // Guided path without the used-before question renumbers from the
+  // language step (internal step indexes stay backend-stable 1..7).
+  const stepOffset = allowReturning ? 0 : 1
+  const stepLabels = returning
+    ? RETURNING_STEP_LABELS
+    : GUIDED_STEP_LABELS.slice(stepOffset)
   const totalSteps = stepLabels.length
-  const isLast = step === totalSteps - 1
+  const displayStep = step - stepOffset
+  const isLast = returning ? step === 1 : step === WIZARD_STEP_COUNT - 1
 
   // Persist every change so closing/reloading mid-wizard resumes here.
   useEffect(() => {
     if (!finishedRef.current) saveWizardProgress(progress, userId)
   }, [progress, userId])
+
+  // Server is the cross-device truth for step/used_before; local
+  // storage only keeps form fields. Fire-and-forget: a failed PATCH
+  // must not block setup (next step/close retries the state).
+  const serverSyncRef = useRef('')
+  useEffect(() => {
+    if (finishedRef.current || !onboarding?.should_show) return
+    const key = `${progress.step}:${String(progress.usedBefore)}`
+    if (serverSyncRef.current === key) return
+    serverSyncRef.current = key
+    updateOnboarding({
+      step: progress.step,
+      ...(progress.usedBefore !== null ? { used_before: progress.usedBefore } : {}),
+    }).catch(() => { /* retried on next change/close */ })
+  }, [progress.step, progress.usedBefore, onboarding?.should_show])
 
   useEffect(() => {
     headingRef.current?.focus()
@@ -126,11 +165,23 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     setProgress((p) => ({ ...p, ...values }))
 
   const goTo = (next: number) =>
-    patch({ step: Math.min(totalSteps - 1, Math.max(0, next)) })
+    patch({
+      step: Math.min(
+        returning ? 1 : WIZARD_STEP_COUNT - 1,
+        Math.max(stepOffset, next),
+      ),
+    })
 
   const close = (result: 'completed' | 'skipped') => {
     finishedRef.current = true
     saveWizardProgress({ ...progress, status: result }, userId)
+    // Terminal on the server too, so no device auto-opens it again.
+    // Manual reopens of a finished account stay terminal server-side.
+    updateOnboarding({
+      status: result,
+      step: progress.step,
+      ...(progress.usedBefore !== null ? { used_before: progress.usedBefore } : {}),
+    }).catch(() => { /* local state still closes it here */ })
     onClose(result, progress.companyId)
   }
 
@@ -191,11 +242,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
           progress.companyDescription.trim(),
         )
         patch({ companyId: company.id, step: 4 })
-        try {
-          localStorage.setItem('selectedCompany', JSON.stringify(company.id))
-        } catch {
-          /* storage unavailable */
-        }
+        writeSelectedCompany(userId, company.id)
         return
       }
       if (step === 4 && !progress.providerId) {
@@ -358,25 +405,25 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             role="progressbar"
             aria-valuemin={1}
             aria-valuemax={totalSteps}
-            aria-valuenow={step + 1}
-            aria-label={t("الخطوة {0} من {1}", { 0: step + 1, 1: totalSteps })}
+            aria-valuenow={displayStep + 1}
+            aria-label={t("الخطوة {0} من {1}", { 0: displayStep + 1, 1: totalSteps })}
           >
-            <span style={{ width: `${((step + 1) / totalSteps) * 100}%` }} />
+            <span style={{ width: `${((displayStep + 1) / totalSteps) * 100}%` }} />
           </div>
           <p className="wizard-step-count">
-            {t("الخطوة {0} من {1}", { 0: step + 1, 1: totalSteps })}
+            {t("الخطوة {0} من {1}", { 0: displayStep + 1, 1: totalSteps })}
             {' · '}
-            {t(stepLabels[step].label)}
+            {t(stepLabels[displayStep].label)}
           </p>
           <ol className="wizard-steps">
             {stepLabels.map((item, index) => (
               <li key={item.label}>
                 <button
                   type="button"
-                  className={`wizard-step-chip ${index === step ? 'active' : ''} ${index < step ? 'done' : ''}`}
-                  onClick={() => goTo(index)}
+                  className={`wizard-step-chip ${index === displayStep ? 'active' : ''} ${index < displayStep ? 'done' : ''}`}
+                  onClick={() => goTo(index + stepOffset)}
                   disabled={busy}
-                  aria-current={index === step ? 'step' : undefined}
+                  aria-current={index === displayStep ? 'step' : undefined}
                 >
                   {index + 1}. {t(item.label)}
                 </button>
@@ -386,7 +433,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
         </div>
 
         <div className="wizard-body">
-          {step === 0 && (
+          {allowReturning && step === 0 && (
             <div className="form">
               <h3>{t("هل استخدمت البرنامج من قبل؟")}</h3>
               <p className="wizard-hint">
@@ -419,7 +466,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 1 && progress.usedBefore === true && (
+          {step === 1 && returning && (
             <div className="form">
               <h3>{t("كيف تريد المتابعة؟")}</h3>
               <div className="wizard-choice-row">
@@ -728,7 +775,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             {t("تخطي الإعداد")}
           </button>
           <div className="wizard-footer-actions">
-            {step > 0 && (
+            {displayStep > 0 && (
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -738,7 +785,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
                 {t("السابق")}
               </button>
             )}
-            {!isLast && step > 0 && !returning && (
+            {!isLast && step >= 1 && !returning && (
               <button
                 type="button"
                 className="btn btn-ghost"

@@ -344,7 +344,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   <span className="status-badge" style={{
                     backgroundColor: columnKey === 'planned' ? '#96600a' :
                                    columnKey === 'in_progress' ? '#0e7490' : '#146c43',
-                    fontSize: '0.7rem',
+                    fontSize: '0.82rem',
                     padding: '2px 8px',
                   }}>{column.cards.length}</span>
                 </h4>
@@ -352,7 +352,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   <button
                     className="btn btn-primary"
                     onClick={() => { setAddCardColumn(columnKey); setShowAddCard(true); }}
-                    style={{ fontSize: '0.75rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}
+                    style={{ fontSize: '0.82rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}
                   >
                     {t("+ بطاقة")}
                   </button>
@@ -387,12 +387,12 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                     }}>
                       <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
                       {card.body && (
-                        <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.75rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                        <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
                           {card.body}
                         </p>
                       )}
                       {card.task_id && (
-                        <span className="status-badge status-warning" style={{ fontSize: '0.65rem' }}>{t("مهمة حقيقية")}</span>
+                        <span className="status-badge status-warning" style={{ fontSize: '0.82rem' }}>{t("مهمة حقيقية")}</span>
                       )}
                       <div style={{
                         display: 'flex',
@@ -401,7 +401,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                         marginTop: 'var(--spacing-sm)',
                         paddingTop: 'var(--spacing-sm)',
                         borderTop: '1px solid var(--color-border)',
-                        fontSize: '0.7rem',
+                        fontSize: '0.82rem',
                         color: 'var(--color-text-secondary)',
                       }}>
                         {card.employee_id && <span>{employees.find(e => e.id === card.employee_id)?.name || t("الموظف")}</span>}
@@ -411,7 +411,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                               key={col}
                               className="btn btn-secondary"
                               onClick={() => handleMoveCard(card, col)}
-                              style={{ fontSize: '0.65rem', padding: '2px 8px' }}
+                              style={{ fontSize: '0.82rem', padding: '2px 8px' }}
                             >
                               → {getColumnTitle(col)}
                             </button>
@@ -420,7 +420,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                             <button
                               className="btn btn-danger"
                               onClick={() => handleDeleteCard(card)}
-                              style={{ fontSize: '0.65rem', padding: '2px 8px' }}
+                              style={{ fontSize: '0.82rem', padding: '2px 8px' }}
                             >
                               {t("حذف")}
                             </button>
@@ -466,7 +466,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
             </select>
           </label>
           {selectedEmployeeId && (
-            <button className="btn btn-secondary" onClick={() => setSelectedEmployeeId(null)} style={{ fontSize: '0.75rem' }}>
+            <button className="btn btn-secondary" onClick={() => setSelectedEmployeeId(null)} style={{ fontSize: '0.82rem' }}>
               {t("مسح التصفية")}
             </button>
           )}
@@ -477,7 +477,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
             <div key={colName} style={{ flex: '1 1 300px', minWidth: '280px' }}>
               <h4 style={{ marginBottom: 'var(--spacing-sm)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                 {colName}
-                <span className="status-badge" style={{ fontSize: '0.7rem' }}>{cards.length}</span>
+                <span className="status-badge" style={{ fontSize: '0.82rem' }}>{cards.length}</span>
               </h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
                 {cards.map((card, index) => (
@@ -491,11 +491,11 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   }}>
                     <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
                     {card.body && (
-                      <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.75rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                      <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
                         {card.body}
                       </p>
                     )}
-                    <div style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                       {card.memory_id ? t("الذاكرة") : t("بطاقة يدوية")}
                     </div>
                   </div>
@@ -584,7 +584,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                     <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{hr.title}</h4>
                     <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("الدور:")}{hr.role_needed}</p>
                   </div>
-                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[hr.status] || '#64748b', fontSize: '0.75rem' }}>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[hr.status] || '#64748b', fontSize: '0.82rem' }}>
                     {STATUS_LABELS[hr.status] || hr.status}
                   </span>
                 </div>
@@ -598,16 +598,16 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                 )}
                 <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
                   {hr.status === 'open' && canManage(myRole) && (
-                    <button className="btn btn-primary" onClick={() => handlePropose(hr.id)} style={{ fontSize: '0.75rem' }}>{t("إنشاء مقترح")}</button>
+                    <button className="btn btn-primary" onClick={() => handlePropose(hr.id)} style={{ fontSize: '0.82rem' }}>{t("إنشاء مقترح")}</button>
                   )}
                   {hr.status === 'proposed' && canApprove(myRole) && (
                     <>
-                      <button className="btn btn-success" onClick={() => handleApprove(hr.id)} style={{ fontSize: '0.75rem' }}>{t("موافقة وتعيين")}</button>
-                      <button className="btn btn-danger" onClick={() => handleReject(hr.id)} style={{ fontSize: '0.75rem' }}>{t("رفض")}</button>
+                      <button className="btn btn-success" onClick={() => handleApprove(hr.id)} style={{ fontSize: '0.82rem' }}>{t("موافقة وتعيين")}</button>
+                      <button className="btn btn-danger" onClick={() => handleReject(hr.id)} style={{ fontSize: '0.82rem' }}>{t("رفض")}</button>
                     </>
                   )}
                   {hr.status === 'hired' && (
-                    <span className="status-badge status-completed" style={{ fontSize: '0.75rem' }}>{t("تم التعيين:")} {employees.find(e => e.id === hr.approved_employee_id)?.name || hr.proposed_name || ''}</span>
+                    <span className="status-badge status-completed" style={{ fontSize: '0.82rem' }}>{t("تم التعيين:")} {employees.find(e => e.id === hr.approved_employee_id)?.name || hr.proposed_name || ''}</span>
                   )}
                 </div>
               </div>
@@ -655,29 +655,29 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                     <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{t("إجراء:")}{prop.action}</h4>
                     <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("من موظف:")} {employees.find(e => e.id === prop.from_employee_id)?.name || t("الموظف")}</p>
                   </div>
-                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[prop.status] || '#64748b', fontSize: '0.75rem' }}>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[prop.status] || '#64748b', fontSize: '0.82rem' }}>
                     {STATUS_LABELS[prop.status] || prop.status}
                   </span>
                 </div>
                 <details style={{ marginBottom: 'var(--spacing-sm)' }}>
                   <summary style={{ cursor: 'pointer', color: 'var(--color-primary)', fontSize: '0.875rem' }}>{t("عرض البيانات")}</summary>
-                  <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.7rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
+                  <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.82rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
                     {prop.payload}
                   </pre>
                 </details>
                 {prop.history && prop.history !== '[]' && (
                   <details>
                     <summary style={{ cursor: 'pointer', color: 'var(--color-primary)', fontSize: '0.875rem' }}>{t("سلسلة الموافقة")}</summary>
-                    <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.7rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
+                    <pre style={{ marginTop: 'var(--spacing-sm)', fontSize: '0.82rem', backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', overflowX: 'auto' }}>
                       {prop.history}
                     </pre>
                   </details>
                 )}
                 {prop.status === 'pending' && (
                   <div style={{ display: 'flex', gap: 'var(--spacing-sm)' }}>
-                    <button className="btn btn-success" onClick={() => handleDecideProposal(prop.id, 'approve')} style={{ fontSize: '0.75rem' }}>{t("موافقة")}</button>
-                    <button className="btn btn-danger" onClick={() => handleDecideProposal(prop.id, 'reject')} style={{ fontSize: '0.75rem' }}>{t("رفض")}</button>
-                    <button className="btn btn-secondary" onClick={() => handleDecideProposal(prop.id, 'forward')} style={{ fontSize: '0.75rem' }}>{t("تحويل")}</button>
+                    <button className="btn btn-success" onClick={() => handleDecideProposal(prop.id, 'approve')} style={{ fontSize: '0.82rem' }}>{t("موافقة")}</button>
+                    <button className="btn btn-danger" onClick={() => handleDecideProposal(prop.id, 'reject')} style={{ fontSize: '0.82rem' }}>{t("رفض")}</button>
+                    <button className="btn btn-secondary" onClick={() => handleDecideProposal(prop.id, 'forward')} style={{ fontSize: '0.82rem' }}>{t("تحويل")}</button>
                   </div>
                 )}
               </div>
@@ -701,7 +701,8 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
       {/* Tab Navigation */}
       <div className="board-tabs" style={{
         display: 'flex',
-        gap: 'var(--spacing-xs)',
+        flexWrap: 'wrap',
+        gap: 'var(--spacing-sm)',
         marginBottom: 'var(--spacing-lg)',
         borderBottom: '2px solid var(--color-border)',
         paddingBottom: 'var(--spacing-sm)',

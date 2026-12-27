@@ -283,7 +283,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                         <div>
                           <strong>{member.name || member.email.split('@')[0]}</strong>
                           <br />
-                          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                          <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                             {member.email}
                           </span>
                         </div>
@@ -324,18 +324,18 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                             <button
                               className="btn btn-danger"
                               onClick={() => setRemoveConfirm({ userId: member.user_id, name: member.name || member.email })}
-                              style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.75rem' }}
+                              style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                             >
                               {t("إزالة")}
                             </button>
                           )}
                           {isSelf && member.role === 'owner' && (
-                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', paddingTop: 'var(--spacing-xs)' }}>
+                            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', paddingTop: 'var(--spacing-xs)' }}>
                               {t("(لا يمكن الإزالة)")}
                             </span>
                           )}
                           {canManage && isSelf && (
-                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', paddingTop: 'var(--spacing-xs)' }}>
+                            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', paddingTop: 'var(--spacing-xs)' }}>
                               {t("(لا يمكن تغيير دورك)")}
                             </span>
                           )}
@@ -442,7 +442,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                 {copied ? t("✓ تم النسخ") : t("نسخ الكود")}
               </button>
             </div>
-            <p style={{ fontSize: '0.75rem', color: 'var(--color-warning)', marginTop: 'var(--spacing-xs)' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--color-warning)', marginTop: 'var(--spacing-xs)' }}>
               {t("هذا الكود يظهر مرة واحدة فقط. احفظه في مكان آمن.")}
             </p>
             <button className="btn btn-secondary" onClick={() => setNewInviteCode(null)} style={{ marginTop: 'var(--spacing-sm)' }}>
@@ -476,16 +476,16 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                     <strong>{ROLE_LABELS[invite.role] ? t(ROLE_LABELS[invite.role]) : invite.role}</strong>
-                    <span className={`status-badge ${invite.revoked ? 'status-error' : 'status-completed'}`} style={{ fontSize: '0.7rem' }}>
+                    <span className={`status-badge ${invite.revoked ? 'status-error' : 'status-completed'}`} style={{ fontSize: '0.82rem' }}>
                       {invite.revoked ? t("ملغاة") : t("نشطة")}
                     </span>
                     {invite.use_count > 0 && (
-                      <span className="status-badge status-warning" style={{ fontSize: '0.7rem' }}>
+                      <span className="status-badge status-warning" style={{ fontSize: '0.82rem' }}>
                         {t("مستخدمة")}{invite.use_count}/{invite.max_uses}
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
                     {t("تنتهي:")} {formatDateTime(invite.expires_at)}
                     {invite.revoked && <span style={{ marginInlineStart: 'var(--spacing-sm)' }}>{t("| ملغاة")}</span>}
                   </div>
@@ -494,7 +494,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                   <button
                     className="btn btn-danger"
                     onClick={() => handleRevokeInvite(invite.id)}
-                    style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.75rem' }}
+                    style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                   >
                     {t("إلغاء")}
                   </button>
@@ -571,7 +571,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                   {events.map((event) => (
                     <tr key={event.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: 'var(--spacing-sm)' }}>
-                        <span className="status-badge status-warning" style={{ fontSize: '0.7rem' }}>
+                        <span className="status-badge status-warning" style={{ fontSize: '0.82rem' }}>
                           {EVENT_TYPE_LABELS[event.event_type] ? t(EVENT_TYPE_LABELS[event.event_type]) : event.event_type}
                         </span>
                       </td>

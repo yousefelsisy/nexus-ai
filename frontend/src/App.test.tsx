@@ -201,4 +201,103 @@ describe('Companies List', () => {
       expect(document.querySelector('.page-transition')).toBeTruthy()
     })
   })
+
+  it('existing company is selected/unlocked on login, no onboarding, no Virtual Companies tagline', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    // No wizard progress at all (new device): the account already
+    // has a company, so onboarding must not appear and the company
+    // must be selected without recreating anything.
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-9', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-9',
+          default_company: { id: 'company-9', name: 'Existing Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{
+          id: 'company-9', name: 'Existing Co', description: null,
+          status: 'active', created_at: '', updated_at: '', my_role: 'owner',
+        }]) }
+      }
+      if (/\/(projects|tasks|employees)(\?|$)/.test(String(url))) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Existing Co').length).toBeGreaterThan(0)
+    })
+    // Company-only nav unlocked.
+    const tasks = screen.getByRole('button', { name: /المهام/ })
+    expect(tasks).not.toBeDisabled()
+    // Brand: name only, tagline gone entirely.
+    expect(screen.getByRole('heading', { name: 'NEXUS AI' })).toBeInTheDocument()
+    expect(screen.queryByText('شركات افتراضية')).toBeNull()
+    expect(screen.queryByText(/Virtual Companies/i)).toBeNull()
+    // No onboarding for a returning account.
+    expect(screen.queryByText('مرحبًا بك في NEXUS AI')).toBeNull()
+    // Selection persisted per account.
+    expect(localStorageStore['selectedCompany:user-9']).toBe('"company-9"')
+    // Logout control present in the sidebar footer.
+    expect(screen.getByRole('button', { name: 'تسجيل الخروج' })).toBeInTheDocument()
+  })
+
+  it('default_company unlocks immediately even when the company list fails', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-10', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-10',
+          default_company: { id: 'company-10', name: 'Default Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: false, status: 500, json: async () => ({ detail: 'boom' }) }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    render(<App />)
+    await waitFor(() => {
+      expect(screen.getAllByText('Default Co').length).toBeGreaterThan(0)
+    })
+    expect(screen.getByRole('button', { name: /المهام/ })).not.toBeDisabled()
+    expect(screen.queryByText('مرحبًا بك في NEXUS AI')).toBeNull()
+  })
+
+  it('wizard auto-opens iff onboarding.should_show (path=new: no used-before)', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-11', email: 'new@example.com', is_active: false,
+          is_admin: false, created_at: '', updated_at: '',
+          default_company_id: null, default_company: null,
+          company_count: 0, has_company: false,
+          onboarding: { status: 'pending', should_show: true, path: 'new', step: 0, used_before: false },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ status: 'in_progress', should_show: true, path: 'new' }) }
+    })
+    render(<App />)
+    await waitFor(() => {
+      expect(screen.getByText('مرحبًا بك في NEXUS AI')).toBeInTheDocument()
+    })
+    // Later account: guided setup only, never the returning question.
+    expect(screen.queryByText('هل استخدمت البرنامج من قبل؟')).toBeNull()
+  })
 })

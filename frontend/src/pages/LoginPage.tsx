@@ -4,17 +4,23 @@ import { RegisterForm } from '../components/RegisterForm'
 import { t, getLocale, getDirection } from '../i18n'
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher'
 import { ThemeToggle } from '../components/ThemeToggle'
+import { useViewportProfile } from '../shared/viewport'
+
+import type { AuthResponse } from '../api/auth'
 
 interface LoginPageProps {
-  onLogin: () => void
+  onLogin: (data?: AuthResponse) => void
 }
 
 export function LoginPage({ onLogin }: LoginPageProps) {
   const [showRegister, setShowRegister] = useState(false)
+  const viewportProfile = useViewportProfile()
 
   return (
-    <div className="page page-center" lang={getLocale()} dir={getDirection()}>
-      <div className="login-panel-tools"><ThemeToggle /><LanguageSwitcher /></div>
+    <div className="page page-center" data-viewport={viewportProfile} lang={getLocale()} dir={getDirection()}>
+      {/* Opposite empty-side top corner from the form (inline-start:
+          brand side), never stuck to the form card. */}
+      <div className="login-panel-tools"><LanguageSwitcher /><ThemeToggle /></div>
       <div className="login-layout">
         <div className="login-brand">
           <div className="brand-mark" aria-hidden="true">N</div>
@@ -57,7 +63,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
             <div key={showRegister ? 'register' : 'login'} className="auth-switch">
             {!showRegister ? (
               <>
-                <LoginForm onLoginSuccess={() => onLogin()} />
+                <LoginForm onLoginSuccess={(data) => onLogin(data)} />
                 <div className="page-footer">
                   <span>{t("ليس لديك حساب؟")} </span>
                   <button type="button" className="link-button" onClick={() => setShowRegister(true)}>
@@ -67,7 +73,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
               </>
             ) : (
               <>
-                <RegisterForm onRegisterSuccess={() => onLogin()} />
+                <RegisterForm onRegisterSuccess={(data) => onLogin(data)} />
                 <div className="page-footer">
                   <span>{t("لديك حساب بالفعل؟")} </span>
                   <button type="button" className="link-button" onClick={() => setShowRegister(false)}>

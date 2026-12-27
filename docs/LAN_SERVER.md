@@ -25,7 +25,9 @@ again on the same port is idempotent.
 
 ## Status object
 
-`running`/`enabled`, `host` (`0.0.0.0` while running), `port`,
+`state` (`stopped|starting|running|stopping`), `starting`/`stopping`,
+`state_version` (monotonic; clients drop stale status responses with a
+lower version), `running`/`enabled`, `host` (`0.0.0.0` while running), `port`,
 `saved_enabled`/`saved_port`, `settings_saved`, `started_at`,
 `last_error`, `env_lan_mode`, `lan_ips` (detected private IPv4s),
 `addresses` (`[{ip, url, qr_svg}]`, only while running — the QR encodes
@@ -33,6 +35,14 @@ the plain `http://IP:PORT` URL for a phone camera), `urls`,
 `http_warning`, `warnings[]`, and `firewall_guidance`
 (`{windows, linux, macos, troubleshooting}` strings to show verbatim;
 the backend never opens firewall ports itself).
+
+Stop is prompt and truthful: the state flips to `stopping` and
+`enabled=false` is persisted before the listener closes, so no
+status/refresh from that moment reports `running`/`enabled`/
+`saved_enabled` true; graceful shutdown is capped at 1s so SSE
+streams and keep-alive phones cannot stall it. Start/stop are
+idempotent; a start issued while stopping waits for the stop, then
+starts.
 
 Settings persist as `{"enabled": bool, "port": int}` in
 `~/.nexus-ai/lan.json` (desktop: inside its data dir via

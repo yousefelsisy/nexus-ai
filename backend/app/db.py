@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -71,7 +71,10 @@ def sync_missing_columns(sync_conn) -> list:
     added = []
     insp = inspect(sync_conn)
     existing_tables = set(insp.get_table_names())
-    for table in Base.metadata.sorted_tables:
+    # tables.values(), not sorted_tables: FK cycles in the schema
+    # (task<->approval) make sorted_tables warn; column sync does
+    # not care about table order.
+    for table in Base.metadata.tables.values():
         if table.name not in existing_tables:
             continue
         existing_cols = {c["name"] for c in insp.get_columns(table.name)}
@@ -100,6 +103,21 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Per-account Getting Started state (app/account_state.py).
+    # NULL status = account predates this feature (or was restored
+    # from an old backup): treated as already onboarded, never
+    # re-shown the wizard. Registration explicitly stamps
+    # "pending" + a path: "returning_choice" only for the very
+    # first account on the install (it may be a reinstall/restore),
+    # "new" for every later account (guided setup, no restore
+    # branch). Old databases gain the columns via
+    # sync_missing_columns at startup (and alembic 20261227_0017);
+    # existing rows stay NULL, which is exactly the legacy signal.
+    onboarding_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    onboarding_path: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    onboarding_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    onboarding_used_before: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

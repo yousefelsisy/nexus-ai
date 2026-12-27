@@ -57,9 +57,9 @@ function createSampleSceneState(): SceneState {
   ]
 
   const avatars: SceneAvatar[] = [
-    { employeeId: 'emp-1', name: 'Alice', title: 'Engineer', status: 'working', statusText: 'Coding', modelName: 'claude-3.5-sonnet', currentTaskTitle: 'Feature X', x: 8, z: 8.5, color: '#22c55e' },
-    { employeeId: 'emp-2', name: 'Bob', title: 'Designer', status: 'waiting_approval', statusText: 'Review needed', modelName: undefined, currentTaskTitle: 'Design Y', x: 12, z: 8.5, color: '#f59e0b' },
-    { employeeId: 'emp-3', name: 'Charlie', title: 'Manager', status: 'blocked', statusText: 'Blocked', modelName: 'gpt-4', currentTaskTitle: 'Planning', x: 40, z: 8.5, color: '#ef4444' },
+    { employeeId: 'emp-1', deskId: 'desk-1', name: 'Alice', title: 'Engineer', status: 'working', statusText: 'Coding', modelName: 'claude-3.5-sonnet', currentTaskTitle: 'Feature X', x: 8, z: 8.5, color: '#22c55e' },
+    { employeeId: 'emp-2', deskId: 'desk-2', name: 'Bob', title: 'Designer', status: 'waiting_approval', statusText: 'Review needed', modelName: undefined, currentTaskTitle: 'Design Y', x: 12, z: 8.5, color: '#f59e0b' },
+    { employeeId: 'emp-3', deskId: 'desk-4', name: 'Charlie', title: 'Manager', status: 'blocked', statusText: 'Blocked', modelName: 'gpt-4', currentTaskTitle: 'Planning', x: 40, z: 8.5, color: '#ef4444' },
   ]
 
   return { rooms, zones, desks, avatars }
@@ -409,5 +409,25 @@ describe('desk chairs (3D)', () => {
       expect(meshes).toBeGreaterThanOrEqual(12)
     }
     result.dispose()
+  })
+})
+
+describe('office item identity tags (3D picking/dragging)', () => {
+  it('tags room/zone/desk/decor/wall/door groups and avatar deskId', () => {
+    const state = createSampleSceneState()
+    state.decor = [{ id: 'sofa-1', kind: 'sofa', centerX: 4, centerZ: 4, width: 2.1, depth: 0.84 }]
+    state.walls = [{ id: 'wall-1', centerX: 6, centerZ: 4, width: 0.42, depth: 2.52 }]
+    state.doors = [{ id: 'door-1', centerX: 6, centerZ: 7, width: 0.42, depth: 0.84 }]
+    const { group, avatarMeshes } = buildOfficeScene(state, 'medium')
+    const tags = group.children
+      .map((c) => c.userData.officeItem)
+      .filter(Boolean)
+    expect(tags).toContainEqual({ type: 'room', id: 'room-1' })
+    expect(tags).toContainEqual({ type: 'zone', id: 'zone-1' })
+    expect(tags).toContainEqual({ type: 'desk', id: 'desk-1' })
+    expect(tags).toContainEqual({ type: 'decor', id: 'sofa-1' })
+    expect(tags).toContainEqual({ type: 'wall', id: 'wall-1' })
+    expect(tags).toContainEqual({ type: 'door', id: 'door-1' })
+    expect(avatarMeshes.get('emp-1')?.userData.deskId).toBe('desk-1')
   })
 })

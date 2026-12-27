@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
-import { register } from '../api/auth'
+import { register, type AuthResponse } from '../api/auth'
 import { RememberMeField } from './RememberMeField'
 import { t } from '../i18n'
 
 interface RegisterFormProps {
-  onRegisterSuccess: () => void
+  onRegisterSuccess: (data: AuthResponse) => void
 }
 
 export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
@@ -31,8 +31,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
     setLoading(true)
 
     try {
-      await register(email, password, rememberMe)
-      onRegisterSuccess()
+      onRegisterSuccess(await register(email, password, rememberMe))
     } catch (err) {
       setError(friendlyError(err, t("فشل التسجيل")))
     } finally {

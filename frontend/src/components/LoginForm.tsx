@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
-import { login } from '../api/auth'
+import { login, type AuthResponse } from '../api/auth'
 import { RememberMeField } from './RememberMeField'
 import { t } from '../i18n'
 
 interface LoginFormProps {
-  onLoginSuccess: () => void
+  onLoginSuccess: (data: AuthResponse) => void
 }
 
 export function LoginForm({ onLoginSuccess }: LoginFormProps) {
@@ -22,8 +22,7 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
     setLoading(true)
 
     try {
-      await login(email, password, rememberMe)
-      onLoginSuccess()
+      onLoginSuccess(await login(email, password, rememberMe))
     } catch (err) {
       setError(friendlyError(err, t("فشل تسجيل الدخول")))
     } finally {

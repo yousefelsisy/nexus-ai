@@ -38,6 +38,32 @@ class UserInDB(User):
     pass
 
 
+class OnboardingPublic(BaseModel):
+    """Per-account Getting Started state (see app/account_state.py).
+
+    ``should_show`` is the only auto-open signal the UI needs: true
+    exactly once per account (pending / in-progress), never for an
+    existing account that finished, skipped, or predates the
+    feature. ``path`` is "returning_choice" only for the first-ever
+    account on the install (continue/restore may be offered);
+    every later new account is "new" (guided setup only, never
+    treated as returning). ``done`` once skipped/completed/legacy.
+    """
+
+    status: str  # pending | in_progress | skipped | completed
+    should_show: bool
+    path: str  # new | returning_choice | done
+    step: int | None = None
+    used_before: bool | None = None
+    completed_at: datetime | None = None
+
+
+class DefaultCompanyPublic(BaseModel):
+    id: str
+    name: str
+    my_role: str  # owner | admin | member | viewer
+
+
 class UserPublic(BaseModel):
     id: str
     email: str
@@ -45,6 +71,18 @@ class UserPublic(BaseModel):
     is_admin: bool
     created_at: datetime
     updated_at: datetime
+    # Company-selection contract: an account that already has a
+    # company can unlock every company page immediately on login
+    # from this payload alone, without waiting for GET /companies
+    # or depending on a device-local stored selection. The default
+    # is the oldest non-archived owned company, else the oldest
+    # non-archived membership company; null when the account has
+    # no (non-archived) company yet.
+    default_company_id: str | None = None
+    default_company: DefaultCompanyPublic | None = None
+    company_count: int = 0
+    has_company: bool = False
+    onboarding: OnboardingPublic | None = None
 
     class Config:
         from_attributes = True

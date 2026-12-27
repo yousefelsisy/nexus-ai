@@ -1,4 +1,6 @@
-import { officeSizeOf, OFFICE_MAX_WIDTH, OFFICE_MAX_DEPTH, type OfficeLayoutData, type RoomItem, type DeskItem, type ZoneItem, type DecorItem, type DecorKind, type PresenceItem, type WallItem, type DoorItem } from '../api/office'
+import { officeSizeOf, syncMainRoom, OFFICE_MAX_WIDTH, OFFICE_MAX_DEPTH, type OfficeLayoutData, type RoomItem, type DeskItem, type ZoneItem, type DecorItem, type DecorKind, type PresenceItem, type WallItem, type DoorItem } from '../api/office'
+
+export { syncMainRoom, mainRoomOf, isMainRoom, MAIN_ROOM_ID } from '../api/office'
 
 export const GRID_SIZE = 20
 export const DESK_MIN_W = 3
@@ -238,13 +240,7 @@ export function growOfficeToFit(layout: OfficeLayoutData, rect: { x: number; y: 
   const width = Math.min(OFFICE_MAX_WIDTH, Math.max(size.width, rect.x + rect.w))
   const depth = Math.min(OFFICE_MAX_DEPTH, Math.max(size.depth, rect.y + rect.h))
   if (width === size.width && depth === size.depth) return layout
-  return {
-    ...layout,
-    office_size: { width, depth },
-    rooms: layout.rooms.map((r) => (r.id === 'room_main' || (r.x === 0 && r.y === 0)
-      ? { ...r, x: 0, y: 0, w: width, h: depth }
-      : r)),
-  }
+  return syncMainRoom({ ...layout, office_size: { width, depth } })
 }
 
 /** Smallest office that still contains every placed item (rooms excluded:
@@ -362,6 +358,38 @@ export function pointAlongPath(
   const last = points[points.length - 1]
   return { ...last, dx: 0, dy: 1 }
 }
+/* ---- Shared employee position geometry (grid cells) ----
+ * 2D and 3D must show an employee in the SAME place: the seated spot,
+ * the stroll target inside a zone, the aisle waypoint and the linger
+ * wander are defined once here in cells; each view only converts cells
+ * to its own units (SVG px / world metres). */
+
+export interface CellPoint { x: number; y: number }
+
+/** Where an employee sits at their desk (chair centre, front edge). */
+export function seatedCell(desk: { x: number; y: number; w: number; h: number }): CellPoint {
+  return { x: desk.x + desk.w / 2, y: desk.y + desk.h + 0.8 }
+}
+
+/** Slot position inside a zone for a strolling idle employee. */
+export function strollTargetCell(
+  zone: { x: number; y: number; w: number; h: number }, slot: number, slots: number,
+): CellPoint {
+  const frac = slots === 1 ? 0.5 : 0.22 + 0.56 * (slot / (slots - 1))
+  return { x: zone.x + zone.w * frac, y: zone.y + Math.max(0.5, zone.h - 0.8) }
+}
+
+/** Aisle row (cell y) the stroll path runs along, in front of desks. */
+export function strollAisleY(homeY: number, targetY: number): number {
+  return Math.max(homeY + 1.4, targetY - 2.8)
+}
+
+/** Small linger wander offset (cells) while standing in a zone. */
+export function strollWanderCell(employeeId: string, nowSeconds: number): CellPoint {
+  const a = nowSeconds * 0.6 + hashEmployeeId(employeeId)
+  return { x: Math.sin(a) * 0.25, y: Math.cos(a) * 0.12 }
+}
+
 // ---- User-added decor catalog + office size presets ----
 // The office ships clean (no decor). These are opt-in: the user picks a
 // piece from the build catalog and places/moves/rotates/deletes it.

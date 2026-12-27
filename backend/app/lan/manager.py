@@ -313,10 +313,34 @@ class AlreadyRunningError(Exception):
 
 
 class LanServerManager:
-    """Owns at most one extra uvicorn listener for this process."""
+    """Owns at most one extra uvicorn listener for this process.
+
+    Explicit state machine (stopped -> starting -> running ->
+    stopping -> stopped) instead of inferring state from the
+    listener thread. The old inference had two failure modes:
+    status() read thread/server fields with no lock while stop()
+    mutated them, so a refresh racing a stop could report
+    "running" after the owner pressed Stop; and stop() waited up
+    to 5s+2s for graceful shutdown while long-lived connections
+    (SSE sync streams, keep-alive phones) held it open, so Stop
+    felt hung and the page kept showing the old state.
+
+    Now: stop() flips state to "stopping" and persists
+    enabled=false before touching the listener, so every status
+    from that moment reports running=false / enabled=false /
+    saved_enabled=false (state="stopping" while the socket
+    closes, normally well under a second thanks to
+    timeout_graceful_shutdown). status() snapshots under the lock.
+    Every transition bumps state_version so a client can drop a
+    stale status response that resolves after a newer one.
+    start/stop are idempotent and wait out an opposite transition
+    instead of racing it.
+    """
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._cond = threading.Condition(threading.RLock())
+        self._state = "stopped"  # stopped | starting | running | stopping
+        self._state_version = 0
         self._server = None
         self._thread: threading.Thread | None = None
         self._port: int | None = None
@@ -325,20 +349,56 @@ class LanServerManager:
         self._settings_saved = True
         self._https = False
         self._cert_fingerprint: str | None = None
+        self._closing = False  # a stop() is actively closing the listener
+
+    # -- state helpers (call with the condition held) --
+
+    def _set_state_locked(self, state: str) -> None:
+        if self._state != state:
+            self._state = state
+            self._state_version += 1
+            self._cond.notify_all()
+
+    def _reconcile_locked(self) -> None:
+        """A listener thread that died on its own (bind lost, crash)
+        must read as stopped, never as running."""
+        if self._state == "running" and not (
+            self._thread and self._thread.is_alive() and self._server and self._server.started
+        ):
+            self._clear_dead_locked()
+            self._set_state_locked("stopped")
+
+    def _clear_dead_locked(self):
+        self._server = None
+        self._thread = None
+        self._port = None
+        self._started_at = None
+        self._https = False
+        self._cert_fingerprint = None
 
     @property
     def running(self) -> bool:
-        return bool(
-            self._thread and self._thread.is_alive() and self._server and self._server.started
-        )
+        with self._cond:
+            self._reconcile_locked()
+            return self._state == "running"
+
+    @property
+    def state(self) -> str:
+        with self._cond:
+            self._reconcile_locked()
+            return self._state
 
     @property
     def port(self) -> int | None:
-        return self._port if self.running else None
+        with self._cond:
+            self._reconcile_locked()
+            return self._port if self._state == "running" else None
 
     @property
     def https(self) -> bool:
-        return bool(self._https and self.running)
+        with self._cond:
+            self._reconcile_locked()
+            return bool(self._https and self._state == "running")
 
     @property
     def scheme(self) -> str:
@@ -348,12 +408,24 @@ class LanServerManager:
         """Start serving `app` on 0.0.0.0:port. Idempotent for the same
         port; AlreadyRunningError for a different one (explicit stop
         first, so connected devices are never silently moved);
-        PortInUseError with a suggested free port when occupied."""
+        PortInUseError with a suggested free port when occupied.
+        A start issued while a stop is still closing waits for the
+        stop to finish, then starts — never races it."""
         port = _valid_port(port)
         if port is None:
             raise ValueError(f"Port must be between {MIN_PORT} and {MAX_PORT}")
-        with self._lock:
-            if self.running:
+        with self._cond:
+            deadline = time.monotonic() + 15
+            while self._state in ("starting", "stopping"):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(
+                        f"LAN server is {self._state}; try again in a moment"
+                    )
+                self._cond.wait(timeout=remaining)
+                self._reconcile_locked()
+            self._reconcile_locked()
+            if self._state == "running":
                 if self._port == port and self._https == bool(https):
                     # Re-persist: if the settings file was deleted or
                     # corrupted while running, autostart must still
@@ -365,7 +437,11 @@ class LanServerManager:
             if not _port_free(port):
                 self._last_error = f"Port {port} is already in use"
                 raise PortInUseError(port)
+            self._set_state_locked("starting")
 
+        # Build + launch outside the lock so status() stays truthful
+        # and responsive (state="starting", running=false) meanwhile.
+        try:
             import uvicorn
 
             ssl_kwargs: dict = {}
@@ -389,6 +465,10 @@ class LanServerManager:
                 # The primary server already ran startup (DB, scheduler,
                 # resume). A second lifespan would duplicate all of it.
                 lifespan="off",
+                # Stop must complete promptly even with SSE sync
+                # streams / keep-alive phones attached: graceful
+                # shutdown gets 1s, then connections are closed.
+                timeout_graceful_shutdown=1,
                 **ssl_kwargs,
             )
             server = uvicorn.Server(config)
@@ -401,61 +481,118 @@ class LanServerManager:
                     failure.append(exc)
 
             thread = threading.Thread(target=_run, name=f"nexus-lan-{port}", daemon=True)
-            self._server, self._thread, self._port = server, thread, port
-            self._https = bool(https)
-            self._cert_fingerprint = fingerprint
+            with self._cond:
+                self._server, self._thread, self._port = server, thread, port
+                self._https = bool(https)
+                self._cert_fingerprint = fingerprint
             thread.start()
 
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                if server.started:
-                    break
-                if not thread.is_alive():
+                if server.started or not thread.is_alive():
                     break
                 time.sleep(0.02)
 
             if not (thread.is_alive() and server.started):
                 error = str(failure[0]) if failure else "server did not start"
-                self._clear_dead_locked()
+                with self._cond:
+                    self._clear_dead_locked()
+                    self._set_state_locked("stopped")
                 if not _port_free(port):  # lost the race for the port
-                    self._last_error = f"Port {port} is already in use"
+                    with self._cond:
+                        self._last_error = f"Port {port} is already in use"
                     raise PortInUseError(port)
-                self._last_error = error
+                with self._cond:
+                    self._last_error = error
                 raise RuntimeError(f"Could not start LAN server on port {port}: {error}")
 
-            self._started_at = datetime.now(UTC).replace(tzinfo=None)
-            self._last_error = None
-            self._settings_saved = save_settings(True, port, self._https)
-            logger.info("lan_server_started", port=port, https=self._https)
+            with self._cond:
+                self._started_at = datetime.now(UTC).replace(tzinfo=None)
+                self._last_error = None
+                self._settings_saved = save_settings(True, port, self._https)
+                self._set_state_locked("running")
+            logger.info("lan_server_started", port=port, https=bool(https))
             return self.status()
+        except BaseException:
+            with self._cond:
+                if self._state == "starting":
+                    self._clear_dead_locked()
+                    self._set_state_locked("stopped")
+            raise
 
     def stop(self) -> dict:
         """Stop the listener (idempotent) and persist enabled=false,
-        keeping the chosen port for next time."""
-        with self._lock:
-            was_running = self.running
+        keeping the chosen port for next time.
+
+        State flips to "stopping" and enabled=false is persisted
+        before the listener is touched, so no status/refresh from
+        that moment on can report running/enabled. Completes
+        promptly: graceful shutdown is capped at 1s by the server
+        config, with a force-exit fallback shortly after.
+        """
+        with self._cond:
+            deadline = time.monotonic() + 15
+            while self._state == "starting":
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(timeout=remaining)
+            self._reconcile_locked()
+            if self._state == "stopped":
+                # Idempotent: clear a stale enabled=true left by a
+                # crash, but never create the settings file for a
+                # server that was never started.
+                saved = load_settings()
+                if saved["enabled"]:
+                    self._settings_saved = save_settings(
+                        False, saved["port"], saved["https"]
+                    )
+                return self.status()
+            if self._state == "stopping" and self._closing:
+                # Another stop is already closing the listener;
+                # wait for it and report its result.
+                while self._state == "stopping" and self._closing:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._cond.wait(timeout=remaining)
+                if self._state != "stopping":
+                    return self.status()
+                # Still stopping but nobody is closing (previous
+                # stop timed out): fall through and retry the close.
+            # running -> stopping (or retrying a timed-out stop)
             saved = load_settings()
             port = self._port or saved["port"]
-            https = self._https if was_running else saved["https"]
-            if self._server is not None and self._thread is not None and self._thread.is_alive():
-                self._server.should_exit = True
-                self._thread.join(timeout=5)
-                if self._thread.is_alive():
-                    self._server.force_exit = True
-                    self._thread.join(timeout=2)
-            if self._thread is not None and self._thread.is_alive():
+            https = self._https
+            server, thread = self._server, self._thread
+            self._closing = True
+            self._set_state_locked("stopping")
+            self._settings_saved = save_settings(False, port, https)
+
+        # Close outside the lock: status() reports stopping /
+        # running=false meanwhile instead of blocking or lying.
+        if server is not None and thread is not None and thread.is_alive():
+            server.should_exit = True
+            thread.join(timeout=2.5)
+            if thread.is_alive():
+                server.force_exit = True
+                thread.join(timeout=1.5)
+
+        with self._cond:
+            self._closing = False
+            if thread is not None and thread.is_alive():
+                # Still closing: stay truthfully in "stopping"
+                # (running=false, enabled=false already persisted);
+                # a later stop() retries the force-exit.
                 self._last_error = "LAN server did not stop cleanly"
                 logger.warning("lan_server_stop_timeout", port=port)
+                self._cond.notify_all()
                 return self.status()
             self._clear_dead_locked()
-            # Persist only a real transition (or clearing a stale
-            # enabled=true after a crash): an idempotent stop on a
-            # never-started server must not create the settings file.
-            if was_running or load_settings()["enabled"]:
-                self._settings_saved = save_settings(False, port, https)
-            if was_running:
-                logger.info("lan_server_stopped", port=port)
-            return self.status()
+            self._last_error = None
+            self._set_state_locked("stopped")
+        logger.info("lan_server_stopped", port=port)
+        return self.status()
 
     def autostart(self, app) -> bool:
         """Resume on process startup when the owner left it enabled.
@@ -478,54 +615,72 @@ class LanServerManager:
             self.start(app, saved["port"], https=saved["https"])
             return True
         except Exception as exc:
-            self._last_error = str(exc)
+            with self._cond:
+                self._last_error = str(exc)
             logger.warning("lan_server_autostart_failed", port=saved["port"], error=str(exc))
             return False
 
-    def _clear_dead_locked(self):
-        self._server = None
-        self._thread = None
-        self._port = None
-        self._started_at = None
-        self._https = False
-        self._cert_fingerprint = None
-
     def status(self) -> dict:
+        # Snapshot under the lock: a status racing start/stop reads
+        # one consistent state, never a torn mix (e.g. running=true
+        # with the port already cleared, or vice versa).
+        with self._cond:
+            self._reconcile_locked()
+            state = self._state
+            state_version = self._state_version
+            running = state == "running"
+            port = self._port if running else None
+            https_running = bool(self._https and running)
+            fingerprint = self._cert_fingerprint if https_running else None
+            started_at = self._started_at if running else None
+            last_error = self._last_error
+            settings_saved = self._settings_saved
         saved = load_settings()
-        running = self.running
-        port = self._port if running else None
         addresses = []
         ips = lan_ipv4_addresses()
         if running:
+            scheme = "https" if https_running else "http"
             for ip in ips:
-                url = f"{self.scheme}://{ip}:{port}"
+                url = f"{scheme}://{ip}:{port}"
                 buf = io.BytesIO()
                 segno.make(url, error="m").save(buf, kind="svg", scale=6, border=2)
                 addresses.append({"ip": ip, "url": url, "qr_svg": buf.getvalue().decode()})
+        # During stopping, enabled=false was already persisted (or
+        # the save failed, flagged by settings_saved=false); never
+        # report saved_enabled=true mid-stop. When fully stopped it
+        # reports the persisted autostart intent truthfully.
+        saved_enabled = saved["enabled"] and state != "stopping"
+        warning = (
+            HTTPS_WARNING
+            if https_running or (not running and saved["https"])
+            else HTTP_WARNING
+        )
         return {
+            "state": state,
+            "state_version": state_version,
+            "starting": state == "starting",
+            "stopping": state == "stopping",
             "enabled": running,
             "running": running,
             "host": "0.0.0.0" if running else None,
             "port": port,
-            "saved_enabled": saved["enabled"],
+            "saved_enabled": saved_enabled,
             "saved_port": saved["port"],
-            "https": self.https,
+            "https": https_running,
             "saved_https": saved["https"],
-            "scheme": self.scheme if running else ("https" if saved["https"] else "http"),
-            "cert_fingerprint": self._cert_fingerprint if running and self._https else None,
-            "settings_saved": self._settings_saved,
-            "started_at": self._started_at if running else None,
-            "last_error": self._last_error,
+            "scheme": ("https" if https_running else "http")
+            if running
+            else ("https" if saved["https"] else "http"),
+            "cert_fingerprint": fingerprint,
+            "settings_saved": settings_saved,
+            "started_at": started_at,
+            "last_error": last_error,
             "env_lan_mode": os.environ.get("NEXUS_LAN") == "1",
             "lan_ips": ips,
             "addresses": addresses,
             "urls": [a["url"] for a in addresses],
-            "http_warning": HTTPS_WARNING if (running and self._https) or (not running and saved["https"]) else HTTP_WARNING,
-            "warnings": [
-                HTTPS_WARNING if (running and self._https) or (not running and saved["https"]) else HTTP_WARNING,
-                SAME_NETWORK_WARNING,
-                NO_FORWARDING_WARNING,
-            ],
+            "http_warning": warning,
+            "warnings": [warning, SAME_NETWORK_WARNING, NO_FORWARDING_WARNING],
             "firewall_guidance": firewall_guidance(port or saved["port"]),
         }
 

@@ -239,6 +239,51 @@ export function officeSizeOf(layout: OfficeLayoutData): OfficeSize {
   }
 }
 
+export const MAIN_ROOM_ID = 'room_main'
+
+/**
+ * The main room is an alias of the office floor itself: it always sits
+ * at the origin and spans exactly `office_size`, in BOTH the 2D and 3D
+ * views. Legacy layouts may carry it under another id at (0,0); the
+ * first such room is the main room. Every other room is an ordinary
+ * user-placed room, even one placed at the origin.
+ */
+export function mainRoomOf(layout: OfficeLayoutData): RoomItem | null {
+  return layout.rooms.find((r) => r.id === MAIN_ROOM_ID)
+    ?? layout.rooms.find((r) => r.x === 0 && r.y === 0)
+    ?? null
+}
+
+export function isMainRoom(layout: OfficeLayoutData, roomId: string): boolean {
+  return mainRoomOf(layout)?.id === roomId
+}
+
+/**
+ * Return the layout with its main room normalized to the office floor
+ * (canonical id, origin, office_size) and desk room references remapped
+ * to match. This is the single source of truth both views render, so a
+ * resize/move/rotate of the main room can never show one size in 2D and
+ * another in 3D. Layouts with no main room are returned unchanged (the
+ * floor still renders from office_size in both views). Idempotent.
+ */
+export function syncMainRoom(layout: OfficeLayoutData): OfficeLayoutData {
+  const main = mainRoomOf(layout)
+  if (!main) return layout
+  const size = officeSizeOf(layout)
+  if (main.id === MAIN_ROOM_ID && main.x === 0 && main.y === 0
+    && main.w === size.width && main.h === size.depth) return layout
+  return {
+    ...layout,
+    office_size: size,
+    rooms: layout.rooms.map((r) => (r.id === main.id
+      ? { ...r, id: MAIN_ROOM_ID, x: 0, y: 0, w: size.width, h: size.depth }
+      : r)),
+    desks: layout.desks.map((d) => (d.room_id === main.id && main.id !== MAIN_ROOM_ID
+      ? { ...d, room_id: MAIN_ROOM_ID }
+      : d)),
+  }
+}
+
 export function parseLayout(layoutJson: string): OfficeLayoutData {
   const raw = JSON.parse(layoutJson) as OfficeLayoutData
   const layout: OfficeLayoutData = {
@@ -249,7 +294,7 @@ export function parseLayout(layoutJson: string): OfficeLayoutData {
     decor: raw.decor ?? [],
   }
   layout.office_size = officeSizeOf(layout)
-  return layout
+  return syncMainRoom(layout)
 }
 
 export function serializeLayout(layout: OfficeLayoutData): string {

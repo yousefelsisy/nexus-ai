@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { LANGUAGES, getLocale, setLocale, t } from './index'
 
 interface MenuPosition {
@@ -16,6 +17,45 @@ const VIEWPORT_MARGIN = 12
 const MENU_GAP = 8
 const CLOSE_ANIMATION_MS = 160
 
+export interface MenuAnchorRect { left: number; right: number; top: number; bottom: number }
+
+/**
+ * Anchored popover geometry: directly under the button, inline-start
+ * edges aligned (left in LTR, right in RTL), clamped to the viewport.
+ * Flips above only when below cannot fit a usable menu AND above has
+ * more room — never merely because the full 420px would not fit.
+ */
+export function computeMenuPosition(
+  rect: MenuAnchorRect,
+  viewportWidth: number,
+  viewportHeight: number,
+  isRtl: boolean,
+): MenuPosition {
+  const width = Math.min(MENU_WIDTH, Math.max(200, viewportWidth - VIEWPORT_MARGIN * 2))
+  const preferredLeft = isRtl ? rect.right - width : rect.left
+  const left = Math.min(
+    Math.max(preferredLeft, VIEWPORT_MARGIN),
+    Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN),
+  )
+  const spaceBelow = viewportHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN
+  const spaceAbove = rect.top - MENU_GAP - VIEWPORT_MARGIN
+  const usableBelow = Math.min(MENU_MAX_HEIGHT, spaceBelow)
+  if (spaceBelow >= 220 || spaceBelow >= spaceAbove) {
+    return {
+      left, width,
+      top: rect.bottom + MENU_GAP,
+      maxHeight: Math.max(160, usableBelow),
+      placement: 'down',
+    }
+  }
+  return {
+    left, width,
+    bottom: viewportHeight - rect.top + MENU_GAP,
+    maxHeight: Math.max(160, Math.min(MENU_MAX_HEIGHT, spaceAbove)),
+    placement: 'up',
+  }
+}
+
 function prefersReducedMotion(): boolean {
   try {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -32,6 +72,7 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
   const containerRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const closeTimerRef = useRef<number | null>(null)
 
   const current = getLocale()
@@ -71,63 +112,50 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
     close()
   }
 
-  // Anchor the menu to its button (fixed positioning so the sidebar's
-  // overflow clipping cannot cut it off), flip above the button when
-  // there is not enough room below, and clamp inside the viewport.
+  // Anchor the menu to its button. It renders in a portal on
+  // document.body with fixed positioning: inside the shell it sat
+  // under transformed ancestors (.page-transition Elastic Rise,
+  // auth-switch), which become the containing block for fixed
+  // elements and double-offset the menu away from its button
+  // (Settings/tablet), and overflow ancestors could clip it.
   const updatePosition = useCallback(() => {
     const button = buttonRef.current
     if (!button) return
     const rect = button.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const width = Math.min(MENU_WIDTH, viewportWidth - VIEWPORT_MARGIN * 2)
-    // Align the menu's inline-start edge with the button's inline-start
-    // edge, then clamp. Inline-start is the left edge in LTR and the
-    // right edge in RTL, so in Arabic the menu opens leftwards from a
-    // button sitting on the right (Settings/login) instead of being
-    // pushed off-screen and clamped away from its button.
+    // visualViewport tracks the actually-visible area on tablets
+    // (split-screen, on-screen keyboard, collapsing browser chrome).
+    const vv = window.visualViewport
+    const viewportWidth = vv?.width || window.innerWidth
+    const viewportHeight = vv?.height || window.innerHeight
     const isRtl = document.documentElement.dir === 'rtl'
-    const preferredLeft = isRtl ? rect.right - width : rect.left
-    const left = Math.min(
-      Math.max(preferredLeft, VIEWPORT_MARGIN),
-      Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN),
-    )
-    const spaceBelow = viewportHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN
-    const spaceAbove = rect.top - MENU_GAP - VIEWPORT_MARGIN
-    if (spaceBelow >= Math.min(MENU_MAX_HEIGHT, spaceAbove) || spaceBelow >= spaceAbove) {
-      setPosition({
-        left,
-        width,
-        top: rect.bottom + MENU_GAP,
-        maxHeight: Math.max(160, Math.min(MENU_MAX_HEIGHT, spaceBelow)),
-        placement: 'down',
-      })
-    } else {
-      setPosition({
-        left,
-        width,
-        bottom: viewportHeight - rect.top + MENU_GAP,
-        maxHeight: Math.max(160, Math.min(MENU_MAX_HEIGHT, spaceAbove)),
-        placement: 'up',
-      })
-    }
+    setPosition(computeMenuPosition(rect, viewportWidth, viewportHeight, isRtl))
   }, [])
 
   useLayoutEffect(() => {
     if (!open) return
     updatePosition()
     window.addEventListener('resize', updatePosition)
+    window.addEventListener('orientationchange', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
+    window.visualViewport?.addEventListener('resize', updatePosition)
+    window.visualViewport?.addEventListener('scroll', updatePosition)
     return () => {
       window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('orientationchange', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
+      window.visualViewport?.removeEventListener('resize', updatePosition)
+      window.visualViewport?.removeEventListener('scroll', updatePosition)
     }
   }, [open, updatePosition])
 
   useEffect(() => {
     if (!open) return
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        containerRef.current && !containerRef.current.contains(target) &&
+        !(menuRef.current && menuRef.current.contains(target))
+      ) {
         close()
       }
     }
@@ -167,8 +195,9 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
         </span>}
       </button>
 
-      {open && position && (
+      {open && position && createPortal(
         <div
+          ref={menuRef}
           className={`language-dropdown language-dropdown-${position.placement}${closing ? ' is-closing' : ''}`}
           role="listbox"
           dir={document.documentElement.dir || undefined}
@@ -232,7 +261,8 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
               {t('لا توجد لغات مطابقة')}
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

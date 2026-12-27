@@ -7,6 +7,9 @@ import {
 import { createPairingToken } from '../api/pairing'
 
 vi.mock('../api/lan', () => ({
+  isStaleLanStatus: (cur: any, next: any) =>
+    cur?.stateVersion != null && next?.stateVersion != null &&
+    next.stateVersion < cur.stateVersion,
   getLanStatus: vi.fn(),
   startLan: vi.fn(),
   stopLan: vi.fn(),
@@ -15,8 +18,8 @@ vi.mock('../api/lan', () => ({
 }))
 vi.mock('../api/pairing', () => ({ createPairingToken: vi.fn() }))
 
-const stopped = { running: false, port: null, addresses: [], https: false, savedHttps: false, certFingerprint: null }
-const running = { running: true, port: 8123, addresses: ['192.168.1.20'], https: false, savedHttps: false, certFingerprint: null }
+const stopped = { running: false, state: 'stopped' as const, starting: false, stopping: false, stateVersion: 1, port: null, addresses: [], https: false, savedHttps: false, certFingerprint: null }
+const running = { running: true, state: 'running' as const, starting: false, stopping: false, stateVersion: 2, port: 8123, addresses: ['192.168.1.20'], https: false, savedHttps: false, certFingerprint: null }
 const device = {
   id: 'dev-1', name: 'Phone', address: '192.168.1.30',
   connectedAt: '2026-12-26T10:00:00Z', lastSeen: '2026-12-26T10:05:00Z',
@@ -28,7 +31,7 @@ beforeEach(() => {
   localStorage.clear()
   vi.mocked(getLanStatus).mockResolvedValue(stopped)
   vi.mocked(startLan).mockResolvedValue(running)
-  vi.mocked(stopLan).mockResolvedValue(stopped)
+  vi.mocked(stopLan).mockResolvedValue({ ...stopped, stateVersion: 3 })
   vi.mocked(listLanDevices).mockResolvedValue([device])
   vi.mocked(disconnectLanDevice).mockResolvedValue(undefined)
   vi.mocked(createPairingToken).mockResolvedValue({
@@ -84,5 +87,24 @@ describe('LocalNetworkSection', () => {
     fireEvent.click(screen.getByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ }))
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(startLan).not.toHaveBeenCalled()
+  })
+
+  it('stop shows stopping, polls to stopped, and drops a stale running poll', async () => {
+    const stopping = { ...stopped, state: 'stopping' as const, stopping: true, stateVersion: 4 }
+    vi.mocked(getLanStatus)
+      .mockResolvedValueOnce(running)
+      // Immediate refresh after stop: still stopping.
+      .mockResolvedValueOnce(stopping)
+      // Fast poll: settled stopped (newer version).
+      .mockResolvedValue({ ...stopped, stateVersion: 5 })
+    vi.mocked(stopLan).mockResolvedValue(stopping)
+    render(<LocalNetworkSection />)
+    fireEvent.click(await screen.findByRole('button', { name: /إيقاف الوصول المحلي|Stop local access/ }))
+    await waitFor(() => expect(stopLan).toHaveBeenCalled())
+    // Truthful transitional label, start not offered mid-stop.
+    await waitFor(() => expect(screen.getAllByText(/جاري الإيقاف|Stopping/).length).toBeGreaterThan(0))
+    expect(screen.queryByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ })).toBeNull()
+    // Poll settles to stopped; start returns.
+    expect(await screen.findByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ }, { timeout: 3000 })).toBeTruthy()
   })
 })

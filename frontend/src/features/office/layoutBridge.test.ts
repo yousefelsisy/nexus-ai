@@ -12,6 +12,9 @@ import {
   FIXED_QUALITY,
   buildSceneState,
   officeThemeFor,
+  cameraFrameForBounds,
+  itemRectOf,
+  worldPointToCellFloat,
   type QualityPreset,
   type OfficeLayoutData,
 } from './layoutBridge'
@@ -78,7 +81,7 @@ describe('layoutBridge', () => {
       const desk = { id: 'd1', label: 'D1', x: 2, y: 3, w: 4, h: 3, room_id: 'r1', employee_id: 'e1' }
       const pos = deskAvatarPosition(desk)
       expect(pos.x).toBeCloseTo(1.68)
-      expect(pos.z).toBeCloseTo(6 * 0.42 + 0.32)
+      expect(pos.z).toBeCloseTo((6 + 0.8) * 0.42) // seatedCell: desk front + 0.8 cells, same as 2D
     })
   })
 
@@ -263,7 +266,8 @@ describe('layoutBridge', () => {
       const state = buildSceneState(layout, presenceMap)
       const avatar = state.avatars[0]
       expect(avatar.x).toBeCloseTo(2.5 * 0.42)
-      expect(avatar.z).toBeCloseTo(3 * 0.42 + 0.32)
+      expect(avatar.z).toBeCloseTo((3 + 0.8) * 0.42)
+      expect(avatar.deskId).toBe('desk1')
     })
   })
 
@@ -277,5 +281,121 @@ describe('layoutBridge', () => {
     expect(officeThemeFor(custom, true)).toEqual(
       { floor_color: '#123456', wall_color: '#654321', desk_color: '#abcdef' })
     expect(buildSceneState(layout, new Map(), true).theme?.desk_color).toBe(dark.desk_color)
+  })
+})
+
+describe('2D <-> 3D shared state', () => {
+  it('add/move/resize/delete in the layout document reflect in the 3D scene', () => {
+    const base = makeLayout({ office_size: { width: 32, depth: 20 }, decor: [] })
+    // Add (as either view's placement does)
+    const added = {
+      ...base,
+      decor: [{ id: 'sofa1', kind: 'sofa' as const, x: 10, y: 10, w: 5, h: 2 }],
+      desks: [...base.desks, { id: 'desk9', label: 'N', x: 20, y: 12, w: 3, h: 2, employee_id: 'emp9' }],
+    }
+    let state = buildSceneState(added, new Map())
+    expect(state.decor?.map((d) => d.id)).toEqual(['sofa1'])
+    expect(state.desks.map((d) => d.id)).toContain('desk9')
+    expect(state.avatars.find((a) => a.employeeId === 'emp9')?.deskId).toBe('desk9')
+
+    // Move + resize
+    const moved = {
+      ...added,
+      decor: [{ ...added.decor[0], x: 14, y: 6, w: 6, h: 3 }],
+      desks: added.desks.map((d) => (d.id === 'desk9' ? { ...d, x: 4, y: 15 } : d)),
+    }
+    state = buildSceneState(moved, new Map())
+    const sofa = state.decor![0]
+    expect(sofa.centerX).toBeCloseTo((14 + 3) * WORLD_SCALE)
+    expect(sofa.centerZ).toBeCloseTo((6 + 1.5) * WORLD_SCALE)
+    expect(sofa.width).toBeCloseTo(6 * WORLD_SCALE)
+    const avatar = state.avatars.find((a) => a.employeeId === 'emp9')!
+    expect(avatar.x).toBeCloseTo((4 + 1.5) * WORLD_SCALE)
+    expect(avatar.z).toBeCloseTo((15 + 2 + 0.8) * WORLD_SCALE)
+
+    // Delete
+    const deleted = { ...moved, decor: [], desks: moved.desks.filter((d) => d.id !== 'desk9') }
+    state = buildSceneState(deleted, new Map())
+    expect(state.decor).toEqual([])
+    expect(state.desks.map((d) => d.id)).not.toContain('desk9')
+    expect(state.avatars.map((a) => a.employeeId)).not.toContain('emp9')
+  })
+
+  it('world<->cell mapping is the exact inverse used by 3D dragging', () => {
+    const rect = { x: 7, y: 11, w: 5, h: 2 }
+    const world = gridRectToWorld(rect)
+    const cell = worldPointToCellFloat({ x: world.centerX, z: world.centerZ })
+    expect(cell.x).toBeCloseTo(rect.x + rect.w / 2)
+    expect(cell.y).toBeCloseTo(rect.y + rect.h / 2)
+    expect(itemRectOf(makeLayout({ decor: [{ id: 'd1', kind: 'rug', ...rect }] }), 'decor', 'd1'))
+      .toEqual(rect)
+    expect(itemRectOf(makeLayout(), 'decor', 'missing')).toBeNull()
+  })
+
+  it('floor is exactly office_size even with no main room or extra origin rooms', () => {
+    const noMain = buildSceneState(makeLayout({
+      office_size: { width: 44, depth: 28 },
+      rooms: [{ id: 'side', name: 'Side', x: 30, y: 20, w: 8, h: 6 }],
+    }), new Map())
+    expect(noMain.rooms[0]).toMatchObject({ id: 'room_main' })
+    expect(noMain.rooms[0].width).toBeCloseTo(44 * WORLD_SCALE)
+    expect(noMain.rooms[0].depth).toBeCloseTo(28 * WORLD_SCALE)
+    expect(noMain.rooms[1].width).toBeCloseTo(8 * WORLD_SCALE)
+
+    // A user room placed at the origin is NOT stretched to the floor
+    // when a main room exists (it renders at its own rect, as in 2D).
+    const withMain = buildSceneState(makeLayout({
+      office_size: { width: 32, depth: 20 },
+      rooms: [
+        { id: 'room_main', name: 'Main', x: 0, y: 0, w: 32, h: 20 },
+        { id: 'added', name: 'Added', x: 0, y: 0, w: 8, h: 6 },
+      ],
+    }), new Map())
+    expect(withMain.rooms[0].width).toBeCloseTo(32 * WORLD_SCALE)
+    expect(withMain.rooms[1]).toMatchObject({ id: 'added' })
+    expect(withMain.rooms[1].width).toBeCloseTo(8 * WORLD_SCALE)
+    expect(withMain.rooms[1].depth).toBeCloseTo(6 * WORLD_SCALE)
+  })
+
+  it('camera frame follows office resize (target, distance, maxDistance)', () => {
+    const small = cameraFrameForBounds(layoutBounds(makeLayout({ office_size: { width: 24, depth: 16 } })), 1.6, 'iso')
+    const large = cameraFrameForBounds(layoutBounds(makeLayout({ office_size: { width: 56, depth: 36 } })), 1.6, 'iso')
+    expect(large.target.x).toBeCloseTo(28 * WORLD_SCALE)
+    expect(large.target.z).toBeCloseTo(18 * WORLD_SCALE)
+    expect(large.position.x).toBeGreaterThan(small.position.x)
+    expect(large.position.y).toBeGreaterThan(small.position.y)
+    expect(large.maxDistance).toBeGreaterThan(small.maxDistance)
+    const top = cameraFrameForBounds(layoutBounds(makeLayout({ office_size: { width: 56, depth: 36 } })), 1.6, 'top')
+    expect(top.position.x).toBeCloseTo(top.target.x)
+    expect(top.position.y).toBeGreaterThan(large.position.y)
+  })
+})
+
+describe('layout persistence round-trip (reload)', () => {
+  it('parse normalizes the legacy main room and is idempotent after save', async () => {
+    const { parseLayout, serializeLayout, syncMainRoom } = await import('../../api/office')
+    const legacy = JSON.stringify({
+      schema_version: 1,
+      office_size: { width: 44, depth: 28 },
+      rooms: [
+        { id: 'room1', name: 'Office', x: 0, y: 0, w: 10, h: 8 },
+        { id: 'added', name: 'Added', x: 0, y: 0, w: 8, h: 6 },
+      ],
+      desks: [{ id: 'desk1', label: 'A', x: 3, y: 4, w: 3, h: 2, room_id: 'room1', employee_id: 'emp1' }],
+      zones: [],
+      decor: [{ id: 'sofa1', kind: 'sofa', x: 12, y: 9, w: 5, h: 2 }],
+      walls: [{ id: 'wall1', x: 20, y: 0, w: 1, h: 6 }],
+      doors: [],
+    })
+    const parsed = parseLayout(legacy)
+    expect(parsed.rooms[0]).toMatchObject({ id: 'room_main', x: 0, y: 0, w: 44, h: 28 })
+    expect(parsed.rooms[1]).toMatchObject({ id: 'added', w: 8, h: 6 })
+    expect(parsed.desks[0].room_id).toBe('room_main')
+    expect(parsed.decor).toHaveLength(1)
+    // Save -> reload: identical document, same scene in both views.
+    const reloaded = parseLayout(serializeLayout(parsed))
+    expect(reloaded).toEqual(parsed)
+    expect(buildSceneState(reloaded, new Map()).rooms[0].width).toBeCloseTo(44 * WORLD_SCALE)
+    expect(syncMainRoom(parsed)).toBe(parsed)
   })
 })

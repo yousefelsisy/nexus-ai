@@ -45,9 +45,11 @@ import { listEmployees } from './api/employees'
 import { ThemeToggle } from './components/ThemeToggle'
 import { checkForUpdate } from './api/updates'
 import { listMembers } from './api/collab'
-import { accessTokenExpiresAt, apiFetch, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
+import { accessTokenExpiresAt, apiFetch, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, type AuthResponse, type UserPublic } from './api/auth'
 import { GettingStartedWizard } from './components/GettingStartedWizard'
-import { shouldAutoOpenWizard } from './components/gettingStartedState'
+import { shouldAutoOpenWizardForAccount } from './components/gettingStartedState'
+import { pickInitialCompany, readSelectedCompany, writeSelectedCompany } from './shared/selectedCompany'
+import { useViewportProfile } from './shared/viewport'
 import { getDirection, getLocale, t } from './i18n'
 
 type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'office2d' | 'office3d' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates' | 'settings'
@@ -309,6 +311,7 @@ function App() {
   const [wizardOpen, setWizardOpen] = useState(false)
   const [wizardInitialStep, setWizardInitialStep] = useState<number | undefined>(undefined)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const viewportProfile = useViewportProfile()
   const [appbarHidden, setAppbarHidden] = useState(false)
   const topbarRef = useRef<HTMLDivElement>(null)
   const [companyName, setCompanyName] = useState<string | null>(null)
@@ -400,7 +403,7 @@ function App() {
 
   // Real company role (owner/admin/member/viewer) from membership, not user.
   useEffect(() => {
-    const cid = selectedCompany || JSON.parse(localStorage.getItem('selectedCompany') || 'null')
+    const cid = selectedCompany || readSelectedCompany(user?.id)
     if (!user || !cid) { setMyRole('viewer'); return }
     let alive = true
     listMembers(cid)
@@ -438,9 +441,7 @@ function App() {
   // company (polling fallback inside startCompanySync). Pages are
   // broadcast to the work-status strip / notifications center; a
   // genuinely new notification also gets an actionable toast.
-  const syncCompanyId = selectedCompany || (() => {
-    try { return JSON.parse(localStorage.getItem('selectedCompany') || 'null') } catch { return null }
-  })()
+  const syncCompanyId = selectedCompany || readSelectedCompany(user?.id)
   useEffect(() => {
     if (!user || !syncCompanyId) return
     const seen = new Set<string>()
@@ -482,21 +483,22 @@ function App() {
   // figures only; a failed fetch simply leaves that count hidden.
   useEffect(() => {
     if (!user) return
-    const cid = selectedCompany || (() => { try { return JSON.parse(localStorage.getItem('selectedCompany') || 'null') } catch { return null } })()
+    const cid = selectedCompany || readSelectedCompany(user.id)
     let alive = true
     listCompanies().then(cs => {
       if (!alive) return
-      setCompanyName(cs.find(c => c.id === cid)?.name ?? null)
-      setNavCounts(prev => ({ ...prev, companies: cs.length }))
-      // A stored company that no longer exists (archived/deleted on
-      // another device) must not leave every company page fetching a
-      // dead id and showing empty. Clear it and land on Companies.
-      if (cid && cs.length > 0 && !cs.some(c => c.id === cid)) {
-        localStorage.removeItem('selectedCompany')
-        setSelectedCompany(null)
-      } else if (cid && cs.length === 0) {
-        localStorage.removeItem('selectedCompany')
-        setSelectedCompany(null)
+      const active = cs.filter(c => c.status !== 'archived')
+      setNavCounts(prev => ({ ...prev, companies: active.length }))
+      // A stored company that no longer exists or was archived/
+      // deleted (here or on another device) must not leave every
+      // company page fetching a dead id and locked. Re-point the
+      // selection at the next active company; only an account with
+      // no active company at all ends up unselected.
+      const picked = pickInitialCompany(cs, cid, user.default_company_id)
+      setCompanyName(active.find(c => c.id === picked)?.name ?? null)
+      if (picked !== cid) {
+        writeSelectedCompany(user.id, picked)
+        setSelectedCompany(picked)
       }
     }).catch(() => { /* keep previous name/counts on refetch error */ })
     if (cid) {
@@ -505,9 +507,9 @@ function App() {
           if (!alive) return
           setNavCounts(prev => ({
             ...prev,
-            ...(pr.status === 'fulfilled' ? { projects: pr.value.filter(x => x.status === 'active' || x.status === 'unfinished').length } : {}),
-            ...(tk.status === 'fulfilled' ? { tasks: tk.value.filter(x => ['queued', 'running'].includes(x.status)).length } : {}),
-            ...(em.status === 'fulfilled' ? { employees: em.value.length } : {}),
+            ...(pr.status === 'fulfilled' && Array.isArray(pr.value) ? { projects: pr.value.filter(x => x.status === 'active' || x.status === 'unfinished').length } : {}),
+            ...(tk.status === 'fulfilled' && Array.isArray(tk.value) ? { tasks: tk.value.filter(x => ['queued', 'running'].includes(x.status)).length } : {}),
+            ...(em.status === 'fulfilled' && Array.isArray(em.value) ? { employees: em.value.filter(x => x.status === 'active').length } : {}),
           }))
         })
     }
@@ -529,7 +531,7 @@ function App() {
       if (typing || overlayOpen) return
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setShortcutsOpen(o => !o); return }
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const hasCompany = !!localStorage.getItem('selectedCompany')
+        const hasCompany = !!(selectedCompany || readSelectedCompany(user?.id))
         const go = (v: View, needsCompany = true) => {
           if (!needsCompany || hasCompany) { e.preventDefault(); setView(v) }
         }
@@ -563,33 +565,86 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [prefs, paletteOpen, customizeOpen, shortcutsOpen, tourOpen, wizardOpen])
+  }, [prefs, paletteOpen, customizeOpen, shortcutsOpen, tourOpen, wizardOpen, selectedCompany, user])
 
-  const checkAuth = async () => {
+  const checkAuth = async (authData?: AuthResponse) => {
     try {
       // Session-only logins keep tokens in sessionStorage, remembered
       // ones in localStorage; an expired access token with a live
       // refresh token is renewed inside getCurrentUser().
-      if (!getAccessToken() && !getRefreshToken()) {
+      if (!authData && !getAccessToken() && !getRefreshToken()) {
         setView('login')
         return
       }
 
-      const userData = await getCurrentUser()
+      // Login/register responses carry the account state (default
+      // company + onboarding) alongside the tokens: use it directly
+      // so company pages unlock immediately, with no /auth/me or
+      // GET /companies round trip gating the first paint. A plain
+      // reload goes through /auth/me, which carries the same fields.
+      const userData = authData?.user ?? await getCurrentUser()
       setUser(userData)
+      const stored = readSelectedCompany(userData.id)
+      const defaultId = userData.default_company_id ?? authData?.default_company_id ?? null
+      // Immediate unlock from the server default (or the remembered
+      // pick); the list fetch below only reconciles names/counts and
+      // drops a stored pick that was archived/deleted elsewhere.
+      const immediate = stored ?? defaultId
+      if (immediate) {
+        setSelectedCompany(immediate)
+        if (userData.default_company?.id === immediate) {
+          setCompanyName(userData.default_company.name)
+        }
+      }
+      let companies: Awaited<ReturnType<typeof listCompanies>> | null = null
+      try {
+        companies = await listCompanies()
+      } catch {
+        companies = null
+      }
+      const picked = companies
+        ? pickInitialCompany(companies, stored, defaultId)
+        : immediate
+      if (companies) writeSelectedCompany(userData.id, picked)
+      setSelectedCompany(picked)
+      setCompanyName(
+        companies?.find(c => c.id === picked)?.name
+        ?? (userData.default_company?.id === picked ? userData.default_company.name : null),
+      )
       // Honor a #section deep link / reload on the same section instead of
       // always landing on Companies with a mismatched hash.
       const hashView = location.hash.replace('#', '') as View
       const known = NAV_GROUPS.flatMap(g => g.items).some(i => i.id === hashView)
-      setView(['pair', 'lan'].includes(new URLSearchParams(location.search).get('view') || '') ? 'pair' : known ? hashView : 'companies')
-      // First-open Getting Started wizard (also resumes an unfinished
-      // run; ?wizard=1 / ?wizardStep=N reopen it explicitly).
+      const hashNeedsCompany = NAV_GROUPS.flatMap(g => g.items)
+        .some(i => i.id === hashView && i.requiresCompany)
+      setView(
+        ['pair', 'lan'].includes(new URLSearchParams(location.search).get('view') || '')
+          ? 'pair'
+          : known && (!hashNeedsCompany || picked)
+            ? hashView
+            : picked
+              ? 'dashboard'
+              : 'companies',
+      )
+      // Getting Started auto-opens iff the server says so for this
+      // account (onboarding.should_show): first-ever per account,
+      // never for legacy/finished accounts on a new device. Local
+      // inference is only a fallback for a backend without the field.
+      // ?wizard=1 / ?wizardStep=N reopen it explicitly.
       const params = new URLSearchParams(location.search)
       const stepParam = params.get('wizardStep')
+      const serverShouldShow = userData.onboarding
+        ? userData.onboarding.should_show
+        : authData?.onboarding_should_show
       if (stepParam !== null && /^\d+$/.test(stepParam)) {
         setWizardInitialStep(Number(stepParam))
         setWizardOpen(true)
-      } else if (params.has('wizard') || shouldAutoOpenWizard(userData.id)) {
+      } else if (
+        params.has('wizard') ||
+        serverShouldShow === true ||
+        (serverShouldShow === undefined && companies !== null &&
+          shouldAutoOpenWizardForAccount(userData.id, companies))
+      ) {
         setWizardInitialStep(undefined)
         setWizardOpen(true)
       }
@@ -604,6 +659,10 @@ function App() {
   const handleLogout = () => {
     logout()
     setUser(null)
+    // Per-account selection stays stored for this account's next
+    // login; the next account must not inherit it in memory.
+    setSelectedCompany(null)
+    setCompanyName(null)
     // Close every overlay so the next account does not inherit an
     // open tour/customize/palette from the previous one.
     setWizardOpen(false)
@@ -628,16 +687,16 @@ function App() {
 
   const handleCompanySelect = (companyId: string | null) => {
     setSelectedCompany(companyId)
-    if (!companyId) {
-      localStorage.removeItem('selectedCompany')
-      setView('companies')
-    } else {
-      const currentCompany = JSON.parse(localStorage.getItem('selectedCompany') || 'null')
-      if (currentCompany !== companyId) {
-        localStorage.setItem('selectedCompany', JSON.stringify(companyId))
-      }
-      setView('dashboard')
-    }
+    writeSelectedCompany(user?.id, companyId)
+    setView(companyId ? 'dashboard' : 'companies')
+  }
+
+  // Selected company deleted/left from the Companies page: re-point
+  // the selection without navigating away from that page.
+  const handleSelectedRemoved = (nextId: string | null) => {
+    setSelectedCompany(nextId)
+    writeSelectedCompany(user?.id, nextId)
+    if (!nextId) setCompanyName(null)
   }
 
   if (loading) {
@@ -663,6 +722,7 @@ function App() {
       <ToastProvider>
         <GettingStartedWizard
           userId={user?.id}
+          onboarding={user?.onboarding ?? null}
           initialStep={wizardInitialStep}
           onClose={handleWizardClose}
         />
@@ -670,8 +730,7 @@ function App() {
     )
   }
 
-  const storedCompanyId = localStorage.getItem('selectedCompany')
-  const currentCompanyId = selectedCompany || (storedCompanyId ? JSON.parse(storedCompanyId) : null)
+  const currentCompanyId = selectedCompany || readSelectedCompany(user?.id)
 
   // Flatten nav items for rendering with group context
   const allNavItems = NAV_GROUPS.flatMap(group =>
@@ -695,7 +754,7 @@ function App() {
 
   return (
     <ToastProvider>
-    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${mobileNavOpen ? 'mobile-nav-open' : ''}`} lang={getLocale()} dir={getDirection()}>
+    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${mobileNavOpen ? 'mobile-nav-open' : ''}`} data-viewport={viewportProfile} lang={getLocale()} dir={getDirection()}>
       {mobileNavOpen && (
         <button type="button" className="sidebar-backdrop" aria-label={t("إغلاق")}
           onClick={() => setMobileNavOpen(false)} />
@@ -706,7 +765,6 @@ function App() {
           {!sidebarCollapsed && (
             <div className="brand-text">
               <h1 className="app-title">NEXUS AI</h1>
-              <p className="app-description">{t("شركات افتراضية")}</p>
             </div>
           )}
           <button type="button"
@@ -803,7 +861,7 @@ function App() {
               title={t("تسجيل الخروج")}
               aria-label={t("تسجيل الخروج")}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg className="nav_logout-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
@@ -873,7 +931,7 @@ function App() {
         )}
         {view === 'companies' && (
           <div className="section">
-            <CompaniesSection onSelect={handleCompanySelect} userId={user?.id} />
+            <CompaniesSection onSelect={handleCompanySelect} userId={user?.id} selectedCompanyId={currentCompanyId} onSelectedRemoved={handleSelectedRemoved} />
           </div>
         )}
 

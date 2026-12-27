@@ -68,9 +68,9 @@ export function SkillsSection({ companyId }: { companyId: string }) {
 
   return (
     <div className="skills-section">
-      <h2>{t("المهارات وMCP لكل موظف")}</h2>
+      <div className="section-header"><h2>{t("المهارات وMCP لكل موظف")}</h2></div>
       <p>{t("كل موظف له مهاراته الخاصة وخوادم MCP المرتبطة به وحده. الأسرار تُحفظ مشفرة ولا تظهر أبدًا.")}</p>
-      {msg && <div className="error-message" role="status">{msg}</div>}
+      {msg && <div className="card" role="status" style={{ padding: '14px 18px', marginBottom: 16 }}>{msg}</div>}
       {loadError && (
         <div className="error-message error-state" role="alert">
           <span>{loadError}</span>
@@ -79,8 +79,8 @@ export function SkillsSection({ companyId }: { companyId: string }) {
       )}
       {loading && skills.length === 0 && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
       <div className="form-group">
-        <label>{t("الموظف")}</label>
-        <select value={empId} onChange={e => setEmpId(e.target.value)}>
+        <label htmlFor="skills-employee">{t("الموظف")}</label>
+        <select id="skills-employee" value={empId} onChange={e => setEmpId(e.target.value)}>
           {employees.map(e => <option key={e.id} value={e.id}>{e.name} — {e.role}</option>)}
         </select>
       </div>

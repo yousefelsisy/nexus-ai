@@ -245,7 +245,7 @@ class TestCompanyPermissions:
             == 404
         )
 
-    def test_member_and_viewer_cannot_patch_or_delete_admin_can_patch_not_delete(
+    def test_member_and_viewer_cannot_patch_or_delete_admin_can_patch_and_delete(
         self, client, test_session_factory
     ):
         owner_headers, company, project = self._setup(client, test_session_factory)
@@ -265,9 +265,9 @@ class TestCompanyPermissions:
             f"/projects/{project['id']}", json={"name": "ByAdmin"}, headers=admin_headers
         )
         assert patched.status_code == 200 and patched.json()["my_role"] == "admin"
-        assert client.delete(f"/projects/{project['id']}", headers=admin_headers).status_code == 403
-        # Company owner (also project owner here) can delete.
-        assert client.delete(f"/projects/{project['id']}", headers=owner_headers).status_code == 200
+        # Company admin has full permissions over own project
+        # resources, including delete.
+        assert client.delete(f"/projects/{project['id']}", headers=admin_headers).status_code == 200
 
     def test_create_linked_requires_member(self, client, test_session_factory):
         _, company, _ = self._setup(client, test_session_factory)

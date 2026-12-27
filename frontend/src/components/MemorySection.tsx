@@ -171,8 +171,8 @@ export function MemorySection({ companyId }: { companyId: string }) {
         <button
           className="btn btn-secondary"
           onClick={async () => {
-            await runRetention(companyId)
-            load()
+            try { await runRetention(companyId); load() }
+            catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
           }}
         >
           {t("تشغيل الاحتفاظ")}
@@ -263,8 +263,8 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 <button
                   className="btn btn-secondary"
                   onClick={async () => {
-                    await togglePinMemory(m.id, !m.pinned)
-                    load()
+                    try { await togglePinMemory(m.id, !m.pinned); load() }
+                    catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
                   }}
                 >
                   {m.pinned ? t("إلغاء التثبيت") : t("تثبيت")}
@@ -275,8 +275,8 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 <button
                   className="btn btn-secondary"
                   onClick={async () => {
-                    await updateMemory(m.id, { archived: !m.archived })
-                    load()
+                    try { await updateMemory(m.id, { archived: !m.archived }); load() }
+                    catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
                   }}
                 >
                   {m.archived ? t("إلغاء الأرشفة") : t("أرشفة")}

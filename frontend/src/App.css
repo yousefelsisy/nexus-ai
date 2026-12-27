@@ -4037,3 +4037,350 @@ input[type="checkbox"].nx-check { width: 18px !important; height: 18px !importan
   .search-trigger { width: auto; flex: 1 1 120px; max-width: 220px; }
   .breadcrumb { flex: none; }
 }
+
+/* ============================================================
+   Shell/responsive batch 2026-12-27 (round 2)
+   Brand centring, logout centring, sidebar bottom alignment,
+   tablet portrait labelled sidebar, login corner tools on the
+   empty side, admin board spacing, company owner controls.
+   Overrides accreted layers above (legacy margins such as
+   .brand-mark{margin-bottom} / .nav_logout{margin-top} from
+   old layers were knocking logo/logout off-centre).
+   ============================================================ */
+
+/* ---- Brand: logo + name exactly centred beside each other ---- */
+.brand-block {
+  display: flex; flex-direction: row; align-items: center;
+  gap: 12px; width: 100%; box-sizing: border-box;
+  text-align: start; justify-content: flex-start;
+}
+.brand-mark { margin: 0; align-self: center; }
+.brand-text {
+  flex: 1; min-width: 0; margin: 0;
+  display: flex; align-items: center; align-self: center;
+  min-height: 40px;
+}
+.app-title {
+  margin: 0; padding: 0; line-height: 1;
+  display: flex; align-items: center;
+}
+.app-description { display: none !important; }
+.sidebar-collapse-btn { margin: 0; margin-inline-start: auto; align-self: center; }
+.app.sidebar-collapsed .brand-block { flex-direction: column; align-items: center; }
+.app.sidebar-collapsed .sidebar-collapse-btn { margin-inline-start: 0; }
+
+/* ---- Sidebar bottom: correct alignment in LTR and RTL ---- */
+.sidebar-footer { width: 100%; box-sizing: border-box; margin-top: auto; }
+.local-first-pill {
+  width: 100%; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: flex-start;
+  text-align: start;
+}
+.sidebar-user {
+  width: 100%; box-sizing: border-box;
+  display: flex; align-items: center; gap: 12px;
+}
+.user-avatar { margin: 0; align-self: center; }
+.sidebar-user-text {
+  flex: 1; min-width: 0; margin: 0;
+  display: flex; flex-direction: column; justify-content: center;
+  text-align: start;
+}
+.nav_button { justify-content: flex-start; text-align: start; }
+.nav_label { text-align: start; }
+.nav_icon { margin: 0; align-self: center; }
+.nav_badge { margin-inline-start: auto; align-self: center; }
+
+/* ---- Logout: icon dead-centre in its button ---- */
+.nav_logout {
+  margin: 0; margin-inline-start: auto; padding: 0;
+  width: 40px; height: 40px; flex: none; align-self: center;
+  display: grid; place-items: center; line-height: 0;
+}
+.nav_logout svg, .nav_logout-icon { display: block; margin: 0; }
+.app.sidebar-collapsed .sidebar-user { flex-direction: column; align-items: center; }
+.app.sidebar-collapsed .nav_logout { margin-inline-start: 0; }
+
+/* ---- Login tools: opposite empty-side top corner from the form.
+   Form sits inline-end, brand inline-start, so tools go
+   inline-start (top-left LTR / top-right RTL), clear of the form. */
+.login-panel-tools {
+  position: absolute; top: 24px;
+  inset-inline-start: 24px; inset-inline-end: auto;
+}
+.desktop-shell .login-panel-tools { top: 58px; }
+
+/* ---- Language popover (portalled to body, fixed, anchored) ---- */
+.language-dropdown { margin: 0; z-index: 1200; box-sizing: border-box; }
+
+/* ---- Admin board: use the space, nothing crammed at the top ---- */
+.admin-board {
+  container-type: inline-size;
+  display: grid; gap: 26px; align-content: start; width: 100%;
+}
+.admin-board-header {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 24px; flex-wrap: wrap; padding-top: 6px;
+}
+.admin-board-heading { display: grid; gap: 10px; max-width: 72ch; }
+.admin-board-heading h2 { margin: 0; line-height: 1.3; }
+.admin-board-heading p { margin: 0; color: var(--muted); line-height: 1.7; }
+.admin-board-summary {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; gap: 12px; flex-wrap: wrap;
+}
+.admin-board-summary-chip {
+  display: grid; gap: 2px; justify-items: center;
+  min-width: 96px; padding: 14px 18px; border-radius: 15px;
+  border: 1px solid var(--border-soft); background: var(--surface);
+}
+.admin-board-summary-chip strong { font-size: 1.35rem; line-height: 1.1; }
+.admin-board-summary-chip span { color: var(--muted); font-size: .85rem; }
+.admin-board-grid {
+  display: grid; gap: 24px; align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+}
+.admin-board-card { padding: 28px; display: grid; gap: 18px; align-content: start; }
+.admin-board-card-head {
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+}
+.admin-board-card-head strong { font-size: 1.05rem; line-height: 1.45; }
+.admin-board-detail { white-space: pre-wrap; line-height: 1.75; color: var(--nav-text); }
+.admin-board-note { margin: 0; display: grid; gap: 9px; }
+.admin-board-note textarea {
+  min-height: 84px; padding: 13px 16px; border-radius: 13px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; line-height: 1.6; resize: vertical;
+}
+.admin-board-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.admin-board-actions .btn { min-height: 48px; padding: 12px 22px; }
+.admin-board-empty {
+  min-height: min(52dvh, 520px);
+  display: grid; place-items: center;
+  border: 1px dashed var(--border); border-radius: 20px;
+  padding: 40px 28px; background: var(--surface);
+}
+@container (max-width: 720px) {
+  .admin-board-header { flex-direction: column; }
+  .admin-board-summary-chip { min-width: 84px; flex: 1 1 84px; }
+  .admin-board-card { padding: 22px 20px; }
+  .admin-board-actions .btn { flex: 1 1 42%; justify-content: center; }
+}
+
+/* ---- Companies: owner controls, roles, archived ---- */
+.companies-header-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.company-create-form { display: grid; gap: 20px; padding: 28px; }
+.company-create-form h3 { margin: 0; }
+.company-create-form .form-group { margin: 0; }
+.company-card-content { display: grid; gap: 18px; height: 100%; align-content: start; }
+.company-info { display: grid; gap: 10px; align-content: start; }
+.company-info h3 { margin: 0; line-height: 1.4; }
+.company-desc { margin: 0; line-height: 1.65; color: var(--muted); }
+.company-badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.company-selected-badge {
+  background: var(--amber-soft); color: #9a5b06; border-color: var(--amber-border);
+  font-weight: 800;
+}
+.company-card-selected { border-color: var(--amber-border); box-shadow: 0 0 0 1px var(--amber-border); }
+.company-card-archived { opacity: .78; }
+.company-actions {
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  margin-top: auto; padding-top: 6px;
+}
+.company-actions .btn { min-height: 46px; padding: 11px 18px; }
+.companies-archived-title { margin: 10px 0 0; font-size: 1.12rem; }
+
+/* ---- Tablet portrait: labelled sidebar (names + icons), never
+   an icon-only rail. Geometry-driven so split-screen/foldables
+   follow the actual viewport; user-collapsed state still rails. */
+@media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
+  .app { grid-template-columns: 216px minmax(0, 1fr); }
+  .app.sidebar-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .app-header { padding: 22px 14px 18px; gap: 16px; align-items: stretch; }
+  .brand-block { flex-direction: row; align-items: center; padding: 2px 4px; }
+  .app:not(.sidebar-collapsed) .brand-text { display: flex !important; }
+  .app:not(.sidebar-collapsed) .company-switcher-text,
+  .app:not(.sidebar-collapsed) .sidebar-user-text { display: flex !important; }
+  .app:not(.sidebar-collapsed) .nav_label { display: block !important; }
+  .app:not(.sidebar-collapsed) .nav-group-label { display: flex !important; }
+  .app:not(.sidebar-collapsed) .local-first-pill { display: flex !important; }
+  .app:not(.sidebar-collapsed) .nav_badge { display: inline-flex !important; }
+  .sidebar-collapse-btn { margin-inline-start: auto; }
+  .app.sidebar-collapsed .sidebar-collapse-btn { margin-inline-start: 0; }
+  .company-switcher { justify-content: flex-start; padding: 12px; gap: 11px; }
+  .app.sidebar-collapsed .company-switcher { justify-content: center; }
+  .nav-group { margin-bottom: 20px; }
+  .nav_button { justify-content: flex-start; min-height: 48px; padding: 11px 12px; gap: 11px; }
+  .app.sidebar-collapsed .nav_button { justify-content: center; padding: 12px 8px; }
+  .sidebar-user { flex-direction: row; align-items: center; gap: 10px; padding: 2px 4px; }
+  .app.sidebar-collapsed .sidebar-user { flex-direction: column; }
+  .nav_logout { margin-inline-start: auto; }
+  .app.sidebar-collapsed .nav_logout { margin-inline-start: 0; }
+  .topbar, .presence-strip { padding-inline: 20px; }
+  .search-trigger { width: min(240px, 34vw); }
+  .app-content { padding: 28px 24px 42px; }
+  .settings-card-language, .settings-card-theme { grid-column: span 6; }
+  .settings-card-interface { grid-column: span 12; }
+  .stat-grid, .card-grid.stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-grid { grid-template-columns: 1fr; }
+  .wizard-choice-row { grid-template-columns: 1fr; }
+  .login-layout { grid-template-columns: 1fr; max-width: 520px; }
+  .login-brand { align-items: center; text-align: center; }
+  .login-features { display: none; }
+}
+
+/* ---- Tablet landscape: full labelled sidebar, roomy content.
+   Covers 721-1180 geometry plus large touch tablets to 1366. */
+@media (min-width: 721px) and (max-width: 900px) and (orientation: landscape) {
+  .app { grid-template-columns: 208px minmax(0, 1fr); }
+  .app.sidebar-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .app-header { padding: 20px 12px 16px; gap: 14px; align-items: stretch; }
+  .brand-block { flex-direction: row; align-items: center; padding: 2px 4px; }
+  .app:not(.sidebar-collapsed) .brand-text,
+  .app:not(.sidebar-collapsed) .company-switcher-text,
+  .app:not(.sidebar-collapsed) .sidebar-user-text { display: flex !important; }
+  .app:not(.sidebar-collapsed) .nav_label { display: block !important; }
+  .app:not(.sidebar-collapsed) .nav-group-label { display: flex !important; }
+  .app:not(.sidebar-collapsed) .local-first-pill { display: flex !important; }
+  .company-switcher { justify-content: flex-start; padding: 11px 12px; }
+  .app.sidebar-collapsed .company-switcher { justify-content: center; }
+  .nav_button { justify-content: flex-start; min-height: 46px; padding: 10px 12px; }
+  .app.sidebar-collapsed .nav_button { justify-content: center; }
+  .sidebar-user { flex-direction: row; align-items: center; }
+  .app.sidebar-collapsed .sidebar-user { flex-direction: column; }
+  .app-content { padding: 26px 24px 40px; }
+  .topbar, .presence-strip { padding-inline: 20px; }
+}
+@media (min-width: 1181px) and (max-width: 1366px) and (orientation: landscape) and (pointer: coarse) {
+  .app { grid-template-columns: 232px minmax(0, 1fr); }
+  .app.sidebar-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .app-content { padding: 30px 32px 44px; }
+}
+/* Short landscape viewports (tablet landscape, split-screen):
+   compress vertical rhythm so the whole sidebar fits/scrolls well. */
+@media (min-width: 721px) and (max-height: 820px) and (orientation: landscape) {
+  .app-header { padding: 18px 14px 14px; gap: 12px; }
+  .brand-mark { width: 36px; height: 36px; }
+  .brand-text { min-height: 36px; }
+  .company-switcher { padding: 10px 12px; }
+  .nav-group { margin-bottom: 14px; }
+  .nav-group-label, .nav-group-header { min-height: 32px; margin-bottom: 6px; }
+  .nav-group-items { gap: 4px; }
+  .nav_button { min-height: 44px; padding: 9px 12px; }
+  .sidebar-footer { padding-top: 14px; gap: 12px; }
+  .local-first-pill { padding: 9px 12px; }
+}
+/* Touch devices: comfortable targets regardless of width. */
+@media (pointer: coarse) {
+  .nav_button { min-height: 52px; }
+  .language-btn { min-height: 48px; }
+  .sidebar-collapse-btn, .nav_logout { width: 44px; height: 44px; }
+}
+@media (pointer: coarse) and (max-height: 820px) and (orientation: landscape) {
+  .nav_button { min-height: 46px; }
+}
+
+/* Phone: login tools stay in the empty top corner, clear of form. */
+@media (max-width: 720px) {
+  .login-panel-tools {
+    top: 14px; inset-inline-start: 14px; inset-inline-end: auto; padding: 6px;
+  }
+  .admin-board-grid { grid-template-columns: 1fr; }
+  .companies-header-actions { width: 100%; }
+  .companies-header-actions .btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* Tablet leaks from the old 641-1100 icon-rail layer: badges were
+   absolutely positioned, nav gap zeroed, language button icon-only. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .nav_badge { position: static; min-width: 24px; padding: 1px 8px; }
+  .nav_button { gap: 11px; }
+  .app-header { overflow-y: auto; overflow-x: hidden; }
+  .login-panel-tools .language-btn,
+  .settings-card .language-btn {
+    width: auto; height: auto; min-height: 48px;
+    padding: 10px 15px; justify-content: center;
+  }
+  .login-panel-tools .language-btn span:not(:first-child),
+  .settings-card .language-btn span:not(:first-child) { display: inline; }
+}
+
+/* ---- Page audit 2026-12-28: no hover pop, roomy wrapping actions ---- */
+/* Hover must never move layout (old "pop" complaint): colour/shadow
+   feedback only, on buttons, cards, stats, chips and nav alike. */
+.btn:hover, .nav_button:hover, .card:hover, .company-card:hover,
+.provider-card:hover, .employee-card:hover, .task-card:hover,
+.tool-card:hover, .stat-card:hover, .clickable:hover,
+.presence-chip:hover, .presence-pill:hover, .unassigned-item:hover {
+  transform: none;
+}
+/* Action rows wrap instead of cramming/overflowing on narrow widths. */
+.company-actions, .provider-actions, .employee-actions,
+.project-actions, .memory-card-actions, .admin-board-actions,
+.lan-actions, .settings-actions, .header-actions,
+.companies-header-actions, .board-tabs {
+  flex-wrap: wrap;
+}
+/* Long names/URLs/titles wrap inside cards, never overlap neighbours. */
+.company-card h3, .provider-card h3, .employee-card h3,
+.project-card h3, .task-card h3, .overview-row-main strong,
+.presence-name, .notif-what strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.provider-url, .project-folder { overflow-wrap: anywhere; }
+/* Section titles keep clear space from the content under them. */
+.section > h2, .skills-section > h2 { margin: 0 0 18px; }
+.skills-section > h3, .boards-section h3 { margin-top: 28px; }
+
+/* ---- Final verification 2026-12-28: screenshot-found defects ---- */
+/* Login brand mark: the global .brand-mark{align-self:center} (sidebar
+   centring) pulled the login logo to the column centre, away from the
+   title/tagline/features it belongs with. Align it with them; the
+   stacked layout below re-centres it with the centred text. */
+.login-brand .brand-mark { align-self: flex-start; }
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 860px) {
+  .login-brand .brand-mark { align-self: center; }
+}
+/* Topbar notifications: tablet-portrait ".nav_label{display:block
+   !important}" leaked into the topbar bell, showing a stray truncated
+   "N…" label and inflating the bell to ~235px, crowding search. */
+.topbar .notif-wrap .nav_label { display: none !important; }
+.topbar .notif-wrap > .nav_button { width: auto; }
+/* Tablet portrait brand: "NEXUS AI" wrapped onto two lines beside the
+   logo. Keep it on one line, vertically centred with the mark. */
+@media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
+  .app { grid-template-columns: 232px minmax(0, 1fr); }
+  .app.sidebar-collapsed { grid-template-columns: 82px minmax(0, 1fr); }
+  .brand-block { gap: 10px; }
+  .app-title { white-space: nowrap; font-size: 1rem; }
+}
+/* Tablet sidebar names must stay readable: long labels
+   ("Meetings & growth", "Updates & Backup") were ellipsis-truncated.
+   Let them wrap to a second line instead of clipping. */
+@media (min-width: 721px) and (max-width: 1366px) {
+  .app:not(.sidebar-collapsed) .nav_label {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    line-height: 1.3; overflow-wrap: break-word;
+  }
+}
+/* Logout icon dead-centre: an accreted justify-content:flex-start
+   layer left the 18px icon flush with the button's inline-start edge
+   (measured x=200 in a 40px button at x=199). Centre on both axes. */
+.nav_logout {
+  justify-content: center; justify-items: center;
+  align-content: center; align-items: center;
+}
+/* Tablet portrait topbar: breadcrumb + search + tools crowded the
+   search field down to "Search e…". The page title below already
+   names the page, so drop the breadcrumb at this geometry. */
+@media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
+  .topbar .breadcrumb { display: none; }
+  .topbar .search-trigger { flex: 1 1 auto; width: auto; max-width: 320px; }
+}
+@media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
+  .topbar-actions { flex: 1 1 auto; justify-content: flex-end; }
+}
+@media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
+  .topbar .search-trigger { width: min(320px, 46vw) !important; }
+}
