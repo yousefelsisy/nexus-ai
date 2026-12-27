@@ -3,6 +3,59 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.0] - 2026-12-27
+
+Fix round from a full page-by-page review on desktop, tablet and
+phone: data that vanished after page load, registration that froze
+the server, unlimited accounts, HTTPS for the local network, a
+full-page Getting Started, an office build palette with chairs,
+and UI polish everywhere. README screenshots refreshed with clean
+English-default captures.
+
+### Fixed
+- Companies/employees/tasks cards no longer turn transparent after
+  the entrance animation (the "empty page" bug); data stays visible.
+- Password hashing moved off the server event loop, so registering
+  on a tablet no longer freezes every request on every device.
+- Language settings page position in Arabic/RTL and English;
+  create-employee/department now open a proper centered dialog
+  instead of a tiny strip at the top (same pattern everywhere).
+- Local Network device list: disconnected devices are removed, the
+  host computer is not listed, and devices show their name or
+  OS/browser.
+
+### Added
+- Unlimited accounts: registration stays open on desktop, tablet
+  and phone; each device can use its own account.
+- `data/nexus-data.json` project data file (no secrets) alongside
+  the database.
+- HTTPS with a self-signed certificate and a fingerprint to verify,
+  so local-network traffic is encrypted.
+- Office build palette: a Build button under the 2D/3D office opens
+  a tray of 14 items with 3D previews and names, placeable anywhere;
+  desks restyled with a chair at every desk.
+- Notifications open/close with animation and can be deleted one by
+  one or all at once.
+
+### Changed
+- Getting Started is a full page whose first question is whether
+  you have used the app before: restore a backup or start fresh,
+  then guided steps; the duplicated export/backup choice is gone.
+- Sidebar collapse arrow lives inside the sidebar (pointing in/out),
+  category headers get a normal-sized hover area, the useless
+  company-card chevron and Live button are removed, and the logout
+  icon is centered.
+- The app bar slides away on scroll down and back on scroll up;
+  title bar and every scrollbar follow the theme.
+- Hover-pop and click-pop animation on buttons, fields and cards
+  instead of a thin white outline; wider spacing in task creation,
+  Skills and Tools; rounded Projects search; Settings uses its
+  empty space; login language/theme buttons sit neatly top-right.
+- Local Network button is now simply "Create QR code".
+- Tablet landscape and portrait layouts are fully responsive; the
+  same fixes apply on phone, tablet and desktop.
+- UI strings grew to 1,183 across 57 languages.
+
 ## [0.10.0] - 2026-12-27
 
 Redesign release: warm clean design language across the whole app,

@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl } from '../src/lib.js';
+import { choosePort, findFreePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl, titleBarTheme } from '../src/lib.js';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
@@ -138,5 +138,16 @@ describe('isBackendUrl', () => {
     assert.equal(isBackendUrl('https://127.0.0.1:8000/', 8000), false);
     assert.equal(isBackendUrl('http://localhost:8000/', 8000), false);
     assert.equal(isBackendUrl('not a url', 8000), false);
+  });
+});
+
+describe('titleBarTheme', () => {
+  it('matches the warm light/dark surface tokens and falls back to light', () => {
+    assert.deepEqual(titleBarTheme('light'), { color: '#ffffff', symbolColor: '#221d15', height: 44 });
+    assert.deepEqual(titleBarTheme('dark'), { color: '#2a2119', symbolColor: '#f4ecdb', height: 44 });
+    assert.deepEqual(titleBarTheme('bogus'), titleBarTheme('light'));
+    const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /titleBarOverlay: titleBarTheme\('light'\)/);
+    assert.match(main, /setTitleBarOverlay\(titleBarTheme\(theme\)\)/);
   });
 });

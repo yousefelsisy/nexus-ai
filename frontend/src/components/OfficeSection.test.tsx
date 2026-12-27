@@ -795,3 +795,51 @@ describe('isometric 2D projection', () => {
     expect(officeHelpers.isoCanvasSize(28, 18, origin).width).toBeGreaterThan(800)
   })
 })
+
+describe('bottom build palette + desk chairs', () => {
+  it('Build button opens a palette with a preview thumbnail and name for every item', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+
+    const palette = screen.getByTestId('build-palette')
+    expect(palette).not.toHaveClass('open')
+    fireEvent.click(screen.getByTestId('build-toggle'))
+    expect(palette).toHaveClass('open')
+    expect(screen.getByTestId('build-toggle')).toHaveAttribute('aria-expanded', 'true')
+
+    // 6 build tools + 8 decor pieces, each with an SVG preview + name.
+    const items = palette.querySelectorAll('.nx-build-item')
+    expect(items).toHaveLength(14)
+    items.forEach((item) => {
+      expect(item.querySelector('svg.nx-build-thumb')).toBeTruthy()
+      expect(item.querySelector('.nx-build-name')?.textContent?.trim()).toBeTruthy()
+    })
+    for (const kind of ['plant', 'sofa', 'table', 'rug', 'lamp', 'shelf', 'board', 'chair']) {
+      expect(palette.querySelector(`[data-decor-kind="${kind}"]`)).toBeTruthy()
+    }
+
+    // Picking an item arms placement anywhere on the floor.
+    fireEvent.click(palette.querySelector('[data-decor-kind="chair"]')!)
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.mouseMove(canvas, iso(14, 10))
+    expect(screen.getByTestId('build-ghost')).toBeInTheDocument()
+    fireEvent.click(canvas, iso(14, 10))
+    const placed = document.querySelector('[data-decor-item-kind="chair"]')
+    expect(placed).toBeTruthy()
+  })
+
+  it('every desk has a chair in 2D, assigned or empty', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.getByTestId('desk-chair-desk_1')).toBeInTheDocument()
+    expect(screen.getByTestId('desk-chair-desk_2')).toBeInTheDocument()
+  })
+})

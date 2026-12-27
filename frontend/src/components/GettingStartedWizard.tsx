@@ -5,7 +5,8 @@ import { createCompany } from '../api/companies'
 import { createProvider } from '../api/providers'
 import { createEmployee } from '../api/employees'
 import { getLanStatus, startLan, stopLan } from '../api/lan'
-import { backupBeforeUpdate, exportBackup } from '../api/updates'
+import { exportBackup, importBackup, listLocalBackups, restoreLocalBackup, type LocalBackup } from '../api/updates'
+import { applyTheme as applyAppTheme, storedTheme } from '../shared/theme'
 import { friendlyError } from '../shared/errors'
 import {
   WIZARD_STEP_COUNT,
@@ -23,39 +24,28 @@ interface GettingStartedWizardProps {
   onClose: (result: 'completed' | 'skipped', companyId: string | null) => void
 }
 
-const STEP_LABELS = [
+const GUIDED_STEP_LABELS = [
+  { label: "هل استخدمت البرنامج من قبل؟" },
   { label: "اللغة" },
   { label: "المظهر" },
   { label: "شركتك الأولى" },
   { label: "مزود الذكاء الاصطناعي (اختياري)" },
   { label: "المدير التنفيذي أو أول موظف" },
   { label: "الشبكة المحلية" },
-  { label: "النسخ الاحتياطي والتصدير" },
+  { label: "نسخة احتياطية واحدة" },
+]
+const RETURNING_STEP_LABELS = [
+  { label: "هل استخدمت البرنامج من قبل؟" },
+  { label: "المتابعة أو الاستعادة" },
 ]
 
-function storedTheme(): 'light' | 'dark' {
-  try {
-    return localStorage.getItem('nexus-theme') === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
-function applyTheme(theme: 'light' | 'dark') {
-  document.documentElement.dataset.theme = theme
-  try {
-    localStorage.setItem('nexus-theme', theme)
-  } catch {
-    /* storage unavailable */
-  }
-}
 
 /**
- * First-open Getting Started wizard: language, theme, company,
- * optional AI provider, CEO/first employee, local-network access and
- * a backup reminder. Every step is skippable, progress persists
- * locally (resumable, reopenable from the sidebar), and each step
- * applies through the same APIs the main UI uses.
+ * Getting Started as a full page (not an overlay). First question:
+ * used the program before? Returning users continue with their data
+ * or restore a backup; new users get guided steps (language, theme,
+ * company, optional provider, CEO, local network, one backup file).
+ * Progress persists locally and every step uses the main UI APIs.
  */
 export function GettingStartedWizard({ userId, initialStep, onClose }: GettingStartedWizardProps) {
   const [progress, setProgress] = useState<WizardProgress>(() => {
@@ -63,10 +53,11 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     return {
       ...saved,
       status: 'in-progress',
-      step:
-        initialStep !== undefined
-          ? Math.min(WIZARD_STEP_COUNT - 1, Math.max(0, initialStep))
-          : saved.step,
+      step: (() => {
+        const wanted = initialStep !== undefined ? initialStep : saved.step
+        const max = saved.usedBefore === true ? 1 : WIZARD_STEP_COUNT - 1
+        return Math.min(max, Math.max(0, wanted))
+      })(),
       language: saved.language || getLocale(),
       theme: storedTheme(),
     }
@@ -76,12 +67,17 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [lanRunning, setLanRunning] = useState<boolean | null>(null)
+  const [localBackups, setLocalBackups] = useState<LocalBackup[]>([])
+  const restoreFileRef = useRef<HTMLInputElement>(null)
   const finishedRef = useRef(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lanTouchedRef = useRef(false)
 
   const step = progress.step
-  const isLast = step === WIZARD_STEP_COUNT - 1
+  const returning = progress.usedBefore === true
+  const stepLabels = returning ? RETURNING_STEP_LABELS : GUIDED_STEP_LABELS
+  const totalSteps = stepLabels.length
+  const isLast = step === totalSteps - 1
 
   // Persist every change so closing/reloading mid-wizard resumes here.
   useEffect(() => {
@@ -97,7 +93,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
   // Reflect the real LAN state when that step opens (unless the user
   // already changed the toggle/port in this wizard run).
   useEffect(() => {
-    if (step !== 5 || lanTouchedRef.current) return
+    if (step !== 6 || lanTouchedRef.current) return
     let cancelled = false
     getLanStatus()
       .then((status) => {
@@ -117,11 +113,20 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     }
   }, [step])
 
+  useEffect(() => {
+    if (step !== 1 || progress.usedBefore !== true) return
+    let cancelled = false
+    listLocalBackups()
+      .then((rows) => { if (!cancelled) setLocalBackups(rows) })
+      .catch(() => { if (!cancelled) setLocalBackups([]) })
+    return () => { cancelled = true }
+  }, [step, progress.usedBefore])
+
   const patch = (values: Partial<WizardProgress>) =>
     setProgress((p) => ({ ...p, ...values }))
 
   const goTo = (next: number) =>
-    patch({ step: Math.min(WIZARD_STEP_COUNT - 1, Math.max(0, next)) })
+    patch({ step: Math.min(totalSteps - 1, Math.max(0, next)) })
 
   const close = (result: 'completed' | 'skipped') => {
     finishedRef.current = true
@@ -146,24 +151,37 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     setNotice(null)
     try {
       if (step === 0) {
-        if (progress.language !== getLocale()) {
-          // Persist the next step first: setLocale reloads the page,
-          // and the wizard resumes on the theme step in the new
-          // language instead of restarting.
-          saveWizardProgress({ ...progress, step: 1, status: 'in-progress' }, userId)
-          setLocale(progress.language)
+        if (progress.usedBefore === null) {
+          setError(t("اختر إجابة للمتابعة."))
           return
         }
         goTo(1)
         return
       }
+      if (step === 1 && returning) {
+        // Continue/restore are explicit choices on this step; the
+        // footer Next button is hidden there.
+        return
+      }
       if (step === 1) {
-        applyTheme(progress.theme)
+        if (progress.language !== getLocale()) {
+          // Persist the next step first: setLocale reloads the page,
+          // and the wizard resumes on the theme step in the new
+          // language instead of restarting.
+          saveWizardProgress({ ...progress, step: 2, status: 'in-progress' }, userId)
+          setLocale(progress.language)
+          return
+        }
         goTo(2)
         return
       }
+      if (step === 2) {
+        applyAppTheme(progress.theme, true)
+        goTo(3)
+        return
+      }
       setBusy(true)
-      if (step === 2 && !progress.companyId) {
+      if (step === 3 && !progress.companyId) {
         if (!progress.companyName.trim()) {
           setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
           return
@@ -172,7 +190,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
           progress.companyName.trim(),
           progress.companyDescription.trim(),
         )
-        patch({ companyId: company.id, step: 3 })
+        patch({ companyId: company.id, step: 4 })
         try {
           localStorage.setItem('selectedCompany', JSON.stringify(company.id))
         } catch {
@@ -180,7 +198,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
         }
         return
       }
-      if (step === 3 && !progress.providerId) {
+      if (step === 4 && !progress.providerId) {
         const name = progress.providerName.trim()
         const baseUrl = progress.providerBaseUrl.trim()
         if (name || baseUrl || providerSecret) {
@@ -190,14 +208,13 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
           }
           const provider = await createProvider(name, baseUrl, providerSecret)
           setProviderSecret('')
-          patch({ providerId: provider.id, step: 4 })
+          patch({ providerId: provider.id, step: 5 })
           return
         }
-        // Empty optional step: Continue simply moves on.
-        goTo(4)
+        goTo(5)
         return
       }
-      if (step === 4 && !progress.employeeId) {
+      if (step === 5 && !progress.employeeId) {
         if (!progress.companyId) {
           setError(t("أنشئ شركة أولًا لإضافة موظف، أو تخطَّ هذه الخطوة."))
           return
@@ -225,10 +242,10 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
           can_manage_tasks: true,
           can_manage_memory: true,
         })
-        patch({ employeeId: employee.id, step: 5 })
+        patch({ employeeId: employee.id, step: 6 })
         return
       }
-      if (step === 5) {
+      if (step === 6) {
         if (progress.lanEnabled) {
           if (
             !Number.isInteger(progress.lanPort) ||
@@ -240,13 +257,13 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
           }
           const status = await startLan(progress.lanPort)
           setLanRunning(status.running)
-          patch({ lanPort: status.port ?? progress.lanPort, step: 6 })
+          patch({ lanPort: status.port ?? progress.lanPort, step: 7 })
         } else {
           if (lanRunning) {
             const status = await stopLan()
             setLanRunning(status.running)
           }
-          goTo(6)
+          goTo(7)
         }
         return
       }
@@ -262,13 +279,16 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     }
   }
 
-  const handleBackup = async () => {
+  // One backup meaning only: a single downloadable backup file the
+  // user keeps and can restore from this page later. No second
+  // local/export pair with overlapping names.
+  const handleExport = async () => {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      await backupBeforeUpdate()
-      setNotice(t("تم إنشاء النسخة الاحتياطية"))
+      await exportBackup()
+      setNotice(t("تم تنزيل ملف النسخة الاحتياطية. احتفظ به في مكان آمن."))
     } catch (err) {
       fail(err)
     } finally {
@@ -276,13 +296,29 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
     }
   }
 
-  const handleExport = async () => {
+  const handleRestoreFile = async (file: File) => {
     if (busy) return
+    if (!window.confirm(t("استيراد هذه النسخة سيستبدل بياناتك الحالية بعد إعادة التشغيل. سيتم حفظ نسخة احتياطية من بياناتك الحالية أولًا. متابعة؟"))) return
     setBusy(true)
     setError(null)
     try {
-      await exportBackup()
-      setNotice(t("تم تصدير النسخة الاحتياطية"))
+      await importBackup(file)
+      setNotice(t("تم الاستيراد بنجاح. أغلق البرنامج وافتحه من جديد لتطبيق البيانات المستوردة."))
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRestoreLocal = async (name: string) => {
+    if (busy) return
+    if (!window.confirm(t("استيراد هذه النسخة سيستبدل بياناتك الحالية بعد إعادة التشغيل. سيتم حفظ نسخة احتياطية من بياناتك الحالية أولًا. متابعة؟"))) return
+    setBusy(true)
+    setError(null)
+    try {
+      await restoreLocalBackup(name)
+      setNotice(t("تم الاستيراد بنجاح. أغلق البرنامج وافتحه من جديد لتطبيق البيانات المستوردة."))
     } catch (err) {
       fail(err)
     } finally {
@@ -291,13 +327,8 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
   }
 
   return (
-    <div className="wizard-overlay" lang={getLocale()} dir={getDirection()}>
-      <div
-        className="wizard-card card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="wizard-title"
-      >
+    <div className="wizard-page" lang={getLocale()} dir={getDirection()}>
+      <main className="wizard-card card" aria-labelledby="wizard-title">
         <div className="wizard-header">
           <div className="wizard-heading">
             <p className="wizard-eyebrow">{t("البدء")}</p>
@@ -326,19 +357,19 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             className="wizard-progress-bar"
             role="progressbar"
             aria-valuemin={1}
-            aria-valuemax={WIZARD_STEP_COUNT}
+            aria-valuemax={totalSteps}
             aria-valuenow={step + 1}
-            aria-label={t("الخطوة {0} من {1}", { 0: step + 1, 1: WIZARD_STEP_COUNT })}
+            aria-label={t("الخطوة {0} من {1}", { 0: step + 1, 1: totalSteps })}
           >
-            <span style={{ width: `${((step + 1) / WIZARD_STEP_COUNT) * 100}%` }} />
+            <span style={{ width: `${((step + 1) / totalSteps) * 100}%` }} />
           </div>
           <p className="wizard-step-count">
-            {t("الخطوة {0} من {1}", { 0: step + 1, 1: WIZARD_STEP_COUNT })}
+            {t("الخطوة {0} من {1}", { 0: step + 1, 1: totalSteps })}
             {' · '}
-            {t(STEP_LABELS[step].label)}
+            {t(stepLabels[step].label)}
           </p>
           <ol className="wizard-steps">
-            {STEP_LABELS.map((item, index) => (
+            {stepLabels.map((item, index) => (
               <li key={item.label}>
                 <button
                   type="button"
@@ -356,6 +387,88 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
 
         <div className="wizard-body">
           {step === 0 && (
+            <div className="form">
+              <h3>{t("هل استخدمت البرنامج من قبل؟")}</h3>
+              <p className="wizard-hint">
+                {t("لو هذه أول مرة، سنجهّز كل شيء معك خطوة بخطوة. لو استخدمته من قبل، يمكنك المتابعة كما أنت أو استعادة نسخة احتياطية.")}
+              </p>
+              <div className="wizard-choice-row" role="radiogroup" aria-label={t("هل استخدمت البرنامج من قبل؟")}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={progress.usedBefore === false}
+                  className={`wizard-choice wizard-path-choice ${progress.usedBefore === false ? 'selected' : ''}`}
+                  onClick={() => patch({ usedBefore: false })}
+                  disabled={busy}
+                >
+                  <strong>{t("لا، هذه أول مرة")}</strong>
+                  <span>{t("ابدأ من الصفر بإعداد موجّه: اللغة والمظهر وشركتك وأول موظف.")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={progress.usedBefore === true}
+                  className={`wizard-choice wizard-path-choice ${progress.usedBefore === true ? 'selected' : ''}`}
+                  onClick={() => patch({ usedBefore: true })}
+                  disabled={busy}
+                >
+                  <strong>{t("نعم، استخدمته من قبل")}</strong>
+                  <span>{t("تابع ببياناتك الحالية، أو استعد نسخة احتياطية سابقة.")}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 1 && progress.usedBefore === true && (
+            <div className="form">
+              <h3>{t("كيف تريد المتابعة؟")}</h3>
+              <div className="wizard-choice-row">
+                <button type="button" className="wizard-choice wizard-path-choice" onClick={() => close('completed')} disabled={busy}>
+                  <strong>{t("المتابعة ببياناتي الحالية")}</strong>
+                  <span>{t("ادخل البرنامج كما هو، من غير تغيير أي شيء.")}</span>
+                </button>
+                <div className="wizard-choice wizard-path-choice wizard-restore-box">
+                  <strong>{t("استعادة نسخة احتياطية")}</strong>
+                  <span>{t("اختر ملف نسخة احتياطية نزّلته من قبل، أو استعد نسخة محفوظة على هذا الجهاز.")}</span>
+                  <label className="btn btn-primary wizard-restore-file">
+                    {t("اختيار ملف النسخة الاحتياطية")}
+                    <input
+                      ref={restoreFileRef}
+                      type="file"
+                      accept=".zip,application/zip"
+                      hidden
+                      aria-label={t("اختيار ملف النسخة الاحتياطية")}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ''
+                        if (file) void handleRestoreFile(file)
+                      }}
+                    />
+                  </label>
+                  {localBackups.length > 0 && (
+                    <div className="wizard-local-backups">
+                      {localBackups.map((backup) => (
+                        <div key={backup.name} className="wizard-local-backup">
+                          <span dir="ltr">{backup.name}</span>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
+                            onClick={() => void handleRestoreLocal(backup.name)}>
+                            {t("استعادة هذه النسخة")}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button type="button" className="link-button wizard-guided-link" disabled={busy}
+                onClick={() => patch({ usedBefore: false, step: 1 })}>
+                {t("أو ابدأ الإعداد الموجّه من الصفر")}
+              </button>
+            </div>
+          )}
+
+          {step === 1 && !returning && (
             <div className="form">
               <h3>{t("اختر لغتك")}</h3>
               <div className="form-group">
@@ -376,7 +489,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 1 && (
+          {step === 2 && (
             <div className="form">
               <h3>{t("اختر المظهر")}</h3>
               <div className="wizard-choice-row" role="radiogroup" aria-label={t("المظهر")}>
@@ -394,7 +507,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
                     className={`wizard-choice wizard-choice-${option.value} ${progress.theme === option.value ? 'selected' : ''}`}
                     onClick={() => {
                       patch({ theme: option.value })
-                      applyTheme(option.value)
+                      applyAppTheme(option.value, true)
                     }}
                     disabled={busy}
                   >
@@ -406,7 +519,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 2 && (
+          {step === 3 && (
             <div className="form">
               <h3>{t("أنشئ شركتك")}</h3>
               <p className="wizard-hint">
@@ -444,7 +557,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 3 && (
+          {step === 4 && (
             <div className="form">
               <h3>{t("مزود الذكاء الاصطناعي (اختياري)")}</h3>
               <p className="wizard-hint">
@@ -497,7 +610,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 4 && (
+          {step === 5 && (
             <div className="form">
               <h3>{t("المدير التنفيذي أو أول موظف")}</h3>
               <p className="wizard-hint">
@@ -539,7 +652,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 5 && (
+          {step === 6 && (
             <div className="form">
               <h3>{t("الشبكة المحلية")}</h3>
               <p className="wizard-hint">
@@ -579,18 +692,15 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
             </div>
           )}
 
-          {step === 6 && (
+          {step === 7 && (
             <div className="form">
-              <h3>{t("النسخ الاحتياطي والتصدير")}</h3>
+              <h3>{t("نسخة احتياطية واحدة")}</h3>
               <p className="wizard-hint">
-                {t("أنشئ نسخة احتياطية الآن واحتفظ بها في مكان آمن. يمكنك التصدير لاحقًا من التحديثات والنسخ الاحتياطي.")}
+                {t("نزّل ملف نسخة احتياطية واحدًا واحتفظ به في مكان آمن. من هذا الملف وحده يمكنك استعادة بياناتك لاحقًا من صفحة البدء.")}
               </p>
               <div className="wizard-action-row">
-                <button type="button" className="btn btn-secondary" onClick={handleBackup} disabled={busy}>
-                  {t("إنشاء نسخة احتياطية")}
-                </button>
-                <button type="button" className="btn btn-secondary" onClick={handleExport} disabled={busy}>
-                  {t("تصدير نسخة احتياطية")}
+                <button type="button" className="btn btn-primary" onClick={handleExport} disabled={busy}>
+                  {t("تنزيل ملف النسخة الاحتياطية")}
                 </button>
               </div>
             </div>
@@ -628,7 +738,7 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
                 {t("السابق")}
               </button>
             )}
-            {!isLast && (
+            {!isLast && step > 0 && !returning && (
               <button
                 type="button"
                 className="btn btn-ghost"
@@ -638,17 +748,19 @@ export function GettingStartedWizard({ userId, initialStep, onClose }: GettingSt
                 {t("تخطي هذه الخطوة")}
               </button>
             )}
+            {!(returning && step === 1) && (
             <button
               type="button"
               className="btn btn-primary"
               onClick={handleContinue}
-              disabled={busy}
+              disabled={busy || (step === 0 && progress.usedBefore === null)}
             >
               {busy ? t("جاري الحفظ...") : isLast ? t("إنهاء الإعداد") : t("التالي")}
             </button>
+            )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   )
 }

@@ -14,6 +14,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
 
   return (
     <div className="page page-center" lang={getLocale()} dir={getDirection()}>
+      <div className="login-panel-tools"><ThemeToggle /><LanguageSwitcher /></div>
       <div className="login-layout">
         <div className="login-brand">
           <div className="brand-mark" aria-hidden="true">N</div>
@@ -50,7 +51,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         </div>
 
         <div className="login-form-panel">
-          <div className="login-panel-tools"><ThemeToggle /><LanguageSwitcher /></div>
           <div className="card">
             <h2 className="card-title">{showRegister ? t("إنشاء حساب جديد") : t("تسجيل الدخول")}</h2>
 

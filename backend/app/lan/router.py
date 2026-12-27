@@ -12,7 +12,7 @@ from app import db
 from app.auth import decode_token, get_current_user
 from app.db import RefreshToken, User
 from app.lan import manager as lan_manager
-from app.lan.devices import device_public
+from app.lan.devices import device_is_connected, device_public, is_host_address
 from app.lan.manager import MAX_PORT, MIN_PORT, AlreadyRunningError, PortInUseError, manager
 
 router = APIRouter(prefix="/lan", tags=["lan"])
@@ -26,6 +26,9 @@ def _admin(user: User = Depends(get_current_user)) -> User:
 
 class StartRequest(BaseModel):
     port: int | None = Field(default=None, ge=MIN_PORT, le=MAX_PORT)
+    # None keeps the saved choice; True serves TLS with the stored
+    # self-signed certificate, False plain HTTP.
+    https: bool | None = None
 
 
 @router.get("/status")
@@ -35,13 +38,15 @@ async def lan_status(user: User = Depends(_admin)):
 
 @router.post("/start")
 async def lan_start(request: Request, body: StartRequest | None = None, user: User = Depends(_admin)):
-    port = body.port if body and body.port is not None else lan_manager.load_settings()["port"]
+    saved = lan_manager.load_settings()
+    port = body.port if body and body.port is not None else saved["port"]
+    https = body.https if body and body.https is not None else saved["https"]
     try:
         # Blocking wait-for-started (<=10s worst case, normally ms) runs
         # in a thread so the primary server's event loop stays free.
         import asyncio
 
-        return await asyncio.to_thread(manager.start, request.app, port)
+        return await asyncio.to_thread(manager.start, request.app, port, https)
     except PortInUseError as exc:
         return JSONResponse(
             status_code=409,
@@ -109,8 +114,46 @@ async def lan_devices(
             current_sid = decode_token(auth[7:].strip()).get("sid")
         except Exception:
             current_sid = None
-    devices = [device_public(row, owner, current_sid) for row, owner in rows]
+    # Connected devices only: hide the host computer itself (loopback
+    # or its own LAN address) and sessions with no authenticated
+    # activity in the expiry window, so a disconnected phone drops
+    # off promptly instead of lingering for the remember-me lifetime.
+    # include_inactive=true is the admin audit view and keeps both.
+    host_ips = set(lan_manager.lan_ipv4_addresses())
+    devices = []
+    for row, owner in rows:
+        if not include_inactive:
+            if is_host_address(row.ip_address, host_ips):
+                continue
+            if not device_is_connected(row):
+                continue
+        devices.append(device_public(row, owner, current_sid))
     return {"devices": devices, "count": len(devices)}
+
+
+@router.post("/heartbeat")
+async def lan_heartbeat(request: Request, user: User = Depends(get_current_user)):
+    """Presence ping for app clients. Any authenticated request already
+    notes activity in memory; this gives a client with nothing else to
+    fetch a cheap way to stay listed as connected. It also persists
+    last_seen_at for the caller's own session."""
+    auth = request.headers.get("authorization") or ""
+    sid = None
+    if auth.lower().startswith("bearer "):
+        try:
+            sid = decode_token(auth[7:].strip()).get("sid")
+        except Exception:
+            sid = None
+    if sid:
+        from app.auth import _note_session_activity
+
+        _note_session_activity(str(sid))
+        async with db.async_session_factory() as session:
+            row = await session.get(RefreshToken, str(sid))
+            if row is not None and str(row.user_id) == str(user.id):
+                row.last_seen_at = datetime.now(UTC).replace(tzinfo=None)
+                await session.commit()
+    return {"ok": True}
 
 
 @router.post("/devices/{device_id}/disconnect")

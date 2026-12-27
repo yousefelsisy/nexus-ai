@@ -19,18 +19,17 @@ vi.mock('../api/updates', () => ({
 }))
 
 describe('UpdatesSection', () => {
-  it('shows guided steps, locked download, export/import buttons', async () => {
+  it('shows guided steps, locked download, one backup file download/restore buttons', async () => {
     render(<UpdatesSection />)
     await waitFor(() => expect(screen.getByText(/0\.7\.0/)).toBeTruthy())
     const win = screen.getByRole('button', { name: /Download Windows|تنزيل ويندوز/ })
     expect((win as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: /Export|تصدير/ })).toBeTruthy()
-    // Local backups restore from the list (upload Import refuses
-    // secret-carrying local backups), so there are two Import buttons:
-    // file upload + the local backup entry.
+    expect(screen.getByRole('button', { name: /تنزيل ملف النسخة الاحتياطية/ })).toBeTruthy()
+    // Restore has two entries with distinct names: from a file, and
+    // the snapshot saved on this device.
     await waitFor(() => expect(
       screen.getByText(/nexus-backup-pre-update-20261226\.zip/)).toBeTruthy())
-    expect(screen.getAllByRole('button', { name: /Import|استيراد/ }).length)
+    expect(screen.getAllByRole('button', { name: /استعادة/ }).length)
       .toBeGreaterThanOrEqual(2)
   })
 })

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { notify, undoableDelete } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -60,6 +60,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const [proposals, setProposals] = useState<ProposalPublic[]>([])
   const [proposalsLoading, setProposalsLoading] = useState(false)
   const [proposalsError, setProposalsError] = useState<string | null>(null)
+  const seqRef = useRef({ employees: 0, tasks: 0, memory: 0, hr: 0, proposals: 0 })
 
   // Add Card Modal (for task board)
   const [showAddCard, setShowAddCard] = useState(false)
@@ -70,28 +71,29 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Employee options for memory board filter
   useEffect(() => {
-    const fetchEmployees = async () => {
-      try {
-        const emps = await listEmployees(companyId)
-        setEmployees(emps)
-      } catch (err) {
-        console.error('Failed to load employees:', err)
-      }
-    }
-    fetchEmployees()
+    // Company switch: previous company's board data and employee
+    // filter must not render or act under the new company.
+    seqRef.current = { employees: seqRef.current.employees + 1, tasks: seqRef.current.tasks + 1, memory: seqRef.current.memory + 1, hr: seqRef.current.hr + 1, proposals: seqRef.current.proposals + 1 }
+    setTaskBoard(null); setMemoryCards([]); setHiringRequests([]); setProposals([])
+    setEmployees([]); setSelectedEmployeeId(null)
+    const seq = ++seqRef.current.employees
+    listEmployees(companyId)
+      .then(emps => { if (seqRef.current.employees === seq) setEmployees(emps) })
+      .catch(() => { /* keep previous employees on refetch error */ })
   }, [companyId])
 
   // Load task board
   const loadTaskBoard = useCallback(async () => {
+    const seq = ++seqRef.current.tasks
+    setTaskBoardLoading(true)
     try {
-      setTaskBoardLoading(true)
-      setTaskBoardError(null)
       const board = await getTaskBoard(companyId)
-      setTaskBoard(board)
+      if (seqRef.current.tasks !== seq) return
+      setTaskBoard(board); setTaskBoardError(null)
     } catch (err) {
-      setTaskBoardError(friendlyError(err, t("فشل تحميل لوحة المهام")))
+      if (seqRef.current.tasks === seq) setTaskBoardError(friendlyError(err, t("فشل تحميل لوحة المهام")))
     } finally {
-      setTaskBoardLoading(false)
+      if (seqRef.current.tasks === seq) setTaskBoardLoading(false)
     }
   }, [companyId])
 
@@ -101,15 +103,16 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Load memory board
   const loadMemoryBoard = useCallback(async () => {
+    const seq = ++seqRef.current.memory
+    setMemoryLoading(true)
     try {
-      setMemoryLoading(true)
-      setMemoryError(null)
       const cards = await getMemoryBoard(companyId, selectedEmployeeId || undefined)
-      setMemoryCards(cards)
+      if (seqRef.current.memory !== seq) return
+      setMemoryCards(cards); setMemoryError(null)
     } catch (err) {
-      setMemoryError(friendlyError(err, t("فشل تحميل لوحة الذاكرة")))
+      if (seqRef.current.memory === seq) setMemoryError(friendlyError(err, t("فشل تحميل لوحة الذاكرة")))
     } finally {
-      setMemoryLoading(false)
+      if (seqRef.current.memory === seq) setMemoryLoading(false)
     }
   }, [companyId, selectedEmployeeId])
 
@@ -119,15 +122,16 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Load hiring requests
   const loadHiringRequests = useCallback(async () => {
+    const seq = ++seqRef.current.hr
+    setHrLoading(true)
     try {
-      setHrLoading(true)
-      setHrError(null)
       const requests = await listHiringRequests(companyId)
-      setHiringRequests(requests)
+      if (seqRef.current.hr !== seq) return
+      setHiringRequests(requests); setHrError(null)
     } catch (err) {
-      setHrError(friendlyError(err, t("فشل تحميل طلبات التوظيف")))
+      if (seqRef.current.hr === seq) setHrError(friendlyError(err, t("فشل تحميل طلبات التوظيف")))
     } finally {
-      setHrLoading(false)
+      if (seqRef.current.hr === seq) setHrLoading(false)
     }
   }, [companyId])
 
@@ -137,15 +141,16 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Load proposals
   const loadProposals = useCallback(async () => {
+    const seq = ++seqRef.current.proposals
+    setProposalsLoading(true)
     try {
-      setProposalsLoading(true)
-      setProposalsError(null)
       const props = await listProposals(companyId)
-      setProposals(props)
+      if (seqRef.current.proposals !== seq) return
+      setProposals(props); setProposalsError(null)
     } catch (err) {
-      setProposalsError(friendlyError(err, t("فشل تحميل المقترحات")))
+      if (seqRef.current.proposals === seq) setProposalsError(friendlyError(err, t("فشل تحميل المقترحات")))
     } finally {
-      setProposalsLoading(false)
+      if (seqRef.current.proposals === seq) setProposalsLoading(false)
     }
   }, [companyId])
 
@@ -253,7 +258,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         department_id: hiringDeptId || undefined,
         justification: hiringJustification.trim() || undefined,
       })
-      setHiringRequests([hr, ...hiringRequests])
+      setHiringRequests(prev => [hr, ...prev.filter(x => x.id !== hr.id)])
       notify('success', t("تم إرسال طلب التوظيف"))
       setShowCreateHiring(false)
       setHiringTitle('')
@@ -296,7 +301,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const handleDecideProposal = async (proposalId: string, decision: 'approve' | 'reject' | 'forward') => {
     try {
       const prop = await decideProposal(companyId, proposalId, { decision })
-      setProposals(proposals.map(p => p.id === proposalId ? prop : p))
+      setProposals(prev => prev.map(p => p.id === proposalId ? prop : p))
     } catch (err) {
       setProposalsError(friendlyError(err, t("فشل اتخاذ القرار")))
     }
@@ -304,9 +309,11 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Task Board Render
   const renderTaskBoard = () => {
-    if (taskBoardLoading) return <div className="section-loading">{t("جاري تحميل لوحة المهام...")}</div>
-    if (taskBoardError) return <div className="error-message">{taskBoardError}</div>
-    if (!taskBoard) return null
+    if (taskBoardLoading && !taskBoard) return <div className="section-loading" role="status">{t("جاري تحميل لوحة المهام...")}</div>
+    if (!taskBoard) return taskBoardError ? (
+      <div className="error-message error-state" role="alert"><span>{taskBoardError}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={loadTaskBoard}>{t("إعادة المحاولة")}</button></div>
+    ) : null
 
     return (
       <div className="board-kanban" style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)', minHeight: '500px' }}>
@@ -433,8 +440,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Memory Board Render
   const renderMemoryBoard = () => {
-    if (memoryLoading) return <div className="section-loading">{t("جاري تحميل لوحة الذاكرة...")}</div>
-    if (memoryError) return <div className="error-message">{memoryError}</div>
+    if (memoryLoading && memoryCards.length === 0) return <div className="section-loading" role="status">{t("جاري تحميل لوحة الذاكرة...")}</div>
 
     // Group by column
     const columns: Record<string, BoardCardPublic[]> = {}
@@ -504,8 +510,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // HR Board Render
   const renderHRBoard = () => {
-    if (hrLoading) return <div className="section-loading">{t("جاري تحميل طلبات التوظيف...")}</div>
-    if (hrError) return <div className="error-message">{hrError}</div>
+    if (hrLoading && hiringRequests.length === 0) return <div className="section-loading" role="status">{t("جاري تحميل طلبات التوظيف...")}</div>
 
     const STATUS_LABELS: Record<string, string> = {
       open: t("مفتوح"),
@@ -615,8 +620,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Proposals Inbox Render
   const renderProposalsInbox = () => {
-    if (proposalsLoading) return <div className="section-loading">{t("جاري تحميل المقترحات...")}</div>
-    if (proposalsError) return <div className="error-message">{proposalsError}</div>
+    if (proposalsLoading && proposals.length === 0) return <div className="section-loading" role="status">{t("جاري تحميل المقترحات...")}</div>
 
     const STATUS_LABELS: Record<string, string> = {
       pending: t("قيد المراجعة"),
@@ -684,8 +688,8 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
     )
   }
 
-  if (taskBoardLoading && activeTab === 'tasks') {
-    return <div className="section-loading">{t("جاري التحميل...")}</div>
+  if (taskBoardLoading && activeTab === 'tasks' && !taskBoard) {
+    return <div className="section-loading" role="status">{t("جاري التحميل...")}</div>
   }
 
   return (
@@ -732,6 +736,21 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         </button>
       </div>
 
+      {(() => {
+        const err = activeTab === 'tasks' ? taskBoardError : activeTab === 'memory' ? memoryError
+          : activeTab === 'hr' ? hrError : proposalsError
+        const retry = activeTab === 'tasks' ? loadTaskBoard : activeTab === 'memory' ? loadMemoryBoard
+          : activeTab === 'hr' ? loadHiringRequests : loadProposals
+        const hasData = activeTab === 'tasks' ? !!taskBoard : activeTab === 'memory' ? memoryCards.length > 0
+          : activeTab === 'hr' ? hiringRequests.length > 0 : proposals.length > 0
+        return err && hasData ? (
+          <div className="error-message error-state" role="alert"><span>{err}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t("إعادة المحاولة")}</button></div>
+        ) : err && activeTab !== 'tasks' ? (
+          <div className="error-message error-state" role="alert"><span>{err}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t("إعادة المحاولة")}</button></div>
+        ) : null
+      })()}
       {activeTab === 'tasks' && renderTaskBoard()}
       {activeTab === 'memory' && renderMemoryBoard()}
       {activeTab === 'hr' && renderHRBoard()}

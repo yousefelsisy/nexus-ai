@@ -20,10 +20,10 @@ function savedPort(): number {
   }
 }
 
-function addressUrl(address: string, port: number | null): string {
+function addressUrl(address: string, port: number | null, https = false): string {
   if (/^https?:\/\//i.test(address)) return address
   const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address
-  return `http://${host}${port ? `:${port}` : ''}`
+  return `${https ? 'https' : 'http'}://${host}${port ? `:${port}` : ''}`
 }
 
 export function LocalNetworkSection() {
@@ -35,7 +35,9 @@ export function LocalNetworkSection() {
   const [pair, setPair] = useState<PairToken | null>(null)
   const [pairError, setPairError] = useState('')
   const [selected, setSelected] = useState(0)
+  const [https, setHttps] = useState(false)
   const portTouched = useRef(false)
+  const httpsTouched = useRef(false)
 
   const applyStatus = useCallback((next: LanStatus) => {
     setStatus(next)
@@ -44,6 +46,9 @@ export function LocalNetworkSection() {
       try { localStorage.setItem(PORT_STORAGE_KEY, String(next.port)) } catch { /* ignore */ }
     }
     if (!next.running) setPair(null)
+    // Reflect the saved/running encryption choice until the owner
+    // flips the toggle themselves.
+    if (!httpsTouched.current) setHttps(next.running ? next.https : next.savedHttps)
   }, [])
 
   const refreshDevices = useCallback(async (quiet = false) => {
@@ -71,12 +76,15 @@ export function LocalNetworkSection() {
 
   useEffect(() => { refresh() }, [refresh])
 
-  // Keep the device list fresh while LAN access is on.
+  // Keep the device list fresh while LAN access is on, so a
+  // disconnected device disappears promptly (backend expiry is
+  // activity-based; this poll is what makes the removal visible).
   useEffect(() => {
     if (!status?.running) return
-    const id = setInterval(() => { refresh(true) }, 15000)
-    return () => clearInterval(id)
-  }, [status?.running, refresh])
+    const id = setInterval(() => { refreshDevices(true) }, 5000)
+    const slow = setInterval(() => { refresh(true) }, 30000)
+    return () => { clearInterval(id); clearInterval(slow) }
+  }, [status?.running, refresh, refreshDevices])
 
   const changePort = (value: string) => {
     portTouched.current = true
@@ -96,7 +104,7 @@ export function LocalNetworkSection() {
     setError(null)
     try {
       try { localStorage.setItem(PORT_STORAGE_KEY, String(port)) } catch { /* ignore */ }
-      applyStatus(await startLan(port))
+      applyStatus(await startLan(port, https))
       notify('success', t("تم تشغيل الوصول المحلي"))
       await refreshDevices(true)
     } catch (e) {
@@ -208,6 +216,27 @@ export function LocalNetworkSection() {
             </small>
           </div>
 
+          <div className="form-group">
+            <label htmlFor="lan-https">
+              <input
+                id="lan-https"
+                type="checkbox"
+                checked={https}
+                disabled={running || busy === 'start'}
+                onChange={e => { httpsTouched.current = true; setHttps(e.target.checked) }}
+              />{' '}
+              {t("تشفير HTTPS (شهادة ذاتية التوقيع)")}
+            </label>
+            <small className="muted">
+              {t("فعّل HTTPS لتشفير حركة البيانات على شبكتك المحلية. سيحذّرك المتصفح لأن الشهادة ذاتية التوقيع؛ قارن بصمة الشهادة قبل قبولها.")}
+            </small>
+            {running && status.https && status.certFingerprint && (
+              <small className="muted" dir="ltr">
+                {t("بصمة الشهادة (SHA-256)")}: {status.certFingerprint}
+              </small>
+            )}
+          </div>
+
           <div className="lan-actions">
             {!running && (
               <button className="btn btn-primary" onClick={start} disabled={busy !== ''}>
@@ -224,12 +253,21 @@ export function LocalNetworkSection() {
             </button>
           </div>
 
-          <div className="lan-warning" role="note">
-            <strong>{t("تحذير: الاتصال عبر HTTP غير مشفّر")}</strong>
-            <p>
-              {t("حركة البيانات داخل شبكتك المحلية غير مشفّرة (HTTP وليس HTTPS). استخدم الوصول المحلي على شبكة منزلية تثق بها فقط، ولا تشغّله على شبكات عامة أو مشتركة، وأوقفه عندما تنتهي.")}
-            </p>
-          </div>
+          {running && status.https ? (
+            <div className="lan-warning" role="note">
+              <strong>{t("الاتصال مشفّر عبر HTTPS")}</strong>
+              <p>
+                {t("فعّل HTTPS لتشفير حركة البيانات على شبكتك المحلية. سيحذّرك المتصفح لأن الشهادة ذاتية التوقيع؛ قارن بصمة الشهادة قبل قبولها.")}
+              </p>
+            </div>
+          ) : (
+            <div className="lan-warning" role="note">
+              <strong>{t("تحذير: الاتصال عبر HTTP غير مشفّر")}</strong>
+              <p>
+                {t("حركة البيانات داخل شبكتك المحلية غير مشفّرة (HTTP وليس HTTPS). استخدم الوصول المحلي على شبكة منزلية تثق بها فقط، ولا تشغّله على شبكات عامة أو مشتركة، وأوقفه عندما تنتهي.")}
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="card lan-card">
@@ -251,7 +289,7 @@ export function LocalNetworkSection() {
               </p>
               <ul className="lan-addresses">
                 {status.addresses.map(address => {
-                  const url = addressUrl(address, effectivePort)
+                  const url = addressUrl(address, effectivePort, status.https)
                   return (
                     <li key={address}>
                       <code dir="ltr">{url}</code>

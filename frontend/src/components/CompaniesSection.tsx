@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -12,7 +12,7 @@ import { t } from '../i18n'
 import { SkeletonCards } from './uiStates'
 import { draftKey, useDraftState } from '../shared/drafts'
 
-export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string) => void; userId?: string } = {}) {
+export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string | null) => void; userId?: string } = {}) {
   const [companies, setCompanies] = useState<CompanyPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -28,21 +28,31 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
   const [editName, setEditName] = useState('')
   const [editDesc, setEditDesc] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const seqRef = useRef(0)
 
   useEffect(() => {
     loadCompanies()
   }, [])
 
   const loadCompanies = async () => {
+    const seq = ++seqRef.current
     try {
       setLoading(true)
       const data = await listCompanies()
+      if (seqRef.current !== seq) return
       setCompanies(data)
       setError(null)
+      setHasLoaded(true)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل الشركات")))
+      // Keep the previous list on a failed refetch; only the banner
+      // changes. Clearing here made companies vanish on any blip.
+      if (seqRef.current === seq) {
+        setError(friendlyError(err, t("فشل تحميل الشركات")))
+        setHasLoaded(true)
+      }
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }
 
@@ -55,7 +65,7 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
       const company = await createCompany(newCompanyName, newCompanyDesc)
       notify('success', t("تم إنشاء الشركة"))
       setError(null)
-      setCompanies([...companies, company])
+      setCompanies(prev => prev.some(c => c.id === company.id) ? prev : [...prev, company])
       companyDraftMeta.discard()
       setShowCreateForm(false)
       // Open the new company right away: otherwise every company-only nav
@@ -71,7 +81,7 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
 
     try {
       const company = await updateCompany(id, { name: editName, description: editDesc })
-      setCompanies(companies.map(c => c.id === id ? company : c))
+      setCompanies(prev => prev.map(c => c.id === id ? company : c))
       setEditingId(null)
     } catch (err) {
       setError(friendlyError(err, t("فشل تحديث الشركة")))
@@ -81,8 +91,16 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
   const handleArchiveCompany = async (id: string) => {
     if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
     try {
-      const company = await archiveCompany(id)
-      setCompanies(companies.filter(c => c.id !== id))
+      await archiveCompany(id)
+      setCompanies(prev => prev.filter(c => c.id !== id))
+      // Archiving the selected company must clear the selection, or
+      // every company page keeps fetching the archived id.
+      try {
+        if (JSON.parse(localStorage.getItem('selectedCompany') || 'null') === id) {
+          localStorage.removeItem('selectedCompany')
+          onSelect?.(null)
+        }
+      } catch { /* storage unavailable */ }
     } catch (err) {
       setError(friendlyError(err, t("فشل أرشفة الشركة")))
     }
@@ -101,7 +119,12 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
         </button>
       </div>
 
-      {error && <div className="error-message">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadCompanies}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
 
       {showCreateForm && (
         <form className="card" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}>
@@ -140,15 +163,15 @@ export function CompaniesSection({ onSelect, userId }: { onSelect?: (id: string)
         </form>
       )}
 
-      {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}
+      {loading && companies.length > 0 && <div className="section-loading" role="status">{t("جاري التحميل...")}</div>}
 
-      {!loading && companies.length === 0 && (
+      {hasLoaded && !loading && !error && companies.length === 0 && (
         <div className="empty-state">
           <p>{t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
         </div>
       )}
 
-      {!loading && companies.length > 0 && (
+      {companies.length > 0 && (
         <div className="companies-list">
           {companies.map((company) => (
             <div key={company.id} className="company-card">

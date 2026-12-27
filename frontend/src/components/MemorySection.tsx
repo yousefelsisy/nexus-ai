@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { notify, undoableDelete } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -36,27 +36,29 @@ export function MemorySection({ companyId }: { companyId: string }) {
   const [employeeId, setEmployeeId] = useState('')
   const [pinned, setPinned] = useState(false)
   const [editing, setEditing] = useState<MemoryPublic | null>(null)
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const seqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
     setLoading(true)
-    setError(null)
-    try {
-      const [mems, emps] = await Promise.all([
-        listMemories({ company_id: companyId, include_archived: showArchived }),
-        listEmployees(companyId).catch(() => []),
-      ])
+    const [mems, emps, userMems] = await Promise.allSettled([
+      listMemories({ company_id: companyId, include_archived: showArchived }),
+      listEmployees(companyId),
       // user-scope memories have no company; include them too
-      const userMems = await listMemories({ scope: 'user', include_archived: showArchived }).catch(
-        () => [],
-      )
-      const merged = [...mems, ...userMems.filter((m) => !mems.some((x) => x.id === m.id))]
-      setMemories(merged)
-      setEmployees(emps)
-    } catch (e) {
-      setError(friendlyError(e, t("فشل تحميل الذاكرة")))
-    } finally {
-      setLoading(false)
+      listMemories({ scope: 'user', include_archived: showArchived }),
+    ])
+    if (seqRef.current !== seq) return
+    if (mems.status === 'fulfilled') {
+      const extra = userMems.status === 'fulfilled'
+        ? userMems.value.filter((m) => !mems.value.some((x) => x.id === m.id)) : []
+      setMemories([...mems.value, ...extra])
     }
+    if (emps.status === 'fulfilled') setEmployees(emps.value)
+    const failed = [mems, emps, userMems].some(r => r.status === 'rejected')
+    setError(failed ? t("فشل تحميل الذاكرة") : null)
+    setHasLoaded(true)
+    setLoading(false)
   }, [companyId, showArchived])
 
   useEffect(() => {
@@ -68,14 +70,16 @@ export function MemorySection({ companyId }: { companyId: string }) {
       load()
       return
     }
+    const seq = ++seqRef.current
     setLoading(true)
-    setError(null)
     try {
-      setMemories(await searchMemories(query.trim(), companyId))
+      const rows = await searchMemories(query.trim(), companyId)
+      if (seqRef.current !== seq) return
+      setMemories(rows); setError(null); setHasLoaded(true)
     } catch (e) {
-      setError(friendlyError(e, t("فشل البحث")))
+      if (seqRef.current === seq) setError(friendlyError(e, t("فشل البحث")))
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }
 
@@ -125,7 +129,12 @@ export function MemorySection({ companyId }: { companyId: string }) {
   return (
     <div className="memory-section">
       <div className="section-header"><h2>{t("الذاكرة")}</h2></div>
-      {error && <div className="error-message">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
 
       <div className="memory-toolbar">
         <input
@@ -234,11 +243,11 @@ export function MemorySection({ companyId }: { companyId: string }) {
         </div>
       </div>
 
-      {loading ? (
-        <div className="section-loading">{t("جاري التحميل...")}</div>
-      ) : visible.length === 0 ? (
+      {loading && memories.length === 0 && !hasLoaded ? (
+        <div className="section-loading" role="status">{t("جاري التحميل...")}</div>
+      ) : visible.length === 0 && hasLoaded && !error ? (
         <p className="empty-state">{t("لا توجد ذكريات بعد.")}</p>
-      ) : (
+      ) : visible.length === 0 ? null : (
         <div className="memory-grid">
           {visible.map((m) => (
             <div key={m.id} className="card memory-card">

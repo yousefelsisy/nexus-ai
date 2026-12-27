@@ -55,11 +55,15 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
   const setRequiresApproval = (v: boolean) => setDraft(d => ({ ...d, requiresApproval: v }))
 
   const seqRef = useRef(0)
+  const employeesSeqRef = useRef(0)
+  const [hasLoaded, setHasLoaded] = useState(false)
   useEffect(() => {
     // Company switch: drop the previous company's tasks/preview at
     // once — a stale preview or Run button must never act under the
     // new company.
     seqRef.current += 1
+    employeesSeqRef.current += 1
+    setHasLoaded(false)
     setTasks([])
     setEmployees([])
     setPreview(null)
@@ -79,20 +83,27 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
       if (seqRef.current !== seq) return
       setTasks(data)
       setError(null)
+      setHasLoaded(true)
     } catch (err) {
-      if (seqRef.current === seq) setError(friendlyError(err, t("فشل تحميل المهام")))
+      if (seqRef.current === seq) {
+        setError(friendlyError(err, t("فشل تحميل المهام")))
+        setHasLoaded(true)
+      }
     } finally {
       if (seqRef.current === seq) setLoading(false)
     }
   }
 
   const loadEmployees = async () => {
-    const seq = seqRef.current
+    // Own sequence: a tasks refetch must not invalidate an in-flight
+    // employees fetch (that left the assignee picker empty).
+    const seq = ++employeesSeqRef.current
+    const forCompany = companyId
     try {
-      const data = await listEmployees(companyId)
-      if (seqRef.current === seq) setEmployees(data)
-    } catch (err) {
-      // Don't show error, employees might not exist yet
+      const data = await listEmployees(forCompany)
+      if (employeesSeqRef.current === seq) setEmployees(data)
+    } catch {
+      // Keep previous employees; the tasks error banner covers outages.
     }
   }
 
@@ -243,11 +254,11 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
       {error && <ErrorState message={error} onRetry={loadTasks} />}
 
       {showCreateForm && (
-        <div className="card">
+        <div className="card create-task-form">
           <h3>{t("إنشاء مهمة جديدة")}</h3>
           <div className="form-group">
-            <label>{t("عنوان المهمة")}</label>
-            <input required aria-required="true" ref={titleRef}
+            <label htmlFor="task-title">{t("عنوان المهمة")}</label>
+            <input id="task-title" required aria-required="true" ref={titleRef}
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
@@ -255,8 +266,8 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
             />
           </div>
           <div className="form-group">
-            <label>{t("الموجه (البريد)")}</label>
-            <textarea required aria-required="true"
+            <label htmlFor="task-prompt">{t("الموجه (البريد)")}</label>
+            <textarea id="task-prompt" required aria-required="true"
               value={newPrompt}
               onChange={(e) => setNewPrompt(e.target.value)}
               placeholder={t("أدخل الموجه هنا...")}
@@ -264,8 +275,8 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
             />
           </div>
           <div className="form-group">
-            <label>{t("اختيار الموظف")}</label>
-            <select required aria-required="true"
+            <label htmlFor="task-employee">{t("اختيار الموظف")}</label>
+            <select id="task-employee" required aria-required="true"
               value={selectedEmployeeId}
               onChange={(e) => setSelectedEmployeeId(e.target.value)}
             >
@@ -275,7 +286,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
               ))}
             </select>
           </div>
-<label style={{display:'flex',gap:8,alignItems:'center'}}><input type="checkbox" checked={requiresApproval} onChange={e=>setRequiresApproval(e.target.checked)} />{t("تتطلب موافقتي قبل التنفيذ")}</label>
+<label className="create-task-check"><input type="checkbox" checked={requiresApproval} onChange={e=>setRequiresApproval(e.target.checked)} />{t("تتطلب موافقتي قبل التنفيذ")}</label>
           <div className="form-group advanced-only">
             <label>{t("رموز الإخراج المتوقعة لكل خطوة")}</label>
             <input type="number" min={0} max={200000} step={100} value={expectedTokens}
@@ -302,13 +313,13 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
         </div>
       )}
 
-      {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}
+      {loading && tasks.length > 0 && <div className="section-loading" role="status">{t("جاري التحميل...")}</div>}
 
-      {!loading && tasks.length === 0 && (
+      {hasLoaded && !loading && !error && tasks.length === 0 && (
 <EmptyState title={t("لا توجد مهام. أنشئ مهمة جديدة أولاً.")} actionLabel={t("إنشاء مهمة جديدة")} onAction={() => setShowCreateForm(true)} />
       )}
 
-      {!loading && tasks.length > 0 && (
+      {tasks.length > 0 && (
         <>
         <div className="summary-strip" role="status">
           <span className="summary-chip">{t("المهام")}: {tasks.length}</span>

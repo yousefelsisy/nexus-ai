@@ -80,8 +80,8 @@ def client(test_session_factory, test_engine):
     app_db.async_session_factory = test_session_factory
     app_db.engine = test_engine
 
-    # Tests register several users per DB; production default closes
-    # registration after the first account (see config.OPEN_REGISTRATION).
+    # Registration is always open; the legacy flag is set anyway so
+    # tests that flip it cannot leak state into each other.
     from app.config import settings as _settings
 
     _orig_open_reg = _settings.OPEN_REGISTRATION

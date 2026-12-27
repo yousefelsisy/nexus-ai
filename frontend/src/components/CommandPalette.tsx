@@ -14,12 +14,13 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
   const [q, setQ] = useState('')
   const [items, setItems] = useState<Item[]>([])
   const [sel, setSel] = useState(0)
+  const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!open) return
     let alive = true
-    setQ(''); setSel(0); setItems([])
+    setQ(''); setSel(0); setLoading(true)
     setTimeout(() => inputRef.current?.focus(), 30)
     const jobs: Promise<Item[]>[] = [
       listCompanies().then(cs => cs.map(c => ({ kind: t("شركة"), label: c.name, hint: c.description || '', view: 'dashboard', companyId: c.id }))).catch(() => []),
@@ -29,7 +30,7 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
       jobs.push(listTasks(companyId).then(ts => ts.map(x => ({ kind: t("مهمة"), label: x.title, hint: tDynamic(x.status), view: 'tasks' }))).catch(() => []))
       jobs.push(listDepartments(companyId).then(ds => ds.map(d => ({ kind: t("قسم"), label: d.name, hint: '', view: 'departments' }))).catch(() => []))
     }
-    Promise.all(jobs).then(r => { if (alive) setItems(r.flat()) })
+    Promise.all(jobs).then(r => { if (alive) { setItems(r.flat()); setLoading(false) } })
     return () => { alive = false }
   }, [open, companyId])
 
@@ -63,7 +64,7 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
               </button>
             </li>
           ))}
-          {filtered.length === 0 && <li className="palette-empty">{t("لا نتائج")}</li>}
+          {filtered.length === 0 && <li className="palette-empty">{loading ? t("جاري التحميل...") : t("لا نتائج")}</li>}
         </ul>
         <div className="palette-footer">Ctrl+K · ↑↓ · Enter · Esc</div>
       </div>

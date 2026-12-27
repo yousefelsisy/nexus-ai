@@ -22,7 +22,6 @@ from app.auth import (
     create_refresh_token,
     decode_token,
     get_current_user,
-    get_user_by_email,
     get_user_by_id,
     hash_token,
     refresh_token_lifetime,
@@ -158,6 +157,10 @@ async def _security_headers(request, call_next):
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid host"})
     response = await call_next(request)
+    if request.url.scheme == "https":
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -193,7 +196,7 @@ from fastapi.middleware.cors import CORSMiddleware
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=(
-        r"http://(localhost|127\.0\.0\.1|\[::1\]"
+        r"https?://(localhost|127\.0\.0\.1|\[::1\]"
         r"|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
         r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?"
     ),
@@ -276,6 +279,18 @@ async def startup_event():
             message="WARNING: backend bound beyond localhost. LAN only - never port-forward to the public internet.",
         )
     logger.info("startup_complete", message="Database initialized")
+    # Refresh data/nexus-data.json (best effort, background): the
+    # file in the project files the owner can return to. Never
+    # blocks startup; skipped outside a source checkout unless
+    # NEXUS_DATA_FILE is set.
+    try:
+        import asyncio as _data_aio
+
+        from app.project_data import refresh_instance_data_file as _refresh_data
+
+        app.state.data_snapshot_task = _data_aio.create_task(_refresh_data())
+    except Exception:
+        logger.exception("data_snapshot_schedule_failed")
     # Resume the in-app LAN server if the owner left it enabled
     # (~/.nexus-ai/lan.json). Never crashes startup on a busy port.
     try:
@@ -336,70 +351,77 @@ async def health_check():
 
 @app.post("/auth/register", response_model=TokensResponse)
 async def register(user_in: UserCreate, request: Request):
-    # Serialize the count-check + insert so two concurrent first
-    # registrations cannot both become admin / bypass closed
-    # registration.
-    async with _register_lock:
-        return await _register_locked(user_in, request)
+    """Registration is always open, on computer, tablet and phone.
 
-
-async def _register_locked(user_in: UserCreate, request: Request):
+    The first account becomes instance admin. Every later account is
+    a plain non-admin user: it can found its own company, but host
+    tools stay admin-only (LAN control, updates/backup, MCP stdio,
+    code.execute and mcp.* grants, private provider URLs, global
+    skills). Only failed attempts count against the rate limit.
+    """
     email = user_in.email.strip().lower()
     _host = request.client.host if request.client else "?"
     _rate_key = f"register:{_host}:{email}"
     _auth_rate_check(_rate_key, settings.MAX_REGISTER_ATTEMPTS)
-    async with db.async_session_factory() as _count_session:
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _sel
 
-        _existing_count = (await _count_session.execute(_sel(_func.count()).select_from(User))).scalar() or 0
-    if _existing_count > 0 and not settings.OPEN_REGISTRATION:
-        # A failed attempt, but not credential guessing: it counts
-        # against the generous register cap, never the login cap, so
-        # an owner re-submitting the form is not locked out quickly.
-        _auth_rate_record(_rate_key)
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Registration is closed. Log in with the existing account instead.",
+    # Hash before taking the lock and off the event loop: bcrypt
+    # rounds=12 is ~0.3s of CPU. The old path hashed inline while
+    # holding a global lock, so one tablet registration froze every
+    # request on every device and queued the next registration
+    # behind it. Duplicate-email requests pay the hash too; the
+    # failed-attempt cap bounds that probing.
+    from app.auth import get_password_hash_async
+
+    hashed_password = await get_password_hash_async(user_in.password)
+
+    # The lock now covers only the count + insert, so two concurrent
+    # first registrations cannot both become admin. One session, one
+    # count query (the old path opened four sessions and counted
+    # twice, plus a separate email lookup).
+    from sqlalchemy import func as _func
+    from sqlalchemy import select as _sel
+    from sqlalchemy.exc import IntegrityError
+
+    async with _register_lock, db.async_session_factory() as session:
+        existing = (
+            await session.execute(_sel(User.id).where(User.email == email))
+        ).scalar_one_or_none()
+        if existing is not None:
+            _auth_rate_record(_rate_key)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email already registered. Log in instead.",
+            )
+        user_count = (
+            await session.execute(_sel(_func.count()).select_from(User))
+        ).scalar() or 0
+        user = User(
+            email=email,
+            hashed_password=hashed_password,
+            is_admin=(user_count == 0),  # only the first account is admin
         )
-
-    existing_user = await get_user_by_email(email)
-    if existing_user:
-        _auth_rate_record(_rate_key)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered. Log in instead.",
-        )
-
-    from app.auth import get_password_hash
-
-    hashed_password = get_password_hash(user_in.password)
-    async with db.async_session_factory() as _s:
-        from sqlalchemy import func
-        from sqlalchemy import select as _select
-
-        _user_count = (await _s.execute(_select(func.count()).select_from(User))).scalar() or 0
-    user = User(
-        email=email,
-        hashed_password=hashed_password,
-        is_admin=(_user_count == 0),  # only first (owner) account is admin
-    )
-
-    async with db.async_session_factory() as session:
         session.add(user)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            _auth_rate_record(_rate_key)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email already registered. Log in instead.",
+            ) from None
         await session.refresh(user)
 
     # Device session: records ip/user-agent, links access token via sid.
     access_token, refresh_token, _session = await issue_tokens(
-        user, request, remember_me=user_in.remember_me
+        user, request, remember_me=user_in.remember_me, device_name=user_in.device_name
     )
 
     # Success is never counted and wipes earlier fumbles for this
     # email, including any login failures recorded before registering.
     _auth_rate_clear(_rate_key)
     _auth_rate_clear(f"login:{_host}:{email}")
-    logger.info("user_registered", user_id=str(user.id))
+    logger.info("user_registered", user_id=str(user.id), is_admin=bool(user.is_admin))
 
     return TokensResponse(
         access_token=access_token,
@@ -417,6 +439,7 @@ async def login(
     # Default keeps the historical long session for API clients that
     # omit it; the web UI always sends the checkbox value.
     remember_me: bool = Form(True),
+    device_name: str | None = Form(None, max_length=80),
 ):
     _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username.strip().lower()}"
     _auth_rate_check(_rate_key, settings.MAX_LOGIN_ATTEMPTS)
@@ -437,7 +460,7 @@ async def login(
 
     # Device session: records ip/user-agent, links access token via sid.
     access_token, refresh_token, _session = await issue_tokens(
-        user, request, remember_me=remember_me
+        user, request, remember_me=remember_me, device_name=device_name
     )
 
     # A correct password proves the earlier failures were fumbles,
@@ -557,6 +580,7 @@ async def refresh_token(body: RefreshRequest, request: Request):
             user_agent=_ua or stored_token.user_agent,
             last_seen_at=now_utc,
             remember_me=remember_me,
+            device_name=getattr(stored_token, "device_name", None),
         )
         session.add(new_rt)
 

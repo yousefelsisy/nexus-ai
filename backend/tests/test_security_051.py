@@ -1,4 +1,4 @@
-"""0.5.1 security fixes: registration closure, provider URL rules,
+"""0.5.1 security fixes: registration roles, provider URL rules,
 zip-bomb cap, SSRF CGNAT, sandbox output cap, refresh-token reuse."""
 
 import io
@@ -13,14 +13,26 @@ def _register(client, email=None):
     return client.post("/auth/register", json={"email": email, "password": "password123"})
 
 
-def test_registration_closed_after_first_user(client):
-    assert _register(client).status_code == 200
+def test_registration_always_open_first_admin_rest_non_admin(client):
+    # Unlimited accounts: even with the legacy OPEN_REGISTRATION=false
+    # in an old .env, later users register as non-admin.
+    first = _register(client)
+    assert first.status_code == 200, first.text
     settings.OPEN_REGISTRATION = False
     try:
-        r = _register(client)
-        assert r.status_code == 403, r.text
+        second = _register(client)
+        assert second.status_code == 200, second.text
+        third = _register(client)
+        assert third.status_code == 200, third.text
     finally:
         settings.OPEN_REGISTRATION = True
+    for resp, want_admin in ((first, True), (second, False), (third, False)):
+        me = client.get(
+            "/auth/me",
+            headers={"Authorization": f"Bearer {resp.json()['access_token']}"},
+        )
+        assert me.status_code == 200, me.text
+        assert me.json()["is_admin"] is want_admin
 
 
 def test_email_case_insensitive(client):

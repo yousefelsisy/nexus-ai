@@ -447,6 +447,71 @@ function buildZone(zone: SceneZone, quality: QualityPreset = 'low'): THREE.Group
   return group
 }
 
+
+/**
+ * Office chair for one desk: cushion seat, mesh back with headrest,
+ * armrests, gas lift and a five-spoke caster base. Built with every
+ * desk (assigned or empty) so employees always have a seat; the seated
+ * avatar lines up with the seat centre (deskAvatarPosition).
+ */
+export function buildOfficeChair(
+  x: number, z: number, quality: QualityPreset, ownerId?: string,
+): THREE.Group {
+  const group = new THREE.Group()
+  group.name = 'desk-chair'
+  const add = (m: THREE.Mesh) => {
+    m.castShadow = quality !== 'low'
+    m.receiveShadow = quality !== 'low'
+    if (ownerId) m.userData.employeeId = ownerId
+    group.add(m)
+    return m
+  }
+  const cyl = (rTop: number, rBottom: number, h: number, color: string,
+    px: number, py: number, pz: number) => {
+    const m = new THREE.Mesh(
+      getGeometry({ type: 'cylinder', params: `${rTop},${rBottom},${h}` }),
+      getMaterial({ type: 'lambert', color, transparent: false, opacity: 1 }))
+    m.position.set(px, py, pz)
+    return add(m)
+  }
+  // Five spokes with casters, gas lift.
+  for (let i = 0; i < 5; i++) {
+    const angle = (i / 5) * Math.PI * 2 + 0.35
+    const spoke = box(0.3, 0.035, 0.055, '#334155',
+      x + Math.cos(angle) * 0.16, 0.055, z + Math.sin(angle) * 0.16)
+    spoke.rotation.y = -angle
+    add(spoke)
+    const caster = new THREE.Mesh(getGeometry({ type: 'sphere', params: '0.04' }),
+      getMaterial({ type: 'lambert', color: '#111827', transparent: false, opacity: 1 }))
+    caster.position.set(x + Math.cos(angle) * 0.3, 0.04, z + Math.sin(angle) * 0.3)
+    add(caster)
+  }
+  cyl(0.035, 0.045, 0.4, '#94a3b8', x, 0.26, z)
+  cyl(0.09, 0.11, 0.05, '#475569', x, 0.45, z)
+  // Seat cushion with a waterfall front edge.
+  add(box(0.52, 0.09, 0.5, '#475569', x, 0.5, z))
+  const waterfall = box(0.52, 0.07, 0.1, '#3b4a61', x, 0.47, z - 0.26)
+  waterfall.rotation.x = 0.5
+  add(waterfall)
+  // Backrest: frame + lighter mesh panel + headrest, slight recline.
+  const back = box(0.5, 0.62, 0.06, '#334155', x, 0.92, z + 0.29)
+  back.rotation.x = -0.1
+  add(back)
+  const mesh = box(0.42, 0.52, 0.03, '#52657f', x, 0.92, z + 0.265)
+  mesh.rotation.x = -0.1
+  add(mesh)
+  const headrest = box(0.28, 0.11, 0.06, '#1f2937', x, 1.3, z + 0.33)
+  headrest.rotation.x = -0.1
+  add(headrest)
+  add(box(0.05, 0.22, 0.05, '#334155', x, 0.62, z + 0.27))
+  // Armrests.
+  for (const side of [-1, 1]) {
+    add(box(0.05, 0.2, 0.05, '#1f2937', x + side * 0.3, 0.62, z + 0.12))
+    add(box(0.07, 0.04, 0.36, '#111827', x + side * 0.3, 0.74, z + 0.02))
+  }
+  return group
+}
+
 function buildDesk(desk: SceneDesk, quality: QualityPreset, theme: OfficeTheme): THREE.Group {
   const group = new THREE.Group()
   group.name = `desk-${desk.id}`
@@ -483,6 +548,31 @@ function buildDesk(desk: SceneDesk, quality: QualityPreset, theme: OfficeTheme):
     group.add(leg)
   }
 
+  // Edge band under the top + a drawer unit on the right with handles.
+  const band = box(desk.width - 0.04, 0.05, desk.depth - 0.04, '#cbb489',
+    desk.centerX, 0.695, desk.centerZ)
+  band.userData.employeeId = desk.id
+  group.add(band)
+  const drawerX = desk.centerX + desk.width / 2 - 0.24
+  const drawer = box(0.4, 0.52, desk.depth - 0.16, '#e8dcc2',
+    drawerX, 0.4, desk.centerZ)
+  drawer.castShadow = quality !== 'low'
+  drawer.receiveShadow = quality !== 'low'
+  drawer.userData.employeeId = desk.id
+  group.add(drawer)
+  for (const dy of [0.55, 0.32]) {
+    const handle = box(0.16, 0.025, 0.03, '#8a7550',
+      drawerX, dy, desk.centerZ + (desk.depth - 0.16) / 2 + 0.015)
+    handle.userData.employeeId = desk.id
+    group.add(handle)
+  }
+  // Desk mat under keyboard/mouse.
+  const mat = box(0.78, 0.012, 0.34, '#b8c4b0',
+    desk.centerX - 0.02, 0.772, desk.centerZ + desk.depth / 2 - 0.22)
+  mat.receiveShadow = quality !== 'low'
+  mat.userData.employeeId = desk.id
+  group.add(mat)
+
   // Every small desk carries its screen + keyboard + mouse, sized to the
   // desk top (1.26x0.84 m) so the seated character reads at real scale.
   const monitorMat = getMaterial({ type: 'lambert', color: '#1f2937', transparent: false, opacity: 1 })
@@ -516,6 +606,22 @@ function buildDesk(desk: SceneDesk, quality: QualityPreset, theme: OfficeTheme):
   mouse.position.set(desk.centerX + 0.28, 0.785, desk.centerZ + desk.depth / 2 - 0.2)
   mouse.userData.employeeId = desk.id
   group.add(mouse)
+  const mug = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '0.04,0.035,0.09' }),
+    getMaterial({ type: 'lambert', color: '#e8930c', transparent: false, opacity: 1 }))
+  mug.position.set(desk.centerX + desk.width / 2 - 0.16, 0.825, desk.centerZ + 0.05)
+  mug.castShadow = quality !== 'low'
+  mug.userData.employeeId = desk.id
+  group.add(mug)
+  const notebook = box(0.22, 0.015, 0.3, '#ffffff',
+    desk.centerX - desk.width / 2 + 0.2, 0.775, desk.centerZ + 0.08)
+  notebook.rotation.y = 0.18
+  notebook.userData.employeeId = desk.id
+  group.add(notebook)
+  // Every desk gets a chair on its open side, assigned or empty. The
+  // seat centre matches deskAvatarPosition so a seated employee sits
+  // in it instead of floating.
+  group.add(buildOfficeChair(
+    desk.centerX, desk.centerZ + desk.depth / 2 + 0.32, quality, desk.id))
   return group
 }
 
@@ -730,68 +836,15 @@ function buildAvatar(avatar: SceneAvatar, quality: QualityPreset, template?: Cha
   group.name = `avatar-${avatar.employeeId}`
   group.userData.employeeId = avatar.employeeId
 
-  // Position: avatar.x, avatar.z is at desk position (from deskAvatarPosition)
-  // Character sits at desk height ~0.72 + seat height
-  const seatHeight = 0.45
-  const deskSurfaceY = 0.72 + 0.04 // desk top + small gap
-  const hipY = deskSurfaceY - 0.05 // slightly below desk surface
+  // Position: avatar.x, avatar.z is the chair seat centre at the desk
+  // (from deskAvatarPosition); the desk itself carries the chair.
 
-  // ---- CHAIR ----
+  // The chair belongs to the desk (buildDesk adds one to every desk,
+  // empty or occupied); the avatar only carries an empty anchor group
+  // so walk animations can leave the chair behind at the desk.
   const seatZ = avatar.z
   const chairGroup = new THREE.Group()
   chairGroup.name = 'chair'
-
-  // Seat
-  const seatGeom = getGeometry({ type: 'box', params: '0.5,0.06,0.5' })
-  const seatMat = getMaterial({ type: 'lambert', color: '#475569', transparent: false, opacity: 1 })
-  const seat = new THREE.Mesh(seatGeom, seatMat)
-  seat.position.set(avatar.x, seatHeight + 0.03, seatZ)
-  seat.castShadow = quality !== 'low'
-  seat.receiveShadow = quality !== 'low'
-  seat.userData.employeeId = avatar.employeeId
-  chairGroup.add(seat)
-
-  // Seat legs
-  const legGeom = getGeometry({ type: 'box', params: '0.04,0.45,0.04' })
-  const legMat = getMaterial({ type: 'lambert', color: '#2a2a2a', transparent: false, opacity: 1 })
-  const legPositions = [
-    [-0.22, 0.22],
-    [0.22, 0.22],
-    [-0.22, -0.22],
-    [0.22, -0.22],
-  ]
-  for (const [lx, lz] of legPositions) {
-    const leg = new THREE.Mesh(legGeom, legMat)
-    leg.position.set(avatar.x + lx, seatHeight / 2, seatZ + lz)
-    leg.castShadow = quality !== 'low'
-    leg.receiveShadow = quality !== 'low'
-    leg.userData.employeeId = avatar.employeeId
-    chairGroup.add(leg)
-  }
-
-  // Chair back
-  const backGeom = getGeometry({ type: 'box', params: '0.5,0.55,0.04' })
-  const back = new THREE.Mesh(backGeom, seatMat)
-  back.position.set(avatar.x, seatHeight + 0.3, seatZ + 0.27)
-  back.castShadow = quality !== 'low'
-  back.receiveShadow = quality !== 'low'
-  back.userData.employeeId = avatar.employeeId
-  chairGroup.add(back)
-
-  for (const side of [-1, 1]) {
-    const arm = box(0.05, 0.04, 0.34, '#0f172a', avatar.x + side * 0.29, seatHeight + 0.22, seatZ + 0.02)
-    arm.userData.employeeId = avatar.employeeId
-    chairGroup.add(arm)
-    const armPost = box(0.04, 0.2, 0.04, '#0f172a', avatar.x + side * 0.29, seatHeight + 0.1, seatZ + 0.14)
-    armPost.userData.employeeId = avatar.employeeId
-    chairGroup.add(armPost)
-  }
-  const pole = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '0.035,0.035,0.42' }),
-    getMaterial({ type: 'lambert', color: '#64748b', transparent: false, opacity: 1 }))
-  pole.position.set(avatar.x, 0.23, seatZ); pole.userData.employeeId = avatar.employeeId; chairGroup.add(pole)
-  const base = new THREE.Mesh(getGeometry({ type: 'cylinder', params: '0.3,0.32,0.04' }),
-    getMaterial({ type: 'lambert', color: '#334155', transparent: false, opacity: 1 }))
-  base.position.set(avatar.x, 0.03, seatZ); base.userData.employeeId = avatar.employeeId; chairGroup.add(base)
   group.add(chairGroup)
 
   if (template) {

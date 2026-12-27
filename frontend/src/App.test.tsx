@@ -163,6 +163,13 @@ describe('Companies List', () => {
   it('should render companies after authentication', async () => {
     // Set a mock token in localStorage
     localStorageStore['access_token'] = 'mock-access-token'
+    // Returning user who finished Getting Started: the full page must
+    // not block the shell.
+    localStorageStore['nexus-getting-started-v1:user-1'] = JSON.stringify({
+      status: 'completed', step: 1, usedBefore: true, language: 'ar', theme: 'light',
+      companyId: null, companyName: '', providerId: null, employeeId: null,
+      lanEnabled: false, lanPort: 8000,
+    })
 
     // Mock the auth.me call
     mockFetch.mockResolvedValueOnce({

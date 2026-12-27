@@ -7,10 +7,7 @@ from sqlalchemy import select
 
 from app import db
 from app.auth import get_current_user
-from app.collab.permissions import (
-    accessible_company_ids,
-    require_company_role,
-)
+from app.collab.permissions import require_company_role
 from app.db import User
 from app.errors import (
     NotFoundError,
@@ -103,49 +100,69 @@ class CompanyPublicLegacy(BaseModel):
 
 
 async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
-    """Get all companies user has access to (owned + member) with their role."""
+    """All companies the user can access (owned + member), oldest first.
+
+    One query. The old path ran accessible_company_ids (2 queries,
+    set-ordered), then a company query with no ORDER BY, then one
+    membership query per company, holding the session open through
+    all of it. Under several devices that held pool connections long
+    enough to queue other requests, and the list order changed
+    between loads. Stable order + one round trip fixes both.
+    """
+    from sqlalchemy import or_
+
     async with db.async_session_factory() as session:
-        company_ids = await accessible_company_ids(session, user.id)
-        if not company_ids:
-            return []
-
-        # Get companies
-        stmt = select(Company).where(Company.id.in_(company_ids))
-        result = await session.execute(stmt)
-        companies = result.scalars().all()
-
-        # Build response with role
-        company_list = []
-        for company in companies:
-            # Determine user's role in this company
-            if company.owner_user_id == user.id:
-                my_role = CompanyRole.OWNER.value
-            else:
-                membership = (
-                    await session.execute(
-                        select(CompanyMembership).where(
-                            CompanyMembership.company_id == company.id, CompanyMembership.user_id == user.id
-                        )
-                    )
-                ).scalar_one_or_none()
-                my_role = membership.role if membership else CompanyRole.MEMBER.value
-
-            company_list.append(
-                CompanyPublic(
-                    id=company.id,
-                    name=company.name,
-                    description=company.description,
-                    status=company.status,
-                    monthly_budget_usd=company.monthly_budget_usd,
-                    current_month_costs_usd=company.current_month_costs_usd,
-                    total_costs_usd=company.total_costs_usd,
-                    created_at=company.created_at,
-                    updated_at=company.updated_at,
-                    my_role=my_role,
+        stmt = (
+            select(Company, CompanyMembership.role)
+            .outerjoin(
+                CompanyMembership,
+                (CompanyMembership.company_id == Company.id)
+                & (CompanyMembership.user_id == user.id),
+            )
+            .where(
+                or_(
+                    Company.owner_user_id == user.id,
+                    CompanyMembership.user_id == user.id,
                 )
             )
+        )
+        # created_at has one-second precision in SQLite, so companies
+        # created in the same second need the rowid tiebreak to keep
+        # insertion order; UUID order looked random and reshuffled
+        # the page. Other dialects fall back to id (still stable).
+        if session.bind is not None and session.bind.dialect.name == "sqlite":
+            from sqlalchemy import text as _text
 
-        return company_list
+            stmt = stmt.order_by(Company.created_at.asc(), _text("companies.rowid ASC"))
+        else:
+            stmt = stmt.order_by(Company.created_at.asc(), Company.id.asc())
+        rows = (await session.execute(stmt)).all()
+    seen: set[str] = set()
+    result: list[CompanyPublic] = []
+    for company, membership_role in rows:
+        if company.id in seen:  # duplicate membership rows, if any
+            continue
+        seen.add(company.id)
+        my_role = (
+            CompanyRole.OWNER.value
+            if company.owner_user_id == user.id
+            else (membership_role or CompanyRole.MEMBER.value)
+        )
+        result.append(
+            CompanyPublic(
+                id=company.id,
+                name=company.name,
+                description=company.description,
+                status=company.status,
+                monthly_budget_usd=company.monthly_budget_usd,
+                current_month_costs_usd=company.current_month_costs_usd,
+                total_costs_usd=company.total_costs_usd,
+                created_at=company.created_at,
+                updated_at=company.updated_at,
+                my_role=my_role,
+            )
+        )
+    return result
 
 
 async def get_company_with_role(company_id: str, user: User) -> CompanyPublic | None:
@@ -154,22 +171,20 @@ async def get_company_with_role(company_id: str, user: User) -> CompanyPublic | 
         company = await session.get(Company, company_id)
         if not company:
             return None
-
-        # Check access
         if company.owner_user_id == user.id:
             my_role = CompanyRole.OWNER.value
         else:
             membership = (
                 await session.execute(
                     select(CompanyMembership).where(
-                        CompanyMembership.company_id == company_id, CompanyMembership.user_id == user.id
+                        CompanyMembership.company_id == company_id,
+                        CompanyMembership.user_id == user.id,
                     )
                 )
             ).scalar_one_or_none()
             if not membership:
                 return None
             my_role = membership.role
-
         return CompanyPublic(
             id=company.id,
             name=company.name,
@@ -212,6 +227,9 @@ async def create_company(company_in: CompanyCreate, user: User = Depends(get_cur
         await session.refresh(company)
 
     logger.info("company_created", company_id=company.id, user_id=user.id)
+    from app.project_data import refresh_instance_data_file
+
+    await refresh_instance_data_file()
     return CompanyPublic(
         id=company.id,
         name=company.name,
@@ -238,12 +256,10 @@ async def get_company(company_id: str, user: User = Depends(get_current_user)):
     async with db.async_session_factory() as session:
         # Verify member+ access (IDOR-safe)
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
-
-        company_public = await get_company_with_role(company_id, user)
-        if not company_public:
-            raise NotFoundError("Company not found")
-
-        return company_public
+    company_public = await get_company_with_role(company_id, user)
+    if not company_public:
+        raise NotFoundError("Company not found")
+    return company_public
 
 
 @router.patch("/{company_id}", response_model=CompanyPublic)
@@ -287,6 +303,9 @@ async def update_company(
         await session.refresh(company)
 
     logger.info("company_updated", company_id=company.id, user_id=user.id)
+    from app.project_data import refresh_instance_data_file
+
+    await refresh_instance_data_file()
 
     # Get updated company with role
     company_public = await get_company_with_role(company_id, user)
@@ -311,6 +330,9 @@ async def archive_company(company_id: str, user: User = Depends(get_current_user
         await session.refresh(company)
 
     logger.info("company_archived", company_id=company.id, user_id=user.id)
+    from app.project_data import refresh_instance_data_file
+
+    await refresh_instance_data_file()
 
     company_public = await get_company_with_role(company_id, user)
     return company_public

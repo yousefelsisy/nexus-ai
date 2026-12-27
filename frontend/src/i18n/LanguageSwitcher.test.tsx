@@ -22,6 +22,27 @@ describe('LanguageSwitcher', () => {
     expect(menu.style.bottom).toBe('')
   })
 
+  it('anchors to the inline-start edge in LTR and RTL (Settings position)', () => {
+    const rect = { left: 600, right: 800, top: 200, bottom: 248, width: 200, height: 48, x: 600, y: 200, toJSON: () => ({}) }
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect)
+    try {
+      document.documentElement.dir = 'ltr'
+      const first = render(<LanguageSwitcher />)
+      fireEvent.click(first.container.querySelector('.language-btn') as HTMLElement)
+      // LTR: menu left edge aligns with button left edge.
+      expect((first.container.querySelector('.language-dropdown') as HTMLElement).style.left).toBe('600px')
+      cleanup()
+      document.documentElement.dir = 'rtl'
+      const second = render(<LanguageSwitcher />)
+      fireEvent.click(second.container.querySelector('.language-btn') as HTMLElement)
+      // RTL: menu right edge aligns with button right edge (800-320).
+      expect((second.container.querySelector('.language-dropdown') as HTMLElement).style.left).toBe('480px')
+    } finally {
+      spy.mockRestore()
+      document.documentElement.dir = ''
+    }
+  })
+
   it('shows a centred svg clear (x) button only while searching, and it clears', () => {
     const { container } = render(<LanguageSwitcher />)
     fireEvent.click(container.querySelector('.language-btn') as HTMLElement)

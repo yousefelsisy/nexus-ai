@@ -103,6 +103,15 @@ export const markAllNotificationsRead = (companyId: string) =>
     body: '{}',
   })
 
+export const deleteNotification = (companyId: string, notificationId: string) =>
+  req<{ deleted?: number }>(
+    `${c(companyId)}/notifications/${encodeURIComponent(notificationId)}`,
+    { method: 'DELETE' },
+  )
+
+export const clearNotifications = (companyId: string) =>
+  req<{ deleted?: number }>(`${c(companyId)}/notifications`, { method: 'DELETE' })
+
 /** Backend semantic route -> app view. Unknown routes stay in place. */
 export const NOTIFICATION_ROUTE_VIEWS: Record<string, string> = {
   approvals: 'approvals',

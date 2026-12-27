@@ -360,6 +360,19 @@ def test_notifications_and_approval_hook(client):
     r = client.post(f"{base}/notifications/read-all", headers=headers)
     assert r.json()["unread_count"] == 0
 
+    # Delete one, then clear the rest. Other users'/companies' rows
+    # are never touched: a foreign id is a plain 404.
+    r = client.delete(f"{base}/notifications/{note_id}", headers=headers)
+    assert r.status_code == 200 and r.json()["deleted"] == 1, r.text
+    assert client.delete(f"{base}/notifications/{note_id}", headers=headers).status_code == 404
+    listed = client.get(f"{base}/notifications", headers=headers).json()
+    assert [n["id"] for n in listed["notifications"]] != [note_id]
+    assert len(listed["notifications"]) == 1
+    r = client.delete(f"{base}/notifications", headers=headers)
+    assert r.status_code == 200 and r.json()["deleted"] == 1, r.text
+    listed = client.get(f"{base}/notifications", headers=headers).json()
+    assert listed["notifications"] == [] and listed["unread_count"] == 0
+
 
 def test_simulations_deterministic_no_execution(client):
     headers, company_id, _, _ = _setup(client)

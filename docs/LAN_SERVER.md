@@ -75,3 +75,54 @@ company gets the log line and the devices list only.
   never router port forwarding — this is local-network only by design.
 - The listener is a second uvicorn in a thread serving the same app
   (lifespan off, so scheduler/startup work is not duplicated).
+
+## HTTPS (optional)
+
+`POST /lan/start` accepts `{"port": 8000, "https": true}`. The choice
+persists in `lan.json` and resumes on autostart. Status then reports
+`https`, `saved_https`, `scheme` and `cert_fingerprint`, and address
+URLs and QR codes use `https://`.
+
+On first HTTPS start the backend generates a self-signed RSA-2048
+certificate with SANs for the current LAN IPs, 127.0.0.1 and
+localhost. It is stored in `lan-tls/` next to `lan.json`; the key
+file is mode 0600. The certificate is reused until it expires (825
+days) or the LAN IP changes. Responses over TLS carry an HSTS
+header. Auth uses bearer tokens, not cookies, so there is no cookie
+flag to set.
+
+Limits, plainly: traffic is encrypted on the Wi-Fi, but no public
+certificate authority signs certificates for home IP addresses, so
+browsers warn that the certificate is not trusted. Compare the
+SHA-256 fingerprint in status with the one the browser shows before
+accepting it. The loopback listener on the host computer stays plain
+HTTP either way. HTTPS does not make port forwarding safe. Do not
+forward the port.
+
+## Devices list rules
+
+The default list shows connected devices only. The host computer
+itself (loopback sessions and sessions from its own LAN address) is
+hidden. A session counts as connected while it has made an
+authenticated request in the last 180 seconds; activity is noted in
+memory on every authenticated request, with the stored
+`last_seen_at` as the fallback after a restart. A disconnected phone
+drops off within that window. An open page that makes no requests
+also drops off and returns on its next request. App clients can
+`POST /lan/heartbeat` to stay listed. `?include_inactive=true` is
+the audit view and shows every session, host included.
+
+Each device has a `name`: the `device_name` an app sent at login,
+registration or pairing redeem, or the OS and browser family parsed
+from the user agent, for example `Android · Chrome`. The raw user
+agent stays in the `user_agent` field for the admin.
+
+## Registration
+
+Registration is always open on every device. The first account is
+instance admin. Later accounts are non-admin: they can create their
+own companies and projects, but LAN control, updates and backup,
+MCP stdio servers, `code.execute` and `mcp.*` grants, private
+provider URLs and global skills stay admin-only. Only failed
+register and login attempts count against the rate limits, and a
+success clears the counter.

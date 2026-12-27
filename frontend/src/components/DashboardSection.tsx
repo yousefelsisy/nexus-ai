@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { listEmployees, type EmployeePublic } from '../api/employees'
 import { listDepartments } from '../api/org'
 import { listProjects, type ProjectPublic } from '../api/projects'
@@ -44,15 +44,23 @@ function durationLabel(task: TaskPublic): string {
 export function DashboardSection({ companyId, onNavigate, userId }: { companyId: string; onNavigate: (v: string) => void; userId?: string }) {
   const [prefs] = useUiPrefs(userId)
   const [stats, setStats] = useState<DashStats | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [reloadTick, setReloadTick] = useState(0)
+  const statsCompanyRef = useRef<string | null>(null)
   useEffect(() => {
     let alive = true
-    setStats(null)
+    // Company switch clears; a same-company retry keeps the previous
+    // figures on screen instead of flashing skeletons/zeros.
+    setStats(prev => (statsCompanyRef.current === companyId ? prev : null))
+    statsCompanyRef.current = companyId
     Promise.allSettled([
       listEmployees(companyId), listTasks(companyId), getOfficePresence(companyId),
       adminBoard(companyId), getCompanyBudget(companyId), listProviders(),
       listProjects(undefined, companyId), listDepartments(companyId),
     ]).then(([e, tk, a, ab, b, pr, pj, dp]) => {
       if (!alive) return
+      const failed = [e, tk, a, ab, b, pr, pj, dp].some(r => r.status === 'rejected')
+      setLoadError(failed ? t("تعذر تحميل بعض بيانات النظرة العامة") : '')
       const employees = e.status === 'fulfilled' ? e.value : []
       const presence = a.status === 'fulfilled' ? a.value : null
       setStats({
@@ -77,13 +85,18 @@ export function DashboardSection({ companyId, onNavigate, userId }: { companyId:
       })
     })
     return () => { alive = false }
-  }, [companyId])
+  }, [companyId, reloadTick])
 
   if (!stats) {
     return (
       <>
         <div className="section-header overview-header"><div><h2>{t("نظرة عامة")}</h2></div></div>
-        <SkeletonCards count={4} />
+        {loadError ? (
+          <div className="error-message error-state" role="alert">
+            <span>{loadError}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadTick(x => x + 1)}>{t("إعادة المحاولة")}</button>
+          </div>
+        ) : <SkeletonCards count={4} />}
       </>
     )
   }
@@ -138,6 +151,12 @@ export function DashboardSection({ companyId, onNavigate, userId }: { companyId:
 
   return (
     <div className="overview">
+      {loadError && (
+        <div className="error-message error-state" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadTick(x => x + 1)}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
       <div className="section-header overview-header">
         <div>
           <h2>{t("نظرة عامة")}</h2>

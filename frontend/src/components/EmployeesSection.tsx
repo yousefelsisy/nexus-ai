@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import './officePeople.css'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -53,6 +55,18 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
   })
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  // Large modal: Esc closes, page behind it does not scroll.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [onClose])
 
   const selectedProvider = providers.find(p => p.id === providerId)
   const selectedDepartment = departments.find(d => d.id === departmentId)
@@ -114,177 +128,129 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
     }
   }
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-card card" onClick={e => e.stopPropagation()}>
-        <h3>{employee?.id ? t("تعديل الموظف") : t("إنشاء موظف")}</h3>
-
-        {error && <div className="error-message" role="alert">{error}</div>}
-
-        <div className="form">
-          <div className="form-group">
-            <label>{t("الاسم")}</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t("اسم الموظف")}
-            />
-          </div>
-
-          <div className="form-group">
-            <label>{t("الدور")}</label>
-            <input
-              type="text"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder={t("مثال: كاتب محتوى")}
-            />
-          </div>
-
-          <div className="form-group">
-            <label>{t("تعليمات الموظف")}</label>
-            <textarea
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              placeholder={t("الدليل للمُمثل النظامي...")}
-              rows={3}
-            />
-          </div>
-
-          <div className="form-group">
-            <label>{t("القسم")}</label>
-            <select
-              value={departmentId}
-              onChange={(e) => setDepartmentId(e.target.value)}
-            >
-              <option value="">{t("بدون قسم")}</option>
-              {departments.map(d => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>{t("الرتبة")}</label>
-            <select
-              value={rank}
-              onChange={(e) => setRank(e.target.value)}
-            >
-              {EMPLOYEE_RANKS.map(r => (
-                <option key={r.value} value={r.value}>{t(r.label)}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>{t("المدير")}</label>
-            <select
-              value={managerId}
-              onChange={(e) => setManagerId(e.target.value)}
-            >
-              <option value="">{t("بدون مدير")}</option>
-              {allEmployees
-                .filter(e => e.id !== employee?.id)
-                .map(e => (
-                  <option key={e.id} value={e.id}>{e.name} ({e.rank})</option>
-                ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>{t("المُسند (من يعين المهام)")}</label>
-            <select
-              value={assignerId}
-              onChange={(e) => setAssignerId(e.target.value)}
-            >
-              <option value="">{t("أي مدير/مالك")}</option>
-              {allEmployees.map(e => (
-                <option key={e.id} value={e.id}>{e.name} ({e.rank})</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>{t("المزود")}</label>
-            <select
-              value={providerId}
-              onChange={(e) => setProviderId(e.target.value)}
-            >
-              <option value="">{t("اختر مزوداً")}</option>
-              {providers.map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {selectedProvider && (
+  // Portalled to <body>: a transformed/animated ancestor can no longer
+  // shrink this into a small box at the top of the page. The card is
+  // large, centered, and scrolls inside the viewport on any screen.
+  return createPortal(
+    <div className="nx-modal-overlay" onClick={onClose}>
+      <div className="nx-modal-card" role="dialog" aria-modal="true"
+        aria-labelledby="employee-form-title" onClick={e => e.stopPropagation()}>
+        <div className="nx-modal-head">
+          <h3 id="employee-form-title">{employee?.id ? t("تعديل الموظف") : t("إنشاء موظف")}</h3>
+          <button type="button" className="nx-modal-close" onClick={onClose}
+            aria-label={t("إغلاق")} title={t("إغلاق")}>×</button>
+        </div>
+        <div className="nx-modal-body">
+          {error && <div className="error-message" role="alert">{error}</div>}
+          <div className="nx-form-grid">
             <div className="form-group">
-              <label>{t("معرف النموذج")}</label>
-              <input
-                type="text"
-                value={modelIdInput}
-                onChange={(e) => setModelIdInput(e.target.value)}
-                placeholder={t("مثال: gpt-4, llama-3")}
-              />
+              <label htmlFor="employee-name">{t("الاسم")}</label>
+              <input id="employee-name" type="text" value={name} autoFocus
+                onChange={(e) => setName(e.target.value)} placeholder={t("اسم الموظف")} />
             </div>
-          )}
-
-          <div className="form-group">
-            <label>{t("نطاق المهمة")}</label>
-            <select
-              value={taskScope}
-              onChange={(e) => setTaskScope(e.target.value)}
-            >
-              {TASK_SCOPES.map(s => (
-                <option key={s.value} value={s.value}>{t(s.label)}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>{t("نطاقات الذاكرة")}</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-              {MEMORY_SCOPES.map(scope => (
-                <label key={scope.value} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={memoryScopes.includes(scope.value)}
-                    onChange={() => handleMemoryScopeChange(scope.value)}
-                  />
-                  <span>{t(scope.label)}</span>
-                </label>
-              ))}
+            <div className="form-group">
+              <label htmlFor="employee-role">{t("الدور")}</label>
+              <input id="employee-role" type="text" value={role}
+                onChange={(e) => setRole(e.target.value)} placeholder={t("مثال: كاتب محتوى")} />
             </div>
-          </div>
-
-          <div className="form-group">
-            <label>{t("صلاحيات الإجراءات")}</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-              {ACTION_PERMISSIONS.map(perm => (
-                <label key={perm.key} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={actionPermissions[perm.key as keyof typeof actionPermissions]}
-                    onChange={() => handleActionPermissionChange(perm.key as keyof typeof actionPermissions)}
-                  />
-                  <span>{t(perm.label)}</span>
-                </label>
-              ))}
+            <div className="form-group nx-span-2">
+              <label htmlFor="employee-prompt">{t("تعليمات الموظف")}</label>
+              <textarea id="employee-prompt" value={systemPrompt} rows={4}
+                onChange={(e) => setSystemPrompt(e.target.value)}
+                placeholder={t("الدليل للمُمثل النظامي...")} />
             </div>
-          </div>
-
-          <div className="modal-actions">
-            <button className="btn btn-secondary" onClick={onClose} disabled={loading}>
-              {t("إلغاء")}
-            </button>
-            <button className="btn btn-primary" onClick={handleSubmit} disabled={loading}>
-              {loading ? t("جاري الحفظ...") : t("حفظ")}
-            </button>
+            <div className="form-group">
+              <label htmlFor="employee-department">{t("القسم")}</label>
+              <select id="employee-department" value={departmentId}
+                onChange={(e) => setDepartmentId(e.target.value)}>
+                <option value="">{t("بدون قسم")}</option>
+                {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="employee-rank">{t("الرتبة")}</label>
+              <select id="employee-rank" value={rank} onChange={(e) => setRank(e.target.value)}>
+                {EMPLOYEE_RANKS.map(r => <option key={r.value} value={r.value}>{t(r.label)}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="employee-manager">{t("المدير")}</label>
+              <select id="employee-manager" value={managerId}
+                onChange={(e) => setManagerId(e.target.value)}>
+                <option value="">{t("بدون مدير")}</option>
+                {allEmployees.filter(e => e.id !== employee?.id)
+                  .map(e => <option key={e.id} value={e.id}>{e.name} ({e.rank})</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="employee-assigner">{t("المُسند (من يعين المهام)")}</label>
+              <select id="employee-assigner" value={assignerId}
+                onChange={(e) => setAssignerId(e.target.value)}>
+                <option value="">{t("أي مدير/مالك")}</option>
+                {allEmployees.map(e => <option key={e.id} value={e.id}>{e.name} ({e.rank})</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="employee-provider">{t("المزود")}</label>
+              <select id="employee-provider" value={providerId}
+                onChange={(e) => setProviderId(e.target.value)}>
+                <option value="">{t("اختر مزوداً")}</option>
+                {providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+            {selectedProvider && (
+              <div className="form-group">
+                <label htmlFor="employee-model">{t("معرف النموذج")}</label>
+                <input id="employee-model" type="text" value={modelIdInput}
+                  onChange={(e) => setModelIdInput(e.target.value)}
+                  placeholder={t("مثال: gpt-4, llama-3")} />
+              </div>
+            )}
+            <div className="form-group">
+              <label htmlFor="employee-task-scope">{t("نطاق المهمة")}</label>
+              <select id="employee-task-scope" value={taskScope}
+                onChange={(e) => setTaskScope(e.target.value)}>
+                {TASK_SCOPES.map(s => <option key={s.value} value={s.value}>{t(s.label)}</option>)}
+              </select>
+            </div>
+            <div className="form-group nx-span-2">
+              <label>{t("نطاقات الذاكرة")}</label>
+              <div className="nx-check-grid">
+                {MEMORY_SCOPES.map(scope => (
+                  <label key={scope.value} className="nx-check">
+                    <input type="checkbox" checked={memoryScopes.includes(scope.value)}
+                      onChange={() => handleMemoryScopeChange(scope.value)} />
+                    <span>{t(scope.label)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="form-group nx-span-2">
+              <label>{t("صلاحيات الإجراءات")}</label>
+              <div className="nx-check-grid">
+                {ACTION_PERMISSIONS.map(perm => (
+                  <label key={perm.key} className="nx-check">
+                    <input type="checkbox"
+                      checked={actionPermissions[perm.key as keyof typeof actionPermissions]}
+                      onChange={() => handleActionPermissionChange(perm.key as keyof typeof actionPermissions)} />
+                    <span>{t(perm.label)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
+        <div className="nx-modal-foot">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
+            {t("إلغاء")}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading}>
+            {loading ? t("جاري الحفظ...") : t("حفظ")}
+          </button>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -397,7 +363,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
   }
 
   return (
-    <section className="section">
+    <section className="section nx-people-section">
       <div className="section-header">
         <h2>{t("الموظفون")}</h2>
         <button className="btn btn-secondary" onClick={openCreateForm}>

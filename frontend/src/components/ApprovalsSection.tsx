@@ -9,20 +9,28 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
   const [items, setItems] = useState<ApprovalRequest[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
   const [focusId, setFocusId] = useState<string | null>(null)
 
   const seqRef = useRef(0)
   const load = async () => {
     const seq = ++seqRef.current
+    setLoading(true)
     try {
       const r = await listApprovals(companyId)
-      if (seqRef.current === seq) setItems(r)
-    } catch { if (seqRef.current === seq) setError(t("تعذر تحميل طلبات الموافقة")) }
+      if (seqRef.current === seq) { setItems(r); setError(null) }
+    } catch {
+      // Keep previous requests visible on a failed refetch.
+      if (seqRef.current === seq) setError(t("تعذر تحميل طلبات الموافقة"))
+    } finally {
+      if (seqRef.current === seq) setLoading(false)
+    }
   }
   useEffect(() => {
     // Company switch: clear the previous company's requests at once,
     // or A/R could act on a stale id under the new company.
     seqRef.current += 1
+    setLoading(true)
     setItems([])
     setFocusId(null)
     setError(null)
@@ -84,8 +92,14 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
     <div>
       <h2>{t("طلبات الموافقة")}</h2>
       {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("موافقة")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
-      {error && <div className="error-message">{error}</div>}
-      {items.length === 0 && !error && <EmptyState title={t("لا توجد طلبات موافقة معلّقة.")} hint={t("عندما يطلب موظف موافقتك على مهمة أو ميزانية، سيظهر الطلب هنا لتقرر.")} />}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
+      {loading && items.length === 0 && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
+      {items.length === 0 && !loading && !error && <EmptyState title={t("لا توجد طلبات موافقة معلّقة.")} hint={t("عندما يطلب موظف موافقتك على مهمة أو ميزانية، سيظهر الطلب هنا لتقرر.")} />}
       <div className="approvals-list">
         {items.map((a) => (
           <div key={a.id} className={`card${a.id === focusId ? ' ux-focused' : ''}`}>

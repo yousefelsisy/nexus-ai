@@ -5,7 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
-import { choosePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl } from './lib.js';
+import { choosePort, waitForHealth, resolveSidecarPath, buildBackendEnv, isBackendUrl, titleBarTheme } from './lib.js';
 
 let mainWindow = null;
 let tray = null;
@@ -155,6 +155,13 @@ function createWindow() {
     width: 1280,
     height: 800,
     title: 'NEXUS AI',
+    backgroundColor: '#f7f4ee',
+    // Themed title bar: window controls sit on the app surface color
+    // and follow the in-app light/dark choice (renderer IPC below).
+    // macOS keeps its traffic lights inset instead of an overlay.
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } }
+      : { titleBarStyle: 'hidden', titleBarOverlay: titleBarTheme('light') }),
     // No File/Edit/View menu bar: the app UI carries every action,
     // and keyboard shortcuts are handled by the renderer itself.
     autoHideMenuBar: true,
@@ -167,6 +174,18 @@ function createWindow() {
     show: false
   });
   mainWindow.setMenuBarVisibility(false);
+  ipcMain.removeHandler('nexus:set-title-bar-theme');
+  ipcMain.handle('nexus:set-title-bar-theme', (event, theme) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+    if (theme !== 'light' && theme !== 'dark') return false;
+    try {
+      mainWindow.setBackgroundColor(theme === 'dark' ? '#1d1712' : '#f7f4ee');
+      if (process.platform !== 'darwin') {
+        mainWindow.setTitleBarOverlay(titleBarTheme(theme));
+      }
+      return true;
+    } catch { return false; }
+  });
 
   // The window may only ever show the local backend UI.
   mainWindow.webContents.on('will-navigate', (event, url) => {

@@ -1,21 +1,7 @@
 import { useEffect, useState } from 'react'
 import { t } from '../i18n'
+import { applyTheme, storedTheme, THEME_STORAGE_KEY, type Theme } from '../shared/theme'
 
-const STORAGE_KEY = 'nexus-theme'
-
-type Theme = 'light' | 'dark'
-
-function storedTheme(): Theme {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
-function applyTheme(theme: Theme) {
-  document.documentElement.dataset.theme = theme
-}
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(storedTheme)
@@ -42,7 +28,7 @@ export function ThemeToggle() {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     try {
-      localStorage.setItem(STORAGE_KEY, next)
+      localStorage.setItem(THEME_STORAGE_KEY, next)
     } catch {
       /* storage unavailable */
     }

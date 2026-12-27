@@ -51,13 +51,13 @@ class Settings(BaseSettings):
     MAX_REGISTER_ATTEMPTS: int = Field(default=20, ge=1, le=1000)
     LOCKOUT_DURATION_MINUTES: int = Field(default=15, ge=1, le=10080)
 
-    # Registration: the FIRST account may always register (it becomes the
-    # instance admin). After that registration is closed unless the owner
-    # explicitly sets OPEN_REGISTRATION=true (e.g. temporarily, to let an
-    # invited teammate create an account on LAN). Open registration on a
-    # LAN-reachable port would let any device create an account, found its
-    # own company and reach host-level tools (MCP stdio / code.execute).
-    OPEN_REGISTRATION: bool = False
+    # Registration is always open (computer, tablet, phone): the first
+    # account becomes instance admin, later accounts are non-admin and
+    # cannot reach host tools (LAN control, updates, MCP stdio,
+    # code.execute / mcp.* grants, private provider URLs). This field
+    # is kept only so old .env files still parse; it no longer gates
+    # anything. Failed attempts stay rate limited (above).
+    OPEN_REGISTRATION: bool = True
 
     # Task queue (Phase 2): low default for modest hardware
     TASK_CONCURRENCY: int = Field(default=2, ge=1, le=64)

@@ -59,6 +59,7 @@ import {
   type IsoOrigin,
 } from './officeHelpers'
 import { DeskCharacter } from './DeskCharacter'
+import './officePeople.css'
 import { notify } from './Toasts'
 import { detectRooms } from '../features/office/rooms'
 const DEFAULT_THEME = { floor_color: '#f4eee1', wall_color: '#f0e8d8', desk_color: '#ffffff' }
@@ -122,19 +123,21 @@ function Plant2D({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
 }
 
 /** Isometric box: top diamond + two front faces (desk / wall / door). */
-function IsoBox({ x, y, w, h, height, origin, top, left, right, stroke, strokeWidth = 1.2, dash }: {
+function IsoBox({ x, y, w, h, height, origin, top, left, right, stroke, strokeWidth = 1.2, dash, lift = 0 }: {
   x: number; y: number; w: number; h: number; height: number; origin: IsoOrigin
   top: string; left: string; right: string; stroke?: string; strokeWidth?: number; dash?: string
+  /** Raise the whole box off the floor (desk top slab, chair seat). */
+  lift?: number
 }) {
   const P = (cx: number, cy: number) => isoProject(cx, cy, origin)
   const a = P(x, y + h), b = P(x + w, y + h), c = P(x + w, y)
   return (
     <g pointerEvents="none">
-      <polygon points={`${a.x},${a.y} ${b.x},${b.y} ${b.x},${b.y - height} ${a.x},${a.y - height}`}
+      <polygon points={`${a.x},${a.y - lift} ${b.x},${b.y - lift} ${b.x},${b.y - lift - height} ${a.x},${a.y - lift - height}`}
         fill={left} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
-      <polygon points={`${b.x},${b.y} ${c.x},${c.y} ${c.x},${c.y - height} ${b.x},${b.y - height}`}
+      <polygon points={`${b.x},${b.y - lift} ${c.x},${c.y - lift} ${c.x},${c.y - lift - height} ${b.x},${b.y - lift - height}`}
         fill={right} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
-      <polygon points={isoRectPoints(x, y, w, h, origin, height)}
+      <polygon points={isoRectPoints(x, y, w, h, origin, lift + height)}
         fill={top} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinejoin="round" />
     </g>
   )
@@ -210,6 +213,182 @@ function Decor2D({ item }: { item: DecorItem }) {
   }
 }
 
+
+/** Office chair at a desk (2D isometric): seat, back, arms, lift, base.
+ *  Sits on the open side of the desk so an employee has a seat whether
+ *  or not anyone is assigned yet; the seated character draws over it. */
+function DeskChair2D({ desk, origin }: { desk: DeskItem; origin: IsoOrigin }) {
+  const cx = desk.x + desk.w / 2
+  const seatY = desk.y + desk.h + 0.32
+  const seatW = Math.min(1.25, Math.max(0.8, desk.w * 0.42))
+  const backC = isoProject(cx, seatY + 0.62, origin)
+  const baseC = isoProject(cx, seatY + 0.3, origin)
+  return (
+    <g pointerEvents="none" aria-hidden="true" data-testid={`desk-chair-${desk.id}`}>
+      <ellipse cx={baseC.x} cy={baseC.y + 3} rx={17} ry={5.5} fill="#7c5a36" opacity={0.16} />
+      {/* five-star base + gas lift */}
+      <ellipse cx={baseC.x} cy={baseC.y} rx={14} ry={4.4} fill="#334155" />
+      <rect x={baseC.x - 2.2} y={baseC.y - 13} width={4.4} height={13} rx={2} fill="#64748b" />
+      {/* seat cushion */}
+      <IsoBox x={cx - seatW / 2} y={seatY} w={seatW} h={0.62} height={4.5} lift={11}
+        origin={origin} top="#475569" left="#334155" right="#1f2937"
+        stroke="#1f2937" strokeWidth={0.9} />
+      {/* backrest behind the sitter */}
+      <g>
+        <polygon points={`${backC.x - 13},${backC.y - 17} ${backC.x + 13},${backC.y - 17} ${backC.x + 11},${backC.y - 45} ${backC.x - 11},${backC.y - 45}`}
+          fill="#3f4f66" stroke="#2b3648" strokeWidth={1} strokeLinejoin="round" />
+        <polygon points={`${backC.x - 9.5},${backC.y - 20} ${backC.x + 9.5},${backC.y - 20} ${backC.x + 8},${backC.y - 41} ${backC.x - 8},${backC.y - 41}`}
+          fill="#5b6f8a" />
+        <rect x={backC.x - 7} y={backC.y - 51} width={14} height={6.5} rx={3.25} fill="#2b3648" />
+      </g>
+      {/* armrests */}
+      {[-1, 1].map((side) => {
+        const arm = isoProject(cx + side * (seatW / 2 + 0.08), seatY + 0.3, origin)
+        return (
+          <g key={side}>
+            <rect x={arm.x - 2} y={arm.y - 22} width={4} height={10} rx={2} fill="#2b3648" />
+            <rect x={arm.x - 8} y={arm.y - 26} width={16} height={4.5} rx={2.25} fill="#2b3648" />
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
+/** 3D-style isometric preview thumbnail for one build-palette item.
+ *  Procedural SVG in the same 2:1 projection as the office floor. */
+function BuildThumb({ kind }: { kind: string }) {
+  const P = (a: number, b: number, z = 0) =>
+    `${42 + (a - b) * 11},${30 + (a + b) * 5.5 - z}`
+  const box = (a: number, b: number, w: number, d: number, h: number,
+    top: string, left: string, right: string, lift = 0) => (
+    <g stroke="rgba(90,60,20,.35)" strokeWidth={0.7} strokeLinejoin="round">
+      <polygon points={`${P(a, b + d, lift)} ${P(a + w, b + d, lift)} ${P(a + w, b + d, lift + h)} ${P(a, b + d, lift + h)}`} fill={left} />
+      <polygon points={`${P(a + w, b + d, lift)} ${P(a + w, b, lift)} ${P(a + w, b, lift + h)} ${P(a + w, b + d, lift + h)}`} fill={right} />
+      <polygon points={`${P(a, b, lift + h)} ${P(a + w, b, lift + h)} ${P(a + w, b + d, lift + h)} ${P(a, b + d, lift + h)}`} fill={top} />
+    </g>
+  )
+  const floor = (
+    <polygon points={`${P(-1.7, -1.7)} ${P(1.7, -1.7)} ${P(1.7, 1.7)} ${P(-1.7, 1.7)}`}
+      fill="#f3e7cf" stroke="#d9c49a" strokeWidth={0.8} />
+  )
+  let body: React.ReactNode = null
+  switch (kind) {
+    case 'addRoom':
+      body = (<>{floor}
+        <polygon points={`${P(-1.7, -1.7)} ${P(-1.7, 1.7)} ${P(-1.7, 1.7, 20)} ${P(-1.7, -1.7, 20)}`} fill="#e8dcc2" stroke="#c9b384" strokeWidth={0.8} />
+        <polygon points={`${P(-1.7, -1.7)} ${P(1.7, -1.7)} ${P(1.7, -1.7, 20)} ${P(-1.7, -1.7, 20)}`} fill="#f7efdb" stroke="#c9b384" strokeWidth={0.8} />
+        {box(-0.7, -0.5, 1.5, 0.9, 6, '#ffffff', '#d8c9a8', '#c3ae85')}
+      </>)
+      break
+    case 'addDesk':
+      body = (<>{floor}
+        {box(-1.15, -0.85, 0.18, 1.1, 11, '#b8a888', '#a08c66', '#8a7550')}
+        {box(0.95, -0.85, 0.18, 1.1, 11, '#b8a888', '#a08c66', '#8a7550')}
+        {box(-1.3, -1, 2.6, 1.4, 3.5, '#ffffff', '#e2d5b8', '#cbb489', 11)}
+        <polygon points="30,6 54,6 54,20 30,20" fill="#1f2937" />
+        <polygon points="33,9 51,9 51,17 33,17" fill="#7dd3fc" />
+        {box(-0.45, 0.75, 0.95, 0.55, 3, '#475569', '#334155', '#1f2937', 7)}
+        <polygon points="36,24 48,24 47,10 37,10" fill="#334155" opacity={0.92} />
+      </>)
+      break
+    case 'addZone':
+      body = (<>{floor}
+        <polygon points={`${P(-1.35, -1.35, 1)} ${P(1.35, -1.35, 1)} ${P(1.35, 1.35, 1)} ${P(-1.35, 1.35, 1)}`}
+          fill="#93c5fd" fillOpacity={0.45} stroke="#2563eb" strokeWidth={1.2} strokeDasharray="4,3" />
+        {box(-0.35, -0.3, 0.8, 0.6, 5, '#ffffff', '#d8c9a8', '#c3ae85')}
+      </>)
+      break
+    case 'addWall':
+      body = (<>{floor}{box(-0.22, -1.45, 0.44, 2.9, 24, '#f7efdb', '#e0d0ac', '#c9b384')}</>)
+      break
+    case 'addWallH':
+      body = (<>{floor}{box(-1.45, -0.22, 2.9, 0.44, 24, '#f7efdb', '#e0d0ac', '#c9b384')}</>)
+      break
+    case 'addDoor':
+      body = (<>{floor}
+        {box(-1.15, -0.2, 0.4, 0.4, 24, '#fde68a', '#fcd34d', '#f59e0b')}
+        {box(0.75, -0.2, 0.4, 0.4, 24, '#fde68a', '#fcd34d', '#f59e0b')}
+        {box(-1.15, -0.2, 2.3, 0.4, 4, '#fef3c7', '#fcd34d', '#f59e0b', 24)}
+      </>)
+      break
+    case 'plant':
+      body = (<>{floor}
+        <polygon points="33,44 51,44 48,54 36,54" fill="#c2703d" />
+        <rect x={32} y={40} width={20} height={6} rx={2.5} fill="#a85a2e" />
+        <circle cx={33} cy={28} r={9} fill="#22c55e" />
+        <circle cx={51} cy={26} r={10} fill="#16a34a" />
+        <circle cx={42} cy={17} r={10} fill="#4ade80" />
+      </>)
+      break
+    case 'sofa':
+      body = (<>{floor}
+        {box(-1.5, -0.55, 3, 1.25, 7, '#64748b', '#475569', '#334155', 3)}
+        {box(-1.5, 0.45, 3, 0.4, 15, '#475569', '#334155', '#1f2937', 3)}
+        {box(-1.35, -0.4, 1.25, 0.8, 3, '#e2e8f0', '#cbd5e1', '#94a3b8', 10)}
+        {box(0.1, -0.4, 1.25, 0.8, 3, '#e2e8f0', '#cbd5e1', '#94a3b8', 10)}
+      </>)
+      break
+    case 'table':
+      body = (<>{floor}
+        <ellipse cx={42} cy={50} rx={13} ry={4} fill="#cbd5e1" />
+        <rect x={40} y={30} width={4} height={20} fill="#94a3b8" />
+        <ellipse cx={42} cy={28} rx={27} ry={13} fill="#ffffff" stroke="#d6c3a3" strokeWidth={2.5} />
+        <ellipse cx={42} cy={28} rx={13} ry={6} fill="#f3e7cf" />
+      </>)
+      break
+    case 'rug':
+      body = (<>{floor}
+        <polygon points={`${P(-1.5, -1.1, 1)} ${P(1.5, -1.1, 1)} ${P(1.5, 1.1, 1)} ${P(-1.5, 1.1, 1)}`}
+          fill="#93c5fd" fillOpacity={0.65} stroke="#2563eb" strokeWidth={1} />
+        <polygon points={`${P(-1.15, -0.8, 1.5)} ${P(1.15, -0.8, 1.5)} ${P(1.15, 0.8, 1.5)} ${P(-1.15, 0.8, 1.5)}`}
+          fill="none" stroke="#ffffff" strokeWidth={1.4} />
+      </>)
+      break
+    case 'lamp':
+      body = (<>{floor}
+        <circle cx={42} cy={15} r={15} fill="#fde68a" opacity={0.5} />
+        <ellipse cx={42} cy={52} rx={10} ry={3.4} fill="#475569" />
+        <rect x={40.6} y={20} width={2.8} height={32} fill="#475569" />
+        <polygon points="34,8 50,8 54,22 30,22" fill="#f59e0b" stroke="#b45309" strokeWidth={0.8} />
+      </>)
+      break
+    case 'shelf':
+      body = (<>{floor}
+        {box(-1.25, -0.35, 2.5, 0.7, 30, '#c99a68', '#b07d4f', '#8a5f38')}
+        {[0, 1, 2, 3, 4].map((i) => (
+          <rect key={i} x={26 + i * 7} y={16 + (i % 2) * 12} width={5} height={10} rx={1}
+            fill={['#2563eb', '#dc2626', '#16a34a', '#eab308', '#9333ea'][i]} />
+        ))}
+      </>)
+      break
+    case 'board':
+      body = (<>{floor}
+        <polygon points="18,8 66,8 66,36 18,36" fill="#ffffff" stroke="#94a3b8" strokeWidth={2} />
+        <rect x={24} y={16} width={22} height={4} rx={2} fill="#38bdf8" />
+        <rect x={24} y={25} width={15} height={4} rx={2} fill="#f97316" />
+        <path d="M26 36 L22 52 M58 36 L62 52" stroke="#64748b" strokeWidth={3} strokeLinecap="round" />
+      </>)
+      break
+    case 'chair':
+      body = (<>{floor}
+        <ellipse cx={42} cy={52} rx={14} ry={4.4} fill="#334155" />
+        <rect x={40} y={38} width={4} height={13} fill="#64748b" />
+        {box(-0.65, -0.3, 1.3, 0.85, 4, '#475569', '#334155', '#1f2937', 13)}
+        <polygon points="29,34 55,34 53,9 31,9" fill="#334155" stroke="#1f2937" strokeWidth={1} />
+        <polygon points="33,30 51,30 50,13 34,13" fill="#475569" />
+      </>)
+      break
+    default:
+      body = floor
+  }
+  return (
+    <svg className="nx-build-thumb" viewBox="0 0 84 58" aria-hidden="true" focusable="false">
+      {body}
+    </svg>
+  )
+}
+
 export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeChange }: {
   companyId: string
   initialViewMode?: '2d' | '3d'
@@ -231,6 +410,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
+  const [buildOpen, setBuildOpen] = useState(false)
   const [decorKind, setDecorKind] = useState<DecorKind>('plant')
   const [customWidth, setCustomWidth] = useState('')
   const [customDepth, setCustomDepth] = useState('')
@@ -281,6 +461,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const svgRef = useRef<SVGSVGElement>(null)
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const fittedRef = useRef(false)
+  const viewAdjustedRef = useRef(false)
   const isoOriginRef = useRef<IsoOrigin | null>(null)
   const panStartRef = useRef<{ x: number; y: number } | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
@@ -417,11 +598,12 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   }, [companyId, loadData])
 
 
-  // Fit whole layout into the canvas on first load (never clipped)
-  useEffect(() => {
-    if (!layoutData || fittedRef.current || viewMode !== '2d') return
+  // Fit the whole layout into the canvas (never clipped). Re-fits when
+  // the container changes size (tablet rotation, phone resize) until
+  // the user pans/zooms by hand.
+  const fitCanvas = useCallback(() => {
     const el = canvasContainerRef.current
-    if (!el || el.clientWidth === 0) return
+    if (!el || !layoutData || el.clientWidth === 0 || el.clientHeight === 0) return false
     const cells = layoutToCanvasSize(layoutData)
     const origin = isoOriginRef.current ?? isoOriginFor(cells.height / GRID_SIZE)
     const size = isoCanvasSize(cells.width / GRID_SIZE, cells.height / GRID_SIZE, origin)
@@ -432,14 +614,32 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       x: Math.max(16, (el.clientWidth - size.width * zoomFit) / 2),
       y: Math.max(8, (el.clientHeight - size.height * zoomFit) / 2),
     })
-    fittedRef.current = true
-  }, [layoutData, viewMode])
+    return true
+  }, [layoutData])
+
+  useEffect(() => {
+    if (!layoutData || viewMode !== '2d') return
+    if (!fittedRef.current && fitCanvas()) fittedRef.current = true
+    const el = canvasContainerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let lastW = el.clientWidth
+    let lastH = el.clientHeight
+    const observer = new ResizeObserver(() => {
+      if (Math.abs(el.clientWidth - lastW) < 24 && Math.abs(el.clientHeight - lastH) < 24) return
+      lastW = el.clientWidth
+      lastH = el.clientHeight
+      if (!viewAdjustedRef.current) fitCanvas()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [layoutData, viewMode, fitCanvas])
 
   // Pan handlers
   const handlePanStart = (e: React.MouseEvent | React.TouchEvent) => {
     if (tool !== 'select' || draggedItem || wallEndDrag || assignState) return
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY
+    viewAdjustedRef.current = true
     panStartRef.current = { x: clientX - pan.x, y: clientY - pan.y }
     e.preventDefault()
   }
@@ -457,6 +657,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
 
   // Wheel zoom
   const handleWheel = (e: React.WheelEvent) => {
+    viewAdjustedRef.current = true
     e.preventDefault()
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -472,36 +673,22 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     }))
   }
 
-  const zoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP))
-  const zoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP))
+  const zoomIn = () => { viewAdjustedRef.current = true; setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP)) }
+  const zoomOut = () => { viewAdjustedRef.current = true; setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP)) }
   const zoomReset = () => {
-    fittedRef.current = false
-    const el = canvasContainerRef.current
-    if (el && layoutData) {
-      const cells = layoutToCanvasSize(layoutData)
-      const origin = isoOriginRef.current ?? isoOriginFor(cells.height / GRID_SIZE)
-      const size = isoCanvasSize(cells.width / GRID_SIZE, cells.height / GRID_SIZE, origin)
-      const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
-        Math.min(1.9, (el.clientWidth - 32) / size.width, (el.clientHeight - 32) / size.height)))
-      setZoom(z)
-      setPan({
-        x: Math.max(16, (el.clientWidth - size.width * z) / 2),
-        y: Math.max(8, (el.clientHeight - size.height * z) / 2),
-      })
-      fittedRef.current = true
-    } else {
+    viewAdjustedRef.current = false
+    fittedRef.current = true
+    if (!fitCanvas()) {
       setZoom(1)
       setPan({ x: 0, y: 0 })
     }
   }
   const addFurniture = () => {
-    setViewMode('2d')
+    setBuildOpen(true)
     setDecorKind('plant')
     setTool('addDecor')
     setAssignState(null)
-    canvasContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
-
   // Layout coordinates are grid cells; the SVG is scaled by zoom and
   // translated by pan, and its bounding rect already includes both, so
   // client -> cells is (client - rect origin) / zoom / GRID_SIZE.
@@ -1161,9 +1348,12 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     for (const desk of layoutData.desks) {
       const isSelected = selectedItem?.type === 'desk' && selectedItem.id === desk.id
       const isDragging = draggedItem?.id === desk.id
-      const inset = 0.16
+      const inset = 0.14
       const monL = P(desk.x + 0.65, desk.y + 0.5)
       const monR = P(desk.x + desk.w - 0.65, desk.y + 0.5)
+      const kbL = P(desk.x + desk.w / 2 - 0.55, desk.y + desk.h - 0.42)
+      const kbR = P(desk.x + desk.w / 2 + 0.55, desk.y + desk.h - 0.42)
+      const mug = P(desk.x + desk.w - 0.5, desk.y + desk.h - 0.55)
       entries.push({
         depth: desk.x + desk.w + desk.y + desk.h,
         node: (
@@ -1176,21 +1366,45 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               cy={P(desk.x + desk.w / 2, desk.y + desk.h / 2).y + 4}
               rx={(desk.w + desk.h) * 8} ry={(desk.w + desk.h) * 3.4}
               fill="#7c5a36" opacity={0.13} pointerEvents="none" />
+            {/* side leg panels + drawer unit, then the top slab */}
+            <IsoBox x={desk.x + inset} y={desk.y + inset}
+              w={0.16} h={Math.max(0.4, desk.h - inset * 2)}
+              height={13} origin={isoOrigin} top="var(--office-desk-left)"
+              left="var(--office-desk-left)" right="var(--office-desk-right)"
+              stroke="var(--office-desk-edge)" strokeWidth={0.9} />
+            <IsoBox x={desk.x + desk.w - inset - 0.62} y={desk.y + inset + 0.12}
+              w={0.62} h={Math.max(0.4, desk.h - inset * 2 - 0.24)}
+              height={12} origin={isoOrigin} top="var(--office-desk-left)"
+              left="var(--office-desk-left)" right="var(--office-desk-right)"
+              stroke="var(--office-desk-edge)" strokeWidth={0.9} />
             <IsoBox x={desk.x + inset} y={desk.y + inset}
               w={Math.max(0.4, desk.w - inset * 2)} h={Math.max(0.4, desk.h - inset * 2)}
-              height={15} origin={isoOrigin} top={deskTop}
+              height={4} lift={13} origin={isoOrigin} top={deskTop}
               left="var(--office-desk-left)" right="var(--office-desk-right)"
               stroke={isSelected || isDragging ? 'var(--color-accent)' : 'var(--office-desk-edge)'}
               strokeWidth={isSelected || isDragging ? 2.4 : 1.2} />
-            {/* monitor slab along the back edge, like the reference */}
+            {/* desk mat, keyboard, mug */}
+            <polygon points={isoRectPoints(desk.x + desk.w / 2 - 0.85, desk.y + desk.h - 0.78, 1.7, 0.62, isoOrigin, 17.4)}
+              fill="var(--office-zone-inner)" fillOpacity={0.35} pointerEvents="none" />
+            <g pointerEvents="none">
+              <polygon points={`${kbL.x},${kbL.y - 17} ${kbR.x},${kbR.y - 17} ${kbR.x + 7},${kbR.y - 12} ${kbL.x + 7},${kbL.y - 12}`}
+                fill="#e5e7eb" stroke="#b6bcc7" strokeWidth={0.8} strokeLinejoin="round" />
+              <circle cx={mug.x} cy={mug.y - 19} r={3.6} fill="#e8930c" stroke="#b45309" strokeWidth={0.8} />
+            </g>
+            {/* monitor on a stand along the back edge */}
             <g pointerEvents="none">
               <polygon
-                points={`${monL.x},${monL.y - 15} ${monR.x},${monR.y - 15} ${monR.x},${monR.y - 46} ${monL.x},${monL.y - 46}`}
+                points={`${(monL.x + monR.x) / 2 - 3},${(monL.y + monR.y) / 2 - 17} ${(monL.x + monR.x) / 2 + 3},${(monL.y + monR.y) / 2 - 17} ${(monL.x + monR.x) / 2 + 3},${(monL.y + monR.y) / 2 - 27} ${(monL.x + monR.x) / 2 - 3},${(monL.y + monR.y) / 2 - 27}`}
+                fill="var(--office-monitor)" />
+              <polygon
+                points={`${monL.x},${monL.y - 24} ${monR.x},${monR.y - 24} ${monR.x},${monR.y - 55} ${monL.x},${monL.y - 55}`}
                 fill="var(--office-monitor)" stroke="var(--office-desk-edge)" strokeWidth={1.2} strokeLinejoin="round" />
               <polygon
-                points={`${monL.x + 5},${monL.y - 19} ${monR.x - 5},${monR.y - 19} ${monR.x - 5},${monR.y - 42} ${monL.x + 5},${monL.y - 42}`}
+                points={`${monL.x + 5},${monL.y - 28} ${monR.x - 5},${monR.y - 28} ${monR.x - 5},${monR.y - 51} ${monL.x + 5},${monL.y - 51}`}
                 fill={desk.employee_id ? 'var(--office-screen-on)' : 'var(--office-screen-off)'} />
             </g>
+            {/* every desk has a chair, assigned or not */}
+            <DeskChair2D desk={desk} origin={isoOrigin} />
           </g>
         ),
       })
@@ -1298,6 +1512,85 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     decor: layoutData?.decor?.length ?? 0,
   }
 
+
+  /* Bottom build dock: one Build button opens a rectangular palette of
+   * every build/decor item with a 3D-style preview. Pick an item, then
+   * click/tap anywhere in the office to place it (2D floor or 3D floor).
+   * The palette stays mounted while closed so the open/close motion is
+   * smooth; its buttons leave the tab order until it opens. */
+  const buildTools: Array<[Exclude<Tool, 'select'>, string]> = [
+    ['addRoom', t("إضافة غرفة")],
+    ['addDesk', t("إضافة مكتب")],
+    ['addZone', t("إضافة منطقة")],
+    ['addWall', t("إضافة حائط")],
+    ['addWallH', t("حائط أفقي")],
+    ['addDoor', t("إضافة باب")],
+  ]
+  const activeBuildName = tool === 'addDecor'
+    ? t(decorCatalogEntry(decorKind).label)
+    : buildTools.find(([id]) => id === tool)?.[1]
+  const buildDock = (
+    <div className="nx-build-dock">
+      <div className="nx-build-bar">
+        <button type="button" className="nx-build-toggle" data-testid="build-toggle"
+          aria-expanded={buildOpen} aria-controls="office-build-palette"
+          onClick={() => setBuildOpen((open) => !open)}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M13.2 3.8a5.2 5.2 0 0 0-5.9 6.1L3 14.2V21h6.8l4.3-4.3a5.2 5.2 0 0 0 6.1-5.9l-3.6 3.6-2.9-2.9 3.6-3.6a5.2 5.2 0 0 0-4.1-4.1Z" />
+          </svg>
+          {t("أدوات البناء")}
+          <span aria-hidden="true">{buildOpen ? '▾' : '▴'}</span>
+        </button>
+        <span className="nx-build-status" role="status" aria-live="polite">
+          {tool !== 'select'
+            ? `${activeBuildName ?? ''} · ${t("اضغط في أي مكان فاضي لوضع القطعة. تقدر تحركها وتدوّرها وتحذفها بعد كده.")}`
+            : t("اسحب المكاتب والحوائط والأبواب والديكور لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")}
+        </span>
+        {tool !== 'select' && (
+          <button type="button" className="btn btn-secondary" onClick={cancelTool}>
+            {t("إلغاء")}
+          </button>
+        )}
+      </div>
+      <div id="office-build-palette" data-testid="build-palette"
+        className={`nx-build-palette${buildOpen ? ' open' : ''}`}
+        aria-hidden={!buildOpen}>
+        <div className="nx-build-palette-inner">
+          <div className="nx-build-row" role="toolbar" aria-label={t("أدوات البناء")}>
+            <span className="nx-build-group-label">{t("أدوات البناء")}</span>
+            {buildTools.map(([id, label]) => (
+              <button key={id} type="button" data-tool={id} tabIndex={buildOpen ? 0 : -1}
+                className={`nx-build-item${tool === id ? ' active' : ''}`}
+                aria-pressed={tool === id}
+                onClick={() => {
+                  if (tool === id) cancelTool()
+                  else { setTool(id); setAssignState(null) }
+                }}>
+                <BuildThumb kind={id} />
+                <span className="nx-build-name">{label}</span>
+              </button>
+            ))}
+            <span className="nx-build-group-label">{t("ديكور وأثاث")}</span>
+            {DECOR_CATALOG.map((entry) => (
+              <button key={entry.kind} type="button" data-decor-kind={entry.kind}
+                tabIndex={buildOpen ? 0 : -1}
+                className={`nx-build-item${tool === 'addDecor' && decorKind === entry.kind ? ' active' : ''}`}
+                aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
+                onClick={() => {
+                  if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
+                  else { setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null) }
+                }}>
+                <BuildThumb kind={entry.kind} />
+                <span className="nx-build-name">{t(entry.label)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+
   if (loading) {
     return <div className="section-loading">{t("جاري تحميل المكتب...")}</div>
   }
@@ -1307,7 +1600,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   }
 
   return (
-    <div className="office-section">
+    <div className="office-section nx-office">
       <div className="office-header">
         <div className="office-header-text">
           <h2>{viewMode === '3d' ? t("مكتب ثلاثي الأبعاد") : t("مكتب ثنائي الأبعاد")}</h2>
@@ -1653,6 +1946,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               </div>
             )}
           </div>
+          {buildDock}
           </div>
       )}
 
@@ -1673,8 +1967,11 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               onFallbackTo2D={() => setViewMode('2d')}
               cameraPreset={camPreset}
               cameraNonce={camNonce}
+              placementSize={tool !== 'select' ? toolSize(tool) : null}
+              onPlaceAtCell={tool !== 'select' ? (cell) => placeAt(tool, cell) : undefined}
             />
           </Suspense>
+          {buildDock}
         </div>
       )}
 
@@ -2073,63 +2370,23 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
         </div>
       </div>
       <div className="office-toolbar">
-          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("أدوات البناء")}>
-            <span className="office-tools-label">{t("أدوات البناء")}</span>
-            {([
-              ['select', '↖', t("تحديد")],
-              ['addRoom', '▭', t("إضافة غرفة")],
-              ['addDesk', '▬', t("إضافة مكتب")],
-              ['addZone', '▨', t("إضافة منطقة")],
-              ['addWall', '┃', t("إضافة حائط")],
-              ['addWallH', '━', t("حائط أفقي")],
-              ['addDoor', '◧', t("إضافة باب")],
-            ] as Array<[Tool, string, string]>).map(([id, icon, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-tool={id}
-                className={`btn office-tool ${tool === id ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
-                aria-pressed={tool === id}
-                disabled={viewMode !== '2d'}
-                onClick={() => {
-                  if (id === 'select' || tool === id) cancelTool()
-                  else { setTool(id); setAssignState(null) }
-                }}
-              >
-                <span aria-hidden="true">{icon}</span> {label}
-              </button>
-            ))}
+          <div className="toolbar-group" role="toolbar" aria-label={t("أدوات البناء")}>
+            <button type="button" className={`btn office-tool ${tool === 'select' ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
+              data-tool="select" aria-pressed={tool === 'select'} onClick={cancelTool}>
+              <span aria-hidden="true">↖</span> {t("تحديد")}
+            </button>
             <button type="button" className="btn btn-secondary" onClick={handleUndo}
-              disabled={history.length === 0 || viewMode !== '2d'} title="Ctrl+Z">
+              disabled={history.length === 0} title="Ctrl+Z">
               <span aria-hidden="true">↩</span> {t("تراجع")}
             </button>
             <button type="button" className="btn btn-secondary" onClick={rotateSelected}
-              disabled={!selectedItem || viewMode !== '2d'} title="R">
+              disabled={!selectedItem} title="R">
               <span aria-hidden="true">⟳</span> {t("تدوير")}
             </button>
             <button type="button" className="btn btn-danger" onClick={handleDeleteSelected}
-              disabled={!selectedItem || viewMode !== '2d'} title="Delete">
+              disabled={!selectedItem} title="Delete">
               {t("حذف المحدد")}
             </button>
-          </div>
-          <div className="toolbar-group office-tools" role="toolbar" aria-label={t("ديكور وأثاث")}>
-            <span className="office-tools-label">{t("ديكور وأثاث")}</span>
-            {DECOR_CATALOG.map((entry) => (
-              <button
-                key={entry.kind}
-                type="button"
-                data-decor-kind={entry.kind}
-                className={`btn office-tool ${tool === 'addDecor' && decorKind === entry.kind ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
-                aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
-                disabled={viewMode !== '2d'}
-                onClick={() => {
-                  if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
-                  else { setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null) }
-                }}
-              >
-                <span aria-hidden="true">{entry.icon}</span> {t(entry.label)}
-              </button>
-            ))}
           </div>
           <div className="toolbar-group office-size-controls" data-testid="office-size-controls">
             <span className="office-tools-label">{t("حجم المكتب")}</span>
@@ -2148,7 +2405,6 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                   data-office-preset={`${preset.width}x${preset.depth}`}
                   className={`btn office-tool ${active ? 'btn-primary office-tool-active' : 'btn-secondary'}`}
                   aria-pressed={active}
-                  disabled={viewMode !== '2d'}
                   onClick={() => resizeOffice(preset.width, preset.depth)}
                 >
                   {t(preset.label)} {preset.width}×{preset.depth}
@@ -2172,7 +2428,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                 onChange={(e) => setCustomDepth(e.target.value)} />
             </label>
             <button type="button" className="btn btn-secondary" data-testid="office-custom-apply"
-              disabled={viewMode !== '2d' || !layoutData || (!customWidth && !customDepth)}
+              disabled={!layoutData || (!customWidth && !customDepth)}
               onClick={() => layoutData && resizeOffice(
                 customWidth ? Number(customWidth) : officeSizeOf(layoutData).width,
                 customDepth ? Number(customDepth) : officeSizeOf(layoutData).depth)}>
@@ -2180,7 +2436,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             </button>
           </div>
           <div className="office-build-hint" role="status" aria-live="polite" data-testid="build-hint">
-            {viewMode !== '2d'
+            {viewMode !== '2d' && tool === 'select'
               ? t("التحرير في العرض ثنائي الأبعاد")
               : tool === 'select'
                 ? t("اسحب المكاتب والحوائط والأبواب والديكور لتحريكها. R للتدوير، Delete للحذف، Ctrl+Z للتراجع.")

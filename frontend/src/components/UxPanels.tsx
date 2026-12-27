@@ -225,7 +225,7 @@ export function UsagePanel({ companyId }: { companyId: string }) {
   const seqRef = useRef(0)
   // Clear the previous company's numbers immediately on switch;
   // period changes keep the old table until the new one lands.
-  useEffect(() => { setUsage(null); setError(null) }, [companyId])
+  useEffect(() => { seqRef.current += 1; setUsage(null); setError(null) }, [companyId])
   const load = useCallback(async () => {
     const seq = ++seqRef.current
     try {
@@ -247,8 +247,13 @@ export function UsagePanel({ companyId }: { companyId: string }) {
           {PERIODS.map(p => <option key={p.id} value={p.id}>{t(p.label)}</option>)}
         </select>
       </div>
-      {error && <div className="error-message" role="alert">{error}</div>}
-      {!usage && !error && <p className="muted">{t("جاري التحميل...")}</p>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
+      {!usage && !error && <p className="muted" role="status">{t("جاري التحميل...")}</p>}
       {usage && (
         <>
           <div className="ux-stat-grid">

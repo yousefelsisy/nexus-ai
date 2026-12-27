@@ -22,7 +22,7 @@ describe('lan api contract', () => {
 
     await startLan(8123)
     expect(apiFetch).toHaveBeenCalledWith('/lan/start', {
-      method: 'POST', body: JSON.stringify({ port: 8123 }),
+      method: 'POST', body: JSON.stringify({ port: 8123, https: false }),
     })
 
     await stopLan()
@@ -39,9 +39,9 @@ describe('lan api contract', () => {
 
   it('normalizes status and device shapes tolerantly', () => {
     expect(normalizeLanStatus({ enabled: true, port: '8000', address: '10.0.0.5' }))
-      .toEqual({ running: true, port: 8000, addresses: ['10.0.0.5'] })
+      .toEqual({ running: true, port: 8000, addresses: ['10.0.0.5'], https: false, savedHttps: false, certFingerprint: null })
     expect(normalizeLanStatus(null))
-      .toEqual({ running: false, port: null, addresses: [] })
+      .toEqual({ running: false, port: null, addresses: [], https: false, savedHttps: false, certFingerprint: null })
     expect(normalizeLanDevices([
       { device_id: 'a', device_name: 'Tablet', ip: '10.0.0.6', is_current: true },
     ])).toEqual([{
@@ -60,11 +60,12 @@ describe('lan api contract', () => {
       lan_ips: ['192.168.1.20'],
     })).toEqual({
       running: true, port: 8123, addresses: ['http://192.168.1.20:8123'],
+      https: false, savedHttps: false, certFingerprint: null,
     })
     // While stopped, port is null and saved_port is the chosen port.
     expect(normalizeLanStatus({
       running: false, port: null, saved_port: 8123, addresses: [], urls: [],
-    })).toEqual({ running: false, port: 8123, addresses: [] })
+    })).toEqual({ running: false, port: 8123, addresses: [], https: false, savedHttps: false, certFingerprint: null })
     // GET /lan/devices rows: ip_address / last_seen_at / current.
     expect(normalizeLanDevices({ devices: [{
       id: 's1', user_email: 'a@example.com', ip_address: '192.168.1.30',
@@ -72,7 +73,7 @@ describe('lan api contract', () => {
       created_at: '2026-12-26T10:00:00', last_seen_at: '2026-12-26T10:05:00',
       current: true,
     }], count: 1 })).toEqual([{
-      id: 's1', name: 'PhoneBrowser/1.0', address: '192.168.1.30',
+      id: 's1', name: '192.168.1.30', address: '192.168.1.30',
       connectedAt: '2026-12-26T10:00:00', lastSeen: '2026-12-26T10:05:00',
       current: true,
     }])

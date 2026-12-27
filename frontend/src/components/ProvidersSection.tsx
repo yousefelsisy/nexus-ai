@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
@@ -24,21 +24,29 @@ export function ProvidersSection() {
   const [probingId, setProbingId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [modelsCache, setModelsCache] = useState<Record<string, ModelInfo[]>>({})
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const seqRef = useRef(0)
 
   useEffect(() => {
     loadProviders()
   }, [])
 
   const loadProviders = async () => {
+    const seq = ++seqRef.current
     try {
       setLoading(true)
       const data = await listProviders()
+      if (seqRef.current !== seq) return
       setProviders(data)
       setError(null)
+      setHasLoaded(true)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل المزودين")))
+      if (seqRef.current === seq) {
+        setError(friendlyError(err, t("فشل تحميل المزودين")))
+        setHasLoaded(true)
+      }
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }
 
@@ -55,7 +63,7 @@ export function ProvidersSection() {
       const provider = await createProvider(newProviderName, newProviderBaseUrl, newProviderSecret)
       notify('success', t("تم ربط المزود"))
       setError(null)
-      setProviders([...providers, provider])
+      setProviders(prev => prev.some(p => p.id === provider.id) ? prev : [...prev, provider])
       setNewProviderName('')
       setNewProviderBaseUrl('')
       setNewProviderSecret('')
@@ -87,8 +95,8 @@ export function ProvidersSection() {
     try {
       await deleteProvider(id)
       notify('success', t("تم حذف المزود"))
-      setProviders(providers.filter(p => p.id !== id))
-      delete modelsCache[id]
+      setProviders(prev => prev.filter(p => p.id !== id))
+      setModelsCache(prev => { const next = { ...prev }; delete next[id]; return next })
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف المزود")))
     }
@@ -120,7 +128,12 @@ export function ProvidersSection() {
         </button>
       </div>
 
-      {error && <div className="error-message">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadProviders}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
 
       {showCreateForm && (
         <div className="card">
@@ -158,15 +171,15 @@ export function ProvidersSection() {
         </div>
       )}
 
-      {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}
+      {loading && providers.length > 0 && <div className="section-loading" role="status">{t("جاري التحميل...")}</div>}
 
-      {!loading && providers.length === 0 && (
+      {hasLoaded && !loading && !error && providers.length === 0 && (
         <div className="empty-state">
           <p>{t("لا يوجد مزودون مسجلون. أنشئ مزوداً جديداً أولاً.")}</p>
         </div>
       )}
 
-      {!loading && providers.length > 0 && (
+      {providers.length > 0 && (
         <div className="providers-list">
           {providers.map((provider) => (
             <div key={provider.id} className="provider-card">

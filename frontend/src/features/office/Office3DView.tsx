@@ -5,6 +5,7 @@ import {
   buildSceneState,
   layoutBounds,
   labelsToShow,
+  WORLD_SCALE,
   FIXED_QUALITY,
   QUALITY_PRESETS,
   type SceneState,
@@ -23,6 +24,18 @@ interface Office3DViewProps {
   cameraPreset?: 'iso' | 'top'
   /** Bump to re-apply the preset (e.g. after orbiting away). */
   cameraNonce?: number
+  /** Build palette selection: footprint in grid cells while placing. */
+  placementSize?: { w: number; h: number } | null
+  /** Click/tap on the 3D floor places the selected item at this cell. */
+  onPlaceAtCell?: (cell: { x: number; y: number }) => void
+}
+
+/** World point on the office floor -> layout grid cell (origin bound). */
+export function floorPointToCell(point: { x: number; z: number }): { x: number; y: number } {
+  return {
+    x: Math.max(0, Math.floor(point.x / WORLD_SCALE)),
+    y: Math.max(0, Math.floor(point.z / WORLD_SCALE)),
+  }
 }
 
 /**
@@ -32,7 +45,7 @@ interface Office3DViewProps {
  * fixed at the highest preset automatically (no quality selector, no
  * FPS cap, no auto-degrade); the FPS meter shows the true frame rate.
  */
-export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0 }: Office3DViewProps) {
+export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0, placementSize = null, onPlaceAtCell }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [fps, setFps] = useState(0)
   const [fallback, setFallback] = useState<string | null>(null)
@@ -76,6 +89,8 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   onSelectRef.current = onSelectEmployee
   const presenceRef = useRef(presenceMap)
   presenceRef.current = presenceMap
+  const placementRef = useRef({ placementSize, onPlaceAtCell })
+  placementRef.current = { placementSize, onPlaceAtCell }
 
   const layoutKey = useMemo(() => JSON.stringify(layout) + (dark ? '|dark' : '|light'), [layout, dark])
   const layoutRef = useRef(layout)
@@ -93,6 +108,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     labelSprites: Map<string, THREE.Sprite>
     state: SceneState | null
     builtLayoutKey: string
+    ghost: THREE.Mesh | null
   } | null>(null)
 
   // Create renderer/scene/camera/controls exactly once (per retry).
@@ -106,8 +122,8 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       setFallback(e instanceof Error ? e.message : t("WebGL غير متاح"))
       return
     }
-    const width = Math.max(container.clientWidth, 320)
-    const height = Math.max(container.clientHeight, 640)
+    const width = Math.max(container.clientWidth, 280)
+    const height = Math.max(container.clientHeight, 280)
     renderer.setSize(width, height)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY_PRESETS[FIXED_QUALITY].pixelRatioCap))
     renderer.shadowMap.enabled = QUALITY_PRESETS[FIXED_QUALITY].shadows
@@ -178,18 +194,57 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       renderer, scene, camera, controls,
       group: null, disposeGroup: null,
       avatarMeshes: new Map(), labelSprites: new Map(),
-      state: null, builtLayoutKey: '',
+      state: null, builtLayoutKey: '', ghost: null,
     }
 
-    // Click (not drag) an avatar -> select employee + focus camera target.
+    // Click (not drag): place the build-palette item on the floor while
+    // placing, otherwise select the clicked avatar + focus the camera.
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+    const floorHit = new THREE.Vector3()
+    const cellAtPointer = (ev: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+      return raycaster.ray.intersectPlane(floorPlane, floorHit)
+        ? floorPointToCell(floorHit)
+        : null
+    }
+    // Translucent footprint ghost that follows the pointer while placing.
+    const ghost = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 0.5, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xe8930c, transparent: true, opacity: 0.35, depthWrite: false,
+      }),
+    )
+    ghost.name = 'placement-ghost'
+    ghost.visible = false
+    scene.add(ghost)
+    if (ctxRef.current) ctxRef.current.ghost = ghost
+    const onMove = (ev: PointerEvent) => {
+      const size = placementRef.current.placementSize
+      if (!size) { ghost.visible = false; return }
+      const cell = cellAtPointer(ev)
+      if (!cell) { ghost.visible = false; return }
+      ghost.scale.set(size.w * WORLD_SCALE, 1, size.h * WORLD_SCALE)
+      ghost.position.set(
+        (cell.x + size.w / 2) * WORLD_SCALE, 0.25, (cell.y + size.h / 2) * WORLD_SCALE)
+      ghost.visible = true
+    }
     let downAt = { x: 0, y: 0 }
     const onDown = (ev: PointerEvent) => { downAt = { x: ev.clientX, y: ev.clientY } }
     const onUp = (ev: PointerEvent) => {
-      if (Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 5) return
+      if (Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 6) return
       const ctx = ctxRef.current
       if (!ctx) return
+      const placing = placementRef.current
+      if (placing.placementSize && placing.onPlaceAtCell) {
+        const cell = cellAtPointer(ev)
+        if (cell) placing.onPlaceAtCell(cell)
+        return
+      }
       const rect = renderer.domElement.getBoundingClientRect()
       pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
@@ -206,15 +261,20 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
+    renderer.domElement.addEventListener('pointermove', onMove)
 
     const onResize = () => {
-      const w = Math.max(container.clientWidth, 320)
-      const h = Math.max(container.clientHeight, 420)
+      const w = Math.max(container.clientWidth, 280)
+      const h = Math.max(container.clientHeight, 280)
       renderer.setSize(w, h)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
     }
     window.addEventListener('resize', onResize)
+    const resizeObserver = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(onResize)
+      : null
+    resizeObserver?.observe(container)
 
     let raf = 0
     let running = false
@@ -287,8 +347,12 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       document.removeEventListener('visibilitychange', onVisibility)
       observer?.disconnect()
       window.removeEventListener('resize', onResize)
+      resizeObserver?.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
+      renderer.domElement.removeEventListener('pointermove', onMove)
+      ghost.geometry.dispose()
+      ;(ghost.material as THREE.Material).dispose()
       controls.dispose()
       ctxRef.current?.disposeGroup?.()
       // Clear all avatar animations
@@ -302,6 +366,10 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
     }
     // deps intentionally limited: renderer created once
   }, [retryNonce, fallback])
+
+  useEffect(() => {
+    if (!placementSize && ctxRef.current?.ghost) ctxRef.current.ghost.visible = false
+  }, [placementSize])
 
   // Rebuild office group only when the layout document itself changes.
   useEffect(() => {
@@ -393,7 +461,8 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   }
 
   return (
-    <div ref={containerRef} className="office-3d-container" data-testid="office-3d-view">
+    <div ref={containerRef} className="office-3d-container" data-testid="office-3d-view"
+      style={placementSize ? { cursor: 'crosshair', touchAction: 'none' } : undefined}>
       <div className="office-3d-overlay">
         <span className="office-3d-fps">{fps} FPS</span>
       </div>

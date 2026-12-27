@@ -179,8 +179,15 @@ async def accessible_company_ids(session: AsyncSession, user_id: str) -> list[st
     member_result = await session.execute(member_stmt)
     member_ids = [row[0] for row in member_result.all()]
 
-    # Combine and deduplicate
-    all_ids = list(set(owned_ids + member_ids))
+    # Combine and deduplicate, preserving query order. A set made
+    # list order change between loads (pages reshuffled / the
+    # selected company jumped), which read as data disappearing.
+    seen: set[str] = set()
+    all_ids = []
+    for cid in owned_ids + member_ids:
+        if cid not in seen:
+            seen.add(cid)
+            all_ids.append(cid)
     return all_ids
 
 

@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import time
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -54,6 +56,17 @@ class UserCreate(BaseModel):
     # Defaults to the historical long session for API clients that do
     # not send the field; the web UI always sends the checkbox value.
     remember_me: bool = True
+    # Optional label sent by an app client (shown in the devices list
+    # instead of OS/browser). Plain label only, never trusted.
+    device_name: str | None = None
+
+    @field_validator("device_name")
+    @classmethod
+    def _clean_device_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = "".join(ch for ch in v.strip() if ch.isprintable())[:80].strip()
+        return v or None
 
     @field_validator("password")
     @classmethod
@@ -78,6 +91,21 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def get_password_hash(password: str) -> str:
     salt = bcrypt.gensalt(rounds=settings.Bcrypt_ROUNDS)
     return bcrypt.hashpw(password.encode(), salt).decode()
+
+
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """bcrypt off the event loop.
+
+    Rounds=12 costs ~0.3s of CPU. Run inline in an async handler it
+    froze every other request on every device for that long (the
+    tablet register/login hang and the stuck pages). Same cost and
+    same hash, just on a worker thread.
+    """
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
+
+
+async def get_password_hash_async(password: str) -> str:
+    return await asyncio.to_thread(get_password_hash, password)
 
 
 def hash_token(token: str) -> str:
@@ -146,15 +174,18 @@ async def get_user_by_email(email: str) -> User | None:
         return result.scalar_one_or_none()
 
 
-_DUMMY_HASH = bcrypt.hashpw(b"nexus-dummy-password", bcrypt.gensalt(rounds=12)).decode()
+# Precomputed rounds=12 hash of a throwaway password. Computing it at
+# import blocked startup for ~0.3s and, worse, the first login paid it
+# inline; a constant keeps the timing equalization with no cost.
+_DUMMY_HASH = "$2b$12$Be5dETi5YMyan/nlgn663OHyU584aMSYkkw66QKSjCc3Up1efvPdi"
 
 
 async def authenticate_user(email: str, password: str) -> User | None:
     user = await get_user_by_email(email.strip().lower())
     if not user:
-        verify_password(password, _DUMMY_HASH)  # equalize timing, no enumeration
+        await verify_password_async(password, _DUMMY_HASH)  # equalize timing
         return None
-    if not verify_password(password, user.hashed_password):
+    if not await verify_password_async(password, user.hashed_password):
         return None
     return user
 
@@ -162,7 +193,27 @@ async def authenticate_user(email: str, password: str) -> User | None:
 # Throttle for device last_seen writes from the auth hot path: at most
 # one DB write per session per interval, best-effort only.
 _last_seen_writes: dict[str, float] = {}
-_LAST_SEEN_INTERVAL_SECONDS = 300
+_LAST_SEEN_INTERVAL_SECONDS = 60
+# In-memory last authenticated activity per device session (sid ->
+# epoch). Updated on every authenticated request at zero DB cost, so
+# the LAN devices list can drop a disconnected device promptly
+# (expiry window in app.lan.devices) instead of showing every
+# remember-me session for 30 days. The DB last_seen_at column is the
+# durable fallback across restarts, written at most once a minute.
+_session_activity: dict[str, float] = {}
+
+
+def session_last_activity(session_id: str) -> float | None:
+    return _session_activity.get(str(session_id))
+
+
+def _note_session_activity(session_id: str) -> None:
+    now = time.time()
+    _session_activity[str(session_id)] = now
+    if len(_session_activity) > 10000:
+        cutoff = now - 3600
+        for stale in [k for k, v in _session_activity.items() if v < cutoff]:
+            del _session_activity[stale]
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
@@ -203,9 +254,8 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
                     expires = expires.replace(tzinfo=UTC)
                 if expires <= datetime.now(UTC):
                     raise credentials_exception
-            import time as _time
-
-            now = _time.time()
+            _note_session_activity(str(sid))
+            now = time.time()
             if now - _last_seen_writes.get(str(sid), 0) >= _LAST_SEEN_INTERVAL_SECONDS:
                 _last_seen_writes[str(sid)] = now
                 if len(_last_seen_writes) > 10000:

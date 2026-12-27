@@ -393,3 +393,21 @@ describe('GLB character template', () => {
     expect(templateGeometryAlive).toBe(true)
   })
 })
+
+describe('desk chairs (3D)', () => {
+  it('every desk has exactly one chair, including the empty desk', () => {
+    const state = createSampleSceneState()
+    const result = buildOfficeScene(state, 'medium')
+    const desks = result.group.children.filter((c) => c.name.startsWith('desk-'))
+    expect(desks).toHaveLength(state.desks.length)
+    for (const desk of desks) {
+      const chairs = desk.children.filter((c) => c.name === 'desk-chair')
+      expect(chairs).toHaveLength(1)
+      // Seat, back, arms, lift and caster base: a real chair, not a slab.
+      let meshes = 0
+      chairs[0].traverse((child) => { if (child instanceof THREE.Mesh) meshes++ })
+      expect(meshes).toBeGreaterThanOrEqual(12)
+    }
+    result.dispose()
+  })
+})

@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
+import './officePeople.css'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -26,6 +28,27 @@ interface DepartmentsSectionProps {
 const canManage = (role: string) => role === 'owner' || role === 'admin'
 
 const RANK_ORDER = ['ceo', 'department_head', 'team_lead', 'senior', 'member', 'intern']
+const DEPT_COLORS = ['#22d3ee', '#e8930c', '#16a34a', '#2563eb', '#9333ea', '#dc2626', '#db2777', '#64748b']
+
+/** Preset swatches plus a free colour picker, shared by create + edit. */
+function DeptColorField({ id, value, onChange }: {
+  id: string; value: string; onChange: (color: string) => void
+}) {
+  return (
+    <div className="form-group">
+      <label htmlFor={id}>{t("اللون")}</label>
+      <div className="nx-color-row">
+        {DEPT_COLORS.map(color => (
+          <button key={color} type="button" className="nx-swatch" style={{ background: color }}
+            aria-label={`${t("اللون")} ${color}`} aria-pressed={value === color}
+            onClick={() => onChange(color)} />
+        ))}
+        <input id={id} className="nx-color-input" type="color" value={value || '#22d3ee'}
+          onChange={e => onChange(e.target.value)} />
+      </div>
+    </div>
+  )
+}
 
 export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProps) {
   const [departments, setDepartments] = useState<DepartmentPublic[]>([])
@@ -72,6 +95,22 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   useEffect(() => {
     loadData()
   }, [companyId])
+
+  const anyModalOpen = showCreateForm || !!editingDept || !!deleteConfirm
+  useEffect(() => {
+    if (!anyModalOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setShowCreateForm(false); setEditingDept(null); setDeleteConfirm(null)
+    }
+    window.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [anyModalOpen])
 
   const handleCreateDepartment = async () => {
     if (!createName.trim()) { setCreateError(t("املأ جميع الحقول المطلوبة")); return }
@@ -182,7 +221,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
           const dept = orgChart?.departments.find(d => d.id === node.department_id)
           return (
             <li key={node.id} style={{ marginBottom: 'var(--spacing-md)', animation: 'fadeSlideIn 0.3s ease-out' }}>
-              <div style={{
+              <div className="nx-org-row" style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 'var(--spacing-sm)',
@@ -245,7 +284,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   }
 
   return (
-    <section className="section departments-section">
+    <section className="section departments-section nx-people-section">
       <div className="section-header">
         <h2>{t("الأقسام")}</h2>
         {canManage(myRole) && (
@@ -257,135 +296,104 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
 
       {error && <div className="error-message">{error}</div>}
 
-      {/* Create Department Modal */}
-      {showCreateForm && (
-        <div className="modal-overlay" onClick={() => setShowCreateForm(false)} role="dialog" aria-modal="true" aria-labelledby="create-dept-title">
-          <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
-            <h3 id="create-dept-title">{t("إنشاء قسم جديد")}</h3>
-            {createError && <div className="error-message small">{createError}</div>}
-            <div className="form-group">
-              <label htmlFor="dept-name">{t("اسم القسم *")}</label>
-              <input
-                id="dept-name"
-                type="text"
-                value={createName}
-                onChange={e => setCreateName(e.target.value)}
-                placeholder={t("مثال: الهندسة، المبيعات، الموارد البشرية")}
-                autoFocus
-              />
+      {/* Create / edit / delete: large centered modals portalled to
+          <body>, so no ancestor can shrink them to the top of the page. */}
+      {showCreateForm && createPortal(
+        <div className="nx-modal-overlay" onClick={() => setShowCreateForm(false)}>
+          <div className="nx-modal-card nx-modal-card--medium" role="dialog" aria-modal="true"
+            aria-labelledby="create-dept-title" onClick={e => e.stopPropagation()}>
+            <div className="nx-modal-head">
+              <h3 id="create-dept-title">{t("إنشاء قسم جديد")}</h3>
+              <button type="button" className="nx-modal-close" onClick={() => setShowCreateForm(false)}
+                aria-label={t("إغلاق")} title={t("إغلاق")}>×</button>
             </div>
-            <div className="form-group">
-              <label htmlFor="dept-description">{t("الوصف")}</label>
-              <textarea
-                id="dept-description"
-                value={createDescription}
-                onChange={e => setCreateDescription(e.target.value)}
-                placeholder={t("وصف مختصر للقسم")}
-                rows={3}
-              />
+            <div className="nx-modal-body">
+              {createError && <div className="error-message" role="alert">{createError}</div>}
+              <div className="form-group">
+                <label htmlFor="dept-name">{t("اسم القسم *")}</label>
+                <input id="dept-name" type="text" value={createName} autoFocus
+                  onChange={e => setCreateName(e.target.value)}
+                  placeholder={t("مثال: الهندسة، المبيعات، الموارد البشرية")} />
+              </div>
+              <div className="form-group">
+                <label htmlFor="dept-description">{t("الوصف")}</label>
+                <textarea id="dept-description" value={createDescription} rows={4}
+                  onChange={e => setCreateDescription(e.target.value)}
+                  placeholder={t("وصف مختصر للقسم")} />
+              </div>
+              <DeptColorField id="dept-color" value={createColor} onChange={setCreateColor} />
+              <div className="form-group">
+                <label htmlFor="dept-head">{t("رئيس القسم")}</label>
+                <select id="dept-head" value={createHeadEmployeeId || ''}
+                  onChange={e => setCreateHeadEmployeeId(e.target.value || null)}>
+                  <option value="">{t("— لا يوجد —")}</option>
+                  {employeeOptions.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+                </select>
+              </div>
             </div>
-            <div className="form-group">
-              <label htmlFor="dept-color">{t("اللون")}</label>
-              <input
-                id="dept-color"
-                type="color"
-                value={createColor}
-                onChange={e => setCreateColor(e.target.value)}
-                style={{ width: '60px', height: '40px', cursor: 'pointer' }}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="dept-head">{t("رئيس القسم")}</label>
-              <select
-                id="dept-head"
-                value={createHeadEmployeeId || ''}
-                onChange={e => setCreateHeadEmployeeId(e.target.value || null)}
-                style={{ width: '100%' }}
-              >
-                <option value="">{t("— لا يوجد —")}</option>
-                {employeeOptions.map(opt => (
-                  <option key={opt.id} value={opt.id}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setShowCreateForm(false)}>{t("إلغاء")}</button>
-              <button className="btn btn-primary" onClick={handleCreateDepartment}>{t("إنشاء")}</button>
+            <div className="nx-modal-foot">
+              <button type="button" className="btn btn-secondary" onClick={() => setShowCreateForm(false)}>{t("إلغاء")}</button>
+              <button type="button" className="btn btn-primary" onClick={handleCreateDepartment}>{t("إنشاء")}</button>
             </div>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
-      {/* Edit Department Modal */}
-      {editingDept && (
-        <div className="modal-overlay" onClick={() => setEditingDept(null)} role="dialog" aria-modal="true" aria-labelledby="edit-dept-title">
-          <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
-            <h3 id="edit-dept-title">{t("تعديل القسم:")}{editingDept.name}</h3>
-            {editError && <div className="error-message small">{editError}</div>}
-            <div className="form-group">
-              <label htmlFor="edit-dept-name">{t("اسم القسم *")}</label>
-              <input
-                id="edit-dept-name"
-                type="text"
-                value={editName}
-                onChange={e => setEditName(e.target.value)}
-                autoFocus
-              />
+      {editingDept && createPortal(
+        <div className="nx-modal-overlay" onClick={() => setEditingDept(null)}>
+          <div className="nx-modal-card nx-modal-card--medium" role="dialog" aria-modal="true"
+            aria-labelledby="edit-dept-title" onClick={e => e.stopPropagation()}>
+            <div className="nx-modal-head">
+              <h3 id="edit-dept-title">{t("تعديل القسم:")} {editingDept.name}</h3>
+              <button type="button" className="nx-modal-close" onClick={() => setEditingDept(null)}
+                aria-label={t("إغلاق")} title={t("إغلاق")}>×</button>
             </div>
-            <div className="form-group">
-              <label htmlFor="edit-dept-description">{t("الوصف")}</label>
-              <textarea
-                id="edit-dept-description"
-                value={editDescription}
-                onChange={e => setEditDescription(e.target.value)}
-                rows={3}
-              />
+            <div className="nx-modal-body">
+              {editError && <div className="error-message" role="alert">{editError}</div>}
+              <div className="form-group">
+                <label htmlFor="edit-dept-name">{t("اسم القسم *")}</label>
+                <input id="edit-dept-name" type="text" value={editName} autoFocus
+                  onChange={e => setEditName(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label htmlFor="edit-dept-description">{t("الوصف")}</label>
+                <textarea id="edit-dept-description" value={editDescription} rows={4}
+                  onChange={e => setEditDescription(e.target.value)} />
+              </div>
+              <DeptColorField id="edit-dept-color" value={editColor} onChange={setEditColor} />
+              <div className="form-group">
+                <label htmlFor="edit-dept-head">{t("رئيس القسم")}</label>
+                <select id="edit-dept-head" value={editHeadEmployeeId || ''}
+                  onChange={e => setEditHeadEmployeeId(e.target.value || null)}>
+                  <option value="">{t("— لا يوجد —")}</option>
+                  {employeeOptions.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+                </select>
+              </div>
             </div>
-            <div className="form-group">
-              <label htmlFor="edit-dept-color">{t("اللون")}</label>
-              <input
-                id="edit-dept-color"
-                type="color"
-                value={editColor}
-                onChange={e => setEditColor(e.target.value)}
-                style={{ width: '60px', height: '40px', cursor: 'pointer' }}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="edit-dept-head">{t("رئيس القسم")}</label>
-              <select
-                id="edit-dept-head"
-                value={editHeadEmployeeId || ''}
-                onChange={e => setEditHeadEmployeeId(e.target.value || null)}
-                style={{ width: '100%' }}
-              >
-                <option value="">{t("— لا يوجد —")}</option>
-                {employeeOptions.map(opt => (
-                  <option key={opt.id} value={opt.id}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setEditingDept(null)}>{t("إلغاء")}</button>
-              <button className="btn btn-primary" onClick={handleEditDepartment}>{t("حفظ")}</button>
+            <div className="nx-modal-foot">
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingDept(null)}>{t("إلغاء")}</button>
+              <button type="button" className="btn btn-primary" onClick={handleEditDepartment}>{t("حفظ")}</button>
             </div>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
-      {/* Delete Confirm Modal */}
-      {deleteConfirm && (
-        <div className="modal-overlay" onClick={() => setDeleteConfirm(null)} role="dialog" aria-modal="true" aria-labelledby="delete-dept-title">
-          <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px' }}>
-            <h3 id="delete-dept-title">{t("حذف القسم")}</h3>
-            <p>{t("هل أنت متأكد من حذف قسم")} <strong>{deleteConfirm.name}</strong>{t("؟ لا يمكن التراجع عن هذا الإجراء.")}</p>
-            <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setDeleteConfirm(null)}>{t("إلغاء")}</button>
-              <button className="btn btn-danger" onClick={handleDeleteDepartment}>{t("حذف")}</button>
+      {deleteConfirm && createPortal(
+        <div className="nx-modal-overlay" onClick={() => setDeleteConfirm(null)}>
+          <div className="nx-modal-card nx-modal-card--small" role="dialog" aria-modal="true"
+            aria-labelledby="delete-dept-title" onClick={e => e.stopPropagation()}>
+            <div className="nx-modal-head">
+              <h3 id="delete-dept-title">{t("حذف القسم")}</h3>
+              <button type="button" className="nx-modal-close" onClick={() => setDeleteConfirm(null)}
+                aria-label={t("إغلاق")} title={t("إغلاق")}>×</button>
+            </div>
+            <div className="nx-modal-body">
+              <p>{t("هل أنت متأكد من حذف قسم")} <strong>{deleteConfirm.name}</strong>{t("؟ لا يمكن التراجع عن هذا الإجراء.")}</p>
+            </div>
+            <div className="nx-modal-foot">
+              <button type="button" className="btn btn-secondary" onClick={() => setDeleteConfirm(null)}>{t("إلغاء")}</button>
+              <button type="button" className="btn btn-danger" onClick={handleDeleteDepartment}>{t("حذف")}</button>
             </div>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* Departments List */}
       <div className="card" style={{ marginBottom: 'var(--spacing-xl)' }}>
@@ -395,17 +403,17 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
             {t("لا توجد أقسام.")} {canManage(myRole) ? t("أنشئ أول قسم لبدء تنظيم شركتك.") : ''}
           </p>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 'var(--spacing-md)' }}>
+          <div className="nx-dept-grid">
             {departments.map((dept, index) => (
-              <div key={dept.id} className="card" style={{
-                borderLeft: dept.color ? `4px solid ${dept.color}` : 'none',
+              <div key={dept.id} className="card nx-dept-card" style={{
+                borderInlineStart: dept.color ? `4px solid ${dept.color}` : 'none',
                 animation: `fadeSlideIn 0.3s ease-out ${index * 0.05}s both`,
                 position: 'relative',
               }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-sm)' }}>
+                <div className="nx-dept-card-head" style={{ marginBottom: 'var(--spacing-sm)' }}>
                   <h4 style={{ margin: 0 }}>{dept.name}</h4>
                   {canManage(myRole) && (
-                    <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
+                    <div className="nx-dept-card-actions">
                       <button
                         className="btn btn-secondary"
                         onClick={() => startEdit(dept)}
@@ -467,8 +475,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
             {t("لا يوجد موظفون في المخطط التنظيمي. أضف موظفين من تبويب الموظفين.")}
           </p>
         ) : (
-          <div style={{
-            overflowX: 'auto',
+          <div className="nx-org-scroll" style={{
             padding: 'var(--spacing-md)',
             minHeight: '300px',
           }}>

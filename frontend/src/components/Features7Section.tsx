@@ -104,6 +104,8 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState<Partial<Record<Tab, boolean>>>({})
+  const seqRef = useRef(0)
+  const storeSeqRef = useRef(0)
   const [employees, setEmployees] = useState<EmployeePublic[]>([])
 
   const [meetings, setMeetings] = useState<Rec[]>([])
@@ -147,35 +149,60 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   }, [])
 
   const loadStore = useCallback(async (q: string, sort: string, refresh: boolean) => {
+    const seq = ++storeSeqRef.current
     setStoreBusy(true); setStoreError('')
-    try { setStore(await getSkillsStore(companyId, q, sort, refresh)) }
-    catch (e) { setStoreError(errMsg(e)) }
-    finally { setStoreBusy(false) }
+    try {
+      const rows = await getSkillsStore(companyId, q, sort, refresh)
+      if (storeSeqRef.current === seq) setStore(rows)
+    } catch (e) { if (storeSeqRef.current === seq) setStoreError(errMsg(e)) }
+    finally { if (storeSeqRef.current === seq) setStoreBusy(false) }
   }, [companyId])
 
   const load = useCallback(async (which: Tab) => {
-    setError('')
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    const current = () => seqRef.current === seq && forCompany === companyId
     try {
-      if (which === 'meetings') setMeetings(await listMeetings(companyId))
-      else if (which === 'workday') setSchedules(await listSchedules(companyId))
+      // Guard before every setter: a slow previous-company response
+      // must never overwrite the current company's lists.
+      if (which === 'meetings') { const rows = await listMeetings(companyId); if (current()) setMeetings(rows) }
+      else if (which === 'workday') { const rows = await listSchedules(companyId); if (current()) setSchedules(rows) }
       else if (which === 'marketplace') {
-        setMarket(await getMarketplace(companyId))
-        void loadStore('', 'stars', false)
+        const rows = await getMarketplace(companyId)
+        if (current()) { setMarket(rows); void loadStore('', 'stars', false) }
       }
-      else if (which === 'visual') setVisuals(await listVisualMemories(companyId))
+      else if (which === 'visual') { const rows = await listVisualMemories(companyId); if (current()) setVisuals(rows) }
       else if (which === 'notifications') {
         const { items, raw } = await listNotifications(companyId)
-        setNotifs(items)
-        setVapidKey(s(raw.vapid_public_key || raw.public_key || raw.vapidPublicKey))
-      } else if (which === 'simulations') setSims(await listSimulations(companyId))
+        if (current()) {
+          setNotifs(items)
+          setVapidKey(s(raw.vapid_public_key || raw.public_key || raw.vapidPublicKey))
+        }
+      } else if (which === 'simulations') { const rows = await listSimulations(companyId); if (current()) setSims(rows) }
+      if (!current()) return
+      setError('')
       setLoaded(prev => ({ ...prev, [which]: true }))
-    } catch (e) { setError(errMsg(e)); setLoaded(prev => ({ ...prev, [which]: true })) }
+    } catch (e) {
+      if (seqRef.current !== seq) return
+      // Keep previous tab data; mark loaded so the empty state does
+      // not claim there is nothing, and offer retry in the banner.
+      setError(errMsg(e)); setLoaded(prev => ({ ...prev, [which]: true }))
+    }
   }, [companyId, loadStore])
 
-  useEffect(() => { setLoaded({}); setReport(null); setTemplateResult(null) }, [companyId])
+  useEffect(() => {
+    seqRef.current += 1; storeSeqRef.current += 1
+    setLoaded({}); setReport(null); setTemplateResult(null)
+    setMeetings([]); setSchedules([]); setMarket(null); setStore(null)
+    setVisuals([]); setNotifs([]); setSims([]); setEmployees([]); setError('')
+  }, [companyId])
   useEffect(() => { if (!loaded[tab] && tab !== 'template') void load(tab) }, [tab, loaded, load])
   useEffect(() => {
-    listEmployees(companyId).then(setEmployees).catch(() => setEmployees([]))
+    let alive = true
+    listEmployees(companyId)
+      .then(rows => { if (alive) setEmployees(rows) })
+      .catch(() => { /* keep previous employees on refetch error */ })
+    return () => { alive = false }
   }, [companyId])
   useEffect(() => () => { if (vPreview) URL.revokeObjectURL(vPreview) }, [vPreview])
 
@@ -245,7 +272,14 @@ export function Features7Section({ companyId, onCompanyCreated }: {
             onClick={() => setTab(item.id)}>{t(item.label)}</button>
         ))}
       </div>
-      {error && <div className="error-message" role="alert">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          {tab !== 'template' && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load(tab)}>{t("إعادة المحاولة")}</button>
+          )}
+        </div>
+      )}
       {notice && <div className="card" role="status" style={{ marginBottom: 16 }}>{notice}</div>}
       {!loaded[tab] && tab !== 'template' && <div className="section-loading">{t("جاري التحميل...")}</div>}
 

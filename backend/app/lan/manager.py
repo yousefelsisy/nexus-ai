@@ -1,14 +1,21 @@
 """LAN server lifecycle: persisted settings + a stoppable uvicorn
-listener (own thread, lifespan off — the primary server already ran
+listener (own thread, lifespan off; the primary server already ran
 startup) serving the same FastAPI app on 0.0.0.0:<chosen port>.
 
-Security posture (unchanged from the existing LAN mode):
+Security posture:
 - Off by default; only an explicit admin action starts it.
 - Private-LAN URLs only in status/QR; the app's Host guard, auth and
   login rate limiting apply exactly as on loopback.
-- Plain HTTP with an explicit warning. No port forwarding, no UPnP,
-  no firewall changes are ever made by this code — guidance strings
-  only, the owner clicks Allow themselves.
+- Plain HTTP by default, with an explicit warning. The owner may
+  turn on HTTPS: a self-signed certificate (SANs for the current LAN
+  IPs and localhost) is generated once, stored next to the LAN
+  settings with a 0600 key, and uvicorn serves TLS. Traffic is then
+  encrypted on the Wi-Fi, but browsers warn because no public CA
+  signed it; the status reports the SHA-256 fingerprint so the
+  owner can verify the certificate on the other device. The
+  loopback listener stays plain HTTP either way.
+- No port forwarding, no UPnP, no firewall changes are ever made by
+  this code. Guidance strings only; the owner clicks Allow.
 """
 import io
 import ipaddress
@@ -33,7 +40,14 @@ SETTINGS_NAME = "lan.json"
 HTTP_WARNING = (
     "Traffic on the local network is plain HTTP (unencrypted): your password and "
     "data travel across your Wi-Fi without TLS. Only enable this on a network you "
-    "trust (your home), never on cafe/public Wi-Fi."
+    "trust (your home), never on cafe/public Wi-Fi. Turn on HTTPS in the local "
+    "network settings to encrypt it."
+)
+HTTPS_WARNING = (
+    "HTTPS is on: traffic is encrypted with a self-signed certificate. Your "
+    "browser will warn that the certificate is not trusted because no public "
+    "authority signed it for a home IP address. Check the certificate "
+    "fingerprint matches the one shown here before you accept it."
 )
 SAME_NETWORK_WARNING = (
     "Anyone on the same Wi-Fi can reach the login page. Login is still required "
@@ -70,20 +84,22 @@ def _valid_port(port) -> int | None:
 
 
 def load_settings() -> dict:
-    """Saved {enabled, port}; defaults (off, 8000) on missing/corrupt."""
+    """Saved {enabled, port, https}; defaults (off, 8000, http)."""
+    defaults = {"enabled": False, "port": DEFAULT_PORT, "https": False}
     try:
         raw = json.loads(settings_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"enabled": False, "port": DEFAULT_PORT}
+        return defaults
     if not isinstance(raw, dict):
-        return {"enabled": False, "port": DEFAULT_PORT}
+        return defaults
     return {
         "enabled": raw.get("enabled") is True,
         "port": _valid_port(raw.get("port")) or DEFAULT_PORT,
+        "https": raw.get("https") is True,
     }
 
 
-def save_settings(enabled: bool, port: int) -> bool:
+def save_settings(enabled: bool, port: int, https: bool = False) -> bool:
     """Atomically persist settings. False (logged) if the disk refuses;
     the running state is never silently rolled back over a save error."""
     path = settings_path()
@@ -92,7 +108,7 @@ def save_settings(enabled: bool, port: int) -> bool:
         tmp = path.with_suffix(".json.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"enabled": bool(enabled), "port": int(port)}, fh)
+            json.dump({"enabled": bool(enabled), "port": int(port), "https": bool(https)}, fh)
             fh.write("\n")
         os.replace(tmp, path)
         return True
@@ -197,6 +213,92 @@ def firewall_guidance(port: int) -> dict:
     }
 
 
+def tls_dir() -> Path:
+    """Where the self-signed LAN certificate lives (next to lan.json)."""
+    return settings_path().parent / "lan-tls"
+
+
+def _cert_covers(cert_path: Path, ips: list[str]) -> bool:
+    try:
+        from cryptography import x509
+
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        if cert.not_valid_after_utc <= datetime.now(UTC):
+            return False
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        covered = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+        return set(ips) <= covered
+    except Exception:
+        return False
+
+
+def ensure_tls_certificate(ips: list[str]) -> tuple[Path, Path, str]:
+    """Return (cert_path, key_path, sha256_fingerprint).
+
+    Reuses the stored certificate while it is unexpired and covers
+    the current LAN IPs; otherwise generates a fresh RSA-2048
+    self-signed certificate (825 days, SANs for the LAN IPs,
+    127.0.0.1 and localhost). The key file is 0600. A new
+    certificate means browsers ask again, so regeneration is kept
+    to expiry or an IP change.
+    """
+    directory = tls_dir()
+    cert_path = directory / "cert.pem"
+    key_path = directory / "key.pem"
+    wanted = list(dict.fromkeys([*ips, "127.0.0.1"]))
+    if cert_path.exists() and key_path.exists() and _cert_covers(cert_path, wanted):
+        # Fingerprint of the DER form is what browsers show.
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        return cert_path, key_path, cert.fingerprint(hashes.SHA256()).hex()
+
+    from datetime import timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "NEXUS AI (local network)")])
+    now = datetime.now(UTC)
+    san = [x509.IPAddress(ipaddress.ip_address(ip)) for ip in wanted]
+    san.append(x509.DNSName("localhost"))
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=825))
+        .add_extension(x509.SubjectAlternativeName(san), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    # Write the key 0600 first, then the certificate, each atomically.
+    for path, data, mode in (
+        (key_path, key_pem, 0o600),
+        (cert_path, cert.public_bytes(serialization.Encoding.PEM), 0o644),
+    ):
+        tmp = path.with_suffix(".pem.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+        with __import__("contextlib").suppress(OSError):
+            os.chmod(path, mode)
+    return cert_path, key_path, cert.fingerprint(hashes.SHA256()).hex()
+
+
 class PortInUseError(Exception):
     def __init__(self, port: int):
         super().__init__(f"Port {port} is already in use")
@@ -221,6 +323,8 @@ class LanServerManager:
         self._started_at: datetime | None = None
         self._last_error: str | None = None
         self._settings_saved = True
+        self._https = False
+        self._cert_fingerprint: str | None = None
 
     @property
     def running(self) -> bool:
@@ -232,7 +336,15 @@ class LanServerManager:
     def port(self) -> int | None:
         return self._port if self.running else None
 
-    def start(self, app, port: int) -> dict:
+    @property
+    def https(self) -> bool:
+        return bool(self._https and self.running)
+
+    @property
+    def scheme(self) -> str:
+        return "https" if self.https else "http"
+
+    def start(self, app, port: int, https: bool = False) -> dict:
         """Start serving `app` on 0.0.0.0:port. Idempotent for the same
         port; AlreadyRunningError for a different one (explicit stop
         first, so connected devices are never silently moved);
@@ -242,11 +354,11 @@ class LanServerManager:
             raise ValueError(f"Port must be between {MIN_PORT} and {MAX_PORT}")
         with self._lock:
             if self.running:
-                if self._port == port:
+                if self._port == port and self._https == bool(https):
                     # Re-persist: if the settings file was deleted or
                     # corrupted while running, autostart must still
                     # resume a server the owner left enabled.
-                    self._settings_saved = save_settings(True, port)
+                    self._settings_saved = save_settings(True, port, self._https)
                     return self.status()
                 raise AlreadyRunningError(self._port)
             self._clear_dead_locked()
@@ -256,6 +368,18 @@ class LanServerManager:
 
             import uvicorn
 
+            ssl_kwargs: dict = {}
+            fingerprint = None
+            if https:
+                # Certificate generation is CPU work; start() already
+                # runs in a thread from the router, never on the loop.
+                cert_path, key_path, fingerprint = ensure_tls_certificate(
+                    lan_ipv4_addresses()
+                )
+                ssl_kwargs = {
+                    "ssl_certfile": str(cert_path),
+                    "ssl_keyfile": str(key_path),
+                }
             config = uvicorn.Config(
                 app,
                 host="0.0.0.0",
@@ -265,6 +389,7 @@ class LanServerManager:
                 # The primary server already ran startup (DB, scheduler,
                 # resume). A second lifespan would duplicate all of it.
                 lifespan="off",
+                **ssl_kwargs,
             )
             server = uvicorn.Server(config)
             failure: list[BaseException] = []
@@ -277,6 +402,8 @@ class LanServerManager:
 
             thread = threading.Thread(target=_run, name=f"nexus-lan-{port}", daemon=True)
             self._server, self._thread, self._port = server, thread, port
+            self._https = bool(https)
+            self._cert_fingerprint = fingerprint
             thread.start()
 
             deadline = time.monotonic() + 10
@@ -298,8 +425,8 @@ class LanServerManager:
 
             self._started_at = datetime.now(UTC).replace(tzinfo=None)
             self._last_error = None
-            self._settings_saved = save_settings(True, port)
-            logger.info("lan_server_started", port=port)
+            self._settings_saved = save_settings(True, port, self._https)
+            logger.info("lan_server_started", port=port, https=self._https)
             return self.status()
 
     def stop(self) -> dict:
@@ -307,7 +434,9 @@ class LanServerManager:
         keeping the chosen port for next time."""
         with self._lock:
             was_running = self.running
-            port = self._port or load_settings()["port"]
+            saved = load_settings()
+            port = self._port or saved["port"]
+            https = self._https if was_running else saved["https"]
             if self._server is not None and self._thread is not None and self._thread.is_alive():
                 self._server.should_exit = True
                 self._thread.join(timeout=5)
@@ -323,7 +452,7 @@ class LanServerManager:
             # enabled=true after a crash): an idempotent stop on a
             # never-started server must not create the settings file.
             if was_running or load_settings()["enabled"]:
-                self._settings_saved = save_settings(False, port)
+                self._settings_saved = save_settings(False, port, https)
             if was_running:
                 logger.info("lan_server_stopped", port=port)
             return self.status()
@@ -346,7 +475,7 @@ class LanServerManager:
             if saved["port"] == primary_port:
                 return False
         try:
-            self.start(app, saved["port"])
+            self.start(app, saved["port"], https=saved["https"])
             return True
         except Exception as exc:
             self._last_error = str(exc)
@@ -358,6 +487,8 @@ class LanServerManager:
         self._thread = None
         self._port = None
         self._started_at = None
+        self._https = False
+        self._cert_fingerprint = None
 
     def status(self) -> dict:
         saved = load_settings()
@@ -367,7 +498,7 @@ class LanServerManager:
         ips = lan_ipv4_addresses()
         if running:
             for ip in ips:
-                url = f"http://{ip}:{port}"
+                url = f"{self.scheme}://{ip}:{port}"
                 buf = io.BytesIO()
                 segno.make(url, error="m").save(buf, kind="svg", scale=6, border=2)
                 addresses.append({"ip": ip, "url": url, "qr_svg": buf.getvalue().decode()})
@@ -378,6 +509,10 @@ class LanServerManager:
             "port": port,
             "saved_enabled": saved["enabled"],
             "saved_port": saved["port"],
+            "https": self.https,
+            "saved_https": saved["https"],
+            "scheme": self.scheme if running else ("https" if saved["https"] else "http"),
+            "cert_fingerprint": self._cert_fingerprint if running and self._https else None,
             "settings_saved": self._settings_saved,
             "started_at": self._started_at if running else None,
             "last_error": self._last_error,
@@ -385,8 +520,12 @@ class LanServerManager:
             "lan_ips": ips,
             "addresses": addresses,
             "urls": [a["url"] for a in addresses],
-            "http_warning": HTTP_WARNING,
-            "warnings": [HTTP_WARNING, SAME_NETWORK_WARNING, NO_FORWARDING_WARNING],
+            "http_warning": HTTPS_WARNING if (running and self._https) or (not running and saved["https"]) else HTTP_WARNING,
+            "warnings": [
+                HTTPS_WARNING if (running and self._https) or (not running and saved["https"]) else HTTP_WARNING,
+                SAME_NETWORK_WARNING,
+                NO_FORWARDING_WARNING,
+            ],
             "firewall_guidance": firewall_guidance(port or saved["port"]),
         }
 

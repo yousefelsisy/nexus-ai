@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import './App.css'
 import { LoginPage } from './pages/LoginPage'
 import { CompaniesSection } from './components/CompaniesSection'
@@ -45,7 +45,7 @@ import { listEmployees } from './api/employees'
 import { ThemeToggle } from './components/ThemeToggle'
 import { checkForUpdate } from './api/updates'
 import { listMembers } from './api/collab'
-import { accessTokenExpiresAt, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
+import { accessTokenExpiresAt, apiFetch, clearTokens, getAccessToken, getCurrentUser, getRefreshToken, logout, refreshSession, UserPublic } from './api/auth'
 import { GettingStartedWizard } from './components/GettingStartedWizard'
 import { shouldAutoOpenWizard } from './components/gettingStartedState'
 import { getDirection, getLocale, t } from './i18n'
@@ -309,6 +309,8 @@ function App() {
   const [wizardOpen, setWizardOpen] = useState(false)
   const [wizardInitialStep, setWizardInitialStep] = useState<number | undefined>(undefined)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [appbarHidden, setAppbarHidden] = useState(false)
+  const topbarRef = useRef<HTMLDivElement>(null)
   const [companyName, setCompanyName] = useState<string | null>(null)
   const [navCounts, setNavCounts] = useState<Record<string, number>>({})
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('collapsedNavGroups') || '{}') } catch { return {} } })
@@ -330,6 +332,33 @@ function App() {
   useEffect(() => {
     checkAuth()
   }, [])
+
+  // Appbar slides up out of the way while scrolling down and slides
+  // back down on scroll up (desktop, tablet and phone alike). It
+  // always shows near the top and while focus is inside it, so
+  // keyboard users never lose the controls they are using.
+  useEffect(() => {
+    if (view === 'login') { setAppbarHidden(false); return }
+    let lastY = window.scrollY
+    let ticking = false
+    const onScroll = () => {
+      if (ticking) return
+      ticking = true
+      requestAnimationFrame(() => {
+        ticking = false
+        const y = window.scrollY
+        const delta = y - lastY
+        if (y < 72) setAppbarHidden(false)
+        else if (delta > 6 && !topbarRef.current?.contains(document.activeElement)) {
+          setAppbarHidden(true)
+        } else if (delta < -6) setAppbarHidden(false)
+        if (Math.abs(delta) > 2) lastY = y
+      })
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [view])
+  useEffect(() => { setAppbarHidden(false) }, [view])
 
   // Browser back/forward: each section is a history entry, so Back returns
   // to the previous section instead of leaving the app on a blank page.
@@ -373,7 +402,11 @@ function App() {
   useEffect(() => {
     const cid = selectedCompany || JSON.parse(localStorage.getItem('selectedCompany') || 'null')
     if (!user || !cid) { setMyRole('viewer'); return }
-    listMembers(cid).then(r => setMyRole(r.my_role || 'viewer')).catch(() => setMyRole('viewer'))
+    let alive = true
+    listMembers(cid)
+      .then(r => { if (alive) setMyRole(r.my_role || 'viewer') })
+      .catch(() => { if (alive) setMyRole('viewer') })
+    return () => { alive = false }
   }, [user, selectedCompany, view])
 
   // Keep the session alive across the 30-minute access-token expiry:
@@ -392,7 +425,13 @@ function App() {
       }
     }
     const interval = setInterval(tick, 60_000)
-    return () => clearInterval(interval)
+    // LAN presence heartbeat: keeps this device listed as connected
+    // on the host's Local Network page while the app sits open, and
+    // lets a disconnected device drop off within the expiry window.
+    const heartbeat = () => { apiFetch('/lan/heartbeat', { method: 'POST' }).catch(() => {}) }
+    heartbeat()
+    const hb = setInterval(heartbeat, 60_000)
+    return () => { clearInterval(interval); clearInterval(hb) }
   }, [user])
 
   // Device sync (feature 14): one SSE subscription per selected
@@ -449,7 +488,17 @@ function App() {
       if (!alive) return
       setCompanyName(cs.find(c => c.id === cid)?.name ?? null)
       setNavCounts(prev => ({ ...prev, companies: cs.length }))
-    }).catch(() => {})
+      // A stored company that no longer exists (archived/deleted on
+      // another device) must not leave every company page fetching a
+      // dead id and showing empty. Clear it and land on Companies.
+      if (cid && cs.length > 0 && !cs.some(c => c.id === cid)) {
+        localStorage.removeItem('selectedCompany')
+        setSelectedCompany(null)
+      } else if (cid && cs.length === 0) {
+        localStorage.removeItem('selectedCompany')
+        setSelectedCompany(null)
+      }
+    }).catch(() => { /* keep previous name/counts on refetch error */ })
     if (cid) {
       Promise.allSettled([listProjects(undefined, cid), listTasks(cid), listEmployees(cid)])
         .then(([pr, tk, em]) => {
@@ -572,7 +621,9 @@ function App() {
       history.replaceState(history.state, '', location.pathname + location.hash)
     }
     if (companyId) handleCompanySelect(companyId)
-    else setView('companies')
+    else if (!selectedCompany) setView('companies')
+    // Returning user continuing with current data (companyId null but a
+    // company already selected) stays in their workspace view.
   }
 
   const handleCompanySelect = (companyId: string | null) => {
@@ -602,6 +653,20 @@ function App() {
   if (view === 'login') {
     return (
       <LoginPage onLogin={checkAuth} />
+    )
+  }
+
+  // Getting Started is a full page of its own, not an overlay on top
+  // of the shell.
+  if (wizardOpen) {
+    return (
+      <ToastProvider>
+        <GettingStartedWizard
+          userId={user?.id}
+          initialStep={wizardInitialStep}
+          onClose={handleWizardClose}
+        />
+      </ToastProvider>
     )
   }
 
@@ -644,6 +709,16 @@ function App() {
               <p className="app-description">{t("شركات افتراضية")}</p>
             </div>
           )}
+          <button type="button"
+            className={`sidebar-collapse-btn${sidebarCollapsed ? ' is-collapsed' : ''}`}
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? t("توسيع الشريط الجانبي") : t("طي الشريط الجانبي")}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? t("توسيع الشريط الجانبي") : t("طي الشريط الجانبي")}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M14.5 5.5 8 12l6.5 6.5" />
+            </svg>
+          </button>
         </div>
 
         <button type="button" className="company-switcher" onClick={() => goView('companies')}
@@ -655,7 +730,6 @@ function App() {
                 <strong>{companyName || t("الشركات")}</strong>
                 <small><span className={`health-dot ${healthStatus}`} aria-hidden="true" />{t("مساحة عمل محلية")}</small>
               </span>
-              <svg className="company-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </>
           )}
         </button>
@@ -734,22 +808,16 @@ function App() {
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
               </svg>
-              {!sidebarCollapsed && <span className="nav_logout-label">{t("تسجيل الخروج")}</span>}
             </button>
           </div>
         </div>
       </header>
 
       <div className="app-main">
-      <div className="topbar">
+      <div className={`topbar${appbarHidden ? ' appbar-hidden' : ''}`} ref={topbarRef}>
         <button type="button" className="topbar-icon-btn mobile-menu-btn"
           onClick={() => setMobileNavOpen(true)} aria-label={t("القائمة")}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-        </button>
-        <button type="button" className="topbar-icon-btn sidebar-collapse-btn" onClick={toggleSidebar}
-          aria-label={sidebarCollapsed ? t("توسيع الشريط الجانبي") : t("طي الشريط الجانبي")}
-          aria-expanded={!sidebarCollapsed}>
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9.5 4v16" /></svg>
         </button>
         <nav className="breadcrumb" aria-label={t("التنقل الرئيسي")}>
           <span className="breadcrumb-group">{currentNav ? t(currentNav.groupLabel) : ''}</span>
@@ -942,13 +1010,6 @@ function App() {
             if (item && (!item.requiresCompany || currentCompanyId)) setView(v as View)
           }}
           onClose={() => setTourOpen(false)}
-        />
-      )}
-      {wizardOpen && (
-        <GettingStartedWizard
-          userId={user?.id}
-          initialStep={wizardInitialStep}
-          onClose={handleWizardClose}
         />
       )}
     </div>

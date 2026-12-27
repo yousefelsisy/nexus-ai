@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
-import Office3DView from './Office3DView'
+import Office3DView, { floorPointToCell } from './Office3DView'
 import type { OfficeLayoutData, PresenceItem } from '../../api/office'
 
 // Mock Three.js to always fail (simulate jsdom without WebGL)
@@ -145,5 +145,14 @@ describe('Office3DView', () => {
     unmount()
     // If we get here without errors, cleanup worked
     expect(true).toBe(true)
+  })
+})
+
+describe('3D floor placement mapping', () => {
+  it('maps a floor point to its layout cell, clamped to the origin', () => {
+    // WORLD_SCALE = 0.42 m per cell.
+    expect(floorPointToCell({ x: 0, z: 0 })).toEqual({ x: 0, y: 0 })
+    expect(floorPointToCell({ x: 0.42 * 5 + 0.1, z: 0.42 * 3 + 0.2 })).toEqual({ x: 5, y: 3 })
+    expect(floorPointToCell({ x: -2, z: -1 })).toEqual({ x: 0, y: 0 })
   })
 })

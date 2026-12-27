@@ -100,14 +100,22 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
   // Load messages when thread changes
   useEffect(() => {
     if (!activeThread) { setMessages([]); return }
-    if (activeThread.messages && activeThread.messages.length > 0) {
-      setMessages(activeThread.messages)
-      return
-    }
+    const threadId = activeThread.id
+    const embedded = activeThread.messages || []
+    if (embedded.length > 0) setMessages(embedded)
     let cancelled = false
-    getThreadMessages(companyId, activeThread.id)
-      .then(msgs => { if (!cancelled) setMessages(msgs) })
-      .catch(() => { if (!cancelled) setMessages(activeThread.messages || []) })
+    getThreadMessages(companyId, threadId)
+      .then(msgs => {
+        if (cancelled || activeThreadRef.current?.id !== threadId) return
+        // An empty response must not wipe messages already on screen
+        // for this thread (stale/partial reads made chats vanish).
+        setMessages(prev => (msgs.length > 0 ? msgs : prev.length > 0 ? prev : embedded))
+      })
+      .catch(() => {
+        if (!cancelled && activeThreadRef.current?.id === threadId) {
+          setMessages(prev => (prev.length > 0 ? prev : embedded))
+        }
+      })
     return () => { cancelled = true }
   }, [activeThread, companyId])
 

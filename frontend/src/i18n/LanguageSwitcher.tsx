@@ -81,9 +81,13 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight
     const width = Math.min(MENU_WIDTH, viewportWidth - VIEWPORT_MARGIN * 2)
-    // Align the menu's inline-end edge with the button's, then clamp.
+    // Align the menu's inline-start edge with the button's inline-start
+    // edge, then clamp. Inline-start is the left edge in LTR and the
+    // right edge in RTL, so in Arabic the menu opens leftwards from a
+    // button sitting on the right (Settings/login) instead of being
+    // pushed off-screen and clamped away from its button.
     const isRtl = document.documentElement.dir === 'rtl'
-    const preferredLeft = isRtl ? rect.left : rect.right - width
+    const preferredLeft = isRtl ? rect.right - width : rect.left
     const left = Math.min(
       Math.max(preferredLeft, VIEWPORT_MARGIN),
       Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN),
@@ -167,6 +171,7 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
         <div
           className={`language-dropdown language-dropdown-${position.placement}${closing ? ' is-closing' : ''}`}
           role="listbox"
+          dir={document.documentElement.dir || undefined}
           aria-label={t('قائمة اللغات')}
           aria-hidden={closing || undefined}
           style={{

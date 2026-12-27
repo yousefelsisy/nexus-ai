@@ -20,7 +20,7 @@ def test_pairing_token_payload_and_single_use_redeem(client):
     data = r.json()
     assert data["expires_in"] == 300 and data["options"]
     opt = data["options"][0]
-    assert opt["payload"] == (f"nexus://pair?host={opt['host']}&port={opt['port']}&token={data['token']}")
+    assert opt["payload"] == (f"nexus://pair?host={opt['host']}&port={opt['port']}&scheme=http&token={data['token']}")
     assert "<svg" in opt["qr_svg"]
     # Loopback redemption is allowed (USB/adb reverse).
     ok = client.post("/pairing/redeem", json={"token": data["token"]})

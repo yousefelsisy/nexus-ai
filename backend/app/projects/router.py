@@ -314,6 +314,9 @@ async def create_project(project_in: ProjectCreate, user: User = Depends(get_cur
         await session.commit()
         await session.refresh(project)
     logger.info("project_created", project_id=project.id, user_id=user.id)
+    from app.project_data import refresh_all_data_files
+
+    await refresh_all_data_files(project, bool(getattr(user, "is_admin", False)))
     return _public(project, CompanyRole.OWNER.value)
 
 
@@ -346,7 +349,8 @@ async def list_projects(
             stmt = stmt.where(Project.status == status_filter)
         stmt = stmt.order_by(Project.updated_at.desc(), Project.created_at.desc())
         projects = (await session.execute(stmt)).scalars().all()
-        return [_public(p, await _effective_role(session, p, user) or CompanyRole.VIEWER.value) for p in projects]
+        result = [_public(p, await _effective_role(session, p, user) or CompanyRole.VIEWER.value) for p in projects]
+    return result
 
 
 @router.get("/{project_id}", response_model=ProjectPublic)
@@ -380,7 +384,34 @@ async def update_project(project_id: str, project_in: ProjectUpdate, user: User 
         # Role may have changed with a relink/unlink; recompute for response.
         role = await _effective_role(session, project, user) or role
     logger.info("project_updated", project_id=project.id, user_id=user.id)
+    from app.project_data import refresh_all_data_files
+
+    await refresh_all_data_files(project, bool(getattr(user, "is_admin", False)))
     return _public(project, role)
+
+
+@router.post("/{project_id}/data-file")
+async def refresh_project_data(project_id: str, user: User = Depends(get_current_user)):
+    """Regenerate data/nexus-data.json for this project now.
+
+    Returns the host path written, or written=false when the folder
+    is a user-supplied path owned by a non-admin (snapshot writes
+    stay inside managed folders for non-admins). No secrets are in
+    the file; see docs/PROJECT_DATA_FILE.md.
+    """
+    async with db.async_session_factory() as session:
+        project, _role = await _get_project_for(session, project_id, user, CompanyRole.VIEWER)
+    from app.project_data import refresh_all_data_files, refresh_project_data_file
+
+    path = await refresh_project_data_file(
+        project, bool(getattr(user, "is_admin", False))
+    )
+    await refresh_all_data_files()
+    return {
+        "written": path is not None,
+        "path": str(path) if path else None,
+        "relative_path": "data/nexus-data.json",
+    }
 
 
 @router.delete("/{project_id}", response_model=ProjectPublic)

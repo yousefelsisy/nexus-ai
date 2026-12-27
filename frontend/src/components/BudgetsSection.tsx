@@ -10,6 +10,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   const [value, setValue] = useState('')
   const [taskCosts, setTaskCosts] = useState<{ title: string; cost: number }[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
 
   const seqRef = useRef(0)
   // Latest budget value this section saved, so an Undo click cannot
@@ -17,18 +18,21 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   const lastSavedRef = useRef<{ companyId: string; value: number } | null>(null)
   const load = async () => {
     const seq = ++seqRef.current
-    try {
-      const b = await getCompanyBudget(companyId)
-      if (seqRef.current !== seq) return
-      setBudget(b)
-      const tasks = await listTasks(companyId)
-      if (seqRef.current === seq) {
-        setTaskCosts(tasks.filter((t) => t.cost_usd != null).map((t) => ({ title: t.title, cost: t.cost_usd as number })))
-      }
-    } catch { if (seqRef.current === seq) setError(t("تعذر تحميل الميزانية")) }
+    setLoading(true)
+    // Parallel + settled: one failing call must not blank the other,
+    // and a failed refetch keeps the previous figures on screen.
+    const [b, tasks] = await Promise.allSettled([getCompanyBudget(companyId), listTasks(companyId)])
+    if (seqRef.current !== seq) return
+    if (b.status === 'fulfilled') setBudget(b.value)
+    if (tasks.status === 'fulfilled') {
+      setTaskCosts(tasks.value.filter((t) => t.cost_usd != null).map((t) => ({ title: t.title, cost: t.cost_usd as number })))
+    }
+    setError(b.status === 'rejected' || tasks.status === 'rejected' ? t("تعذر تحميل الميزانية") : null)
+    setLoading(false)
   }
   useEffect(() => {
     seqRef.current += 1
+    setLoading(true)
     setBudget(null)
     setTaskCosts([])
     setValue('')
@@ -68,7 +72,13 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   return (
     <div>
       <h2>{t("الميزانية والتكاليف")}</h2>
-      {error && <div className="error-message">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
+      {loading && !budget && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
       {budget && (
         <div style={{ display: 'grid', gap: 16 }}>
           <div className="card" style={{ padding: 16 }}>

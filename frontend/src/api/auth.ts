@@ -112,6 +112,9 @@ export function refreshSession(): Promise<boolean> {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
+        // A hung refresh must not wedge every request queued behind
+        // it (pages stuck on all devices). 15s is generous on LAN.
+        signal: AbortSignal.timeout(15000),
       })
       if (!response.ok) {
         clearTokens()
@@ -130,6 +133,14 @@ export function refreshSession(): Promise<boolean> {
   return refreshInFlight
 }
 
+function storedDeviceName(): string | null {
+  try {
+    return localStorage.getItem('nexus-device-name')?.trim() || null
+  } catch {
+    return null
+  }
+}
+
 export async function login(
   email: string,
   password: string,
@@ -139,6 +150,8 @@ export async function login(
   params.append('username', email)
   params.append('password', password)
   params.append('remember_me', String(rememberMe))
+  const deviceName = storedDeviceName()
+  if (deviceName) params.append('device_name', deviceName)
 
   const response = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
@@ -170,7 +183,7 @@ export async function register(
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ email, password, remember_me: rememberMe }),
+    body: JSON.stringify({ email, password, remember_me: rememberMe, device_name: storedDeviceName() }),
   })
 
   if (!response.ok) {

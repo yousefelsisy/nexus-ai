@@ -104,12 +104,12 @@ def test_status_when_off(client):
 
 
 def test_settings_defaults_and_corrupt_file(client, lan_isolated):
-    assert lan_manager.load_settings() == {"enabled": False, "port": 8000}
+    assert lan_manager.load_settings() == {"enabled": False, "port": 8000, "https": False}
     lan_isolated.write_text("{not json")
-    assert lan_manager.load_settings() == {"enabled": False, "port": 8000}
+    assert lan_manager.load_settings() == {"enabled": False, "port": 8000, "https": False}
     lan_isolated.write_text(json.dumps({"enabled": True, "port": 80}))
     # Invalid saved port falls back to the default; enabled is honoured.
-    assert lan_manager.load_settings() == {"enabled": True, "port": 8000}
+    assert lan_manager.load_settings() == {"enabled": True, "port": 8000, "https": False}
 
 
 # ---------------------------------------------------------- start/stop
@@ -127,7 +127,7 @@ def test_start_stop_real_listener_and_persistence(client, lan_isolated, monkeypa
     assert body["urls"] == [f"http://192.168.1.10:{port}"]
     assert body["addresses"][0]["qr_svg"].lstrip().startswith("<?xml") or "<svg" in body["addresses"][0]["qr_svg"]
     assert str(port) in body["firewall_guidance"]["linux"]
-    assert json.loads(lan_isolated.read_text()) == {"enabled": True, "port": port}
+    assert json.loads(lan_isolated.read_text()) == {"enabled": True, "port": port, "https": False}
 
     # The LAN listener really serves the same app: health open, data not.
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
@@ -146,7 +146,7 @@ def test_start_stop_real_listener_and_persistence(client, lan_isolated, monkeypa
 
     r = client.post("/lan/stop", headers=admin)
     assert r.status_code == 200 and r.json()["running"] is False
-    assert json.loads(lan_isolated.read_text()) == {"enabled": False, "port": port}
+    assert json.loads(lan_isolated.read_text()) == {"enabled": False, "port": port, "https": False}
     with pytest.raises(OSError):
         urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)
     # Stop is idempotent.
@@ -156,7 +156,7 @@ def test_start_stop_real_listener_and_persistence(client, lan_isolated, monkeypa
 def test_start_defaults_to_saved_port(client, lan_isolated):
     _, admin, _ = _register(client)
     port = _free_port()
-    lan_isolated.write_text(json.dumps({"enabled": False, "port": port}))
+    lan_isolated.write_text(json.dumps({"enabled": False, "port": port, "https": False}))
     r = client.post("/lan/start", json={}, headers=admin)
     assert r.status_code == 200 and r.json()["port"] == port
     client.post("/lan/stop", headers=admin)
@@ -194,13 +194,13 @@ def test_autostart_resumes_saved_enabled(client, lan_isolated, monkeypatch):
     from app.main import app
 
     port = _free_port()
-    lan_isolated.write_text(json.dumps({"enabled": True, "port": port}))
+    lan_isolated.write_text(json.dumps({"enabled": True, "port": port, "https": False}))
     assert manager.autostart(app) is True
     assert manager.running and manager.port == port
     manager.stop()
     # Disabled saved state / kill-switch env: no start.
     assert manager.autostart(app) is False
-    lan_isolated.write_text(json.dumps({"enabled": True, "port": port}))
+    lan_isolated.write_text(json.dumps({"enabled": True, "port": port, "https": False}))
     monkeypatch.setenv("NEXUS_DISABLE_LAN_AUTOSTART", "1")
     assert manager.autostart(app) is False
     assert not manager.running

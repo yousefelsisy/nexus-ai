@@ -614,12 +614,16 @@ async def office_events(
             heartbeat_counter = 0
 
             while True:
-                await asyncio.sleep(0.5)
+                # 1s tick, presence every 4s, layout check each tick.
+                # The old 0.5s tick ran a DB query twice a second per
+                # connected client; with several devices that alone
+                # could saturate the connection pool and queue pages.
+                await asyncio.sleep(1.0)
                 heartbeat_counter += 1
                 if await request.is_disconnected():
                     break
 
-                # Presence diff (real task state) every ~2s
+                # Presence diff (real task state) every ~4s
                 if heartbeat_counter % 4 == 0:
                     current_presence = await build_presence_snapshot(company_id, user)
                     encoded = json.dumps(current_presence, sort_keys=True, default=str)
@@ -654,8 +658,8 @@ async def office_events(
                         }
                         yield f"data: {json.dumps(event)}\n\n"
 
-                # Heartbeat every 15 seconds (30 iterations at 0.5s each)
-                if heartbeat_counter >= 30:
+                # Heartbeat every 15 seconds (15 iterations at 1s each)
+                if heartbeat_counter >= 15:
                     heartbeat_counter = 0
                     yield ": heartbeat\n\n"
 

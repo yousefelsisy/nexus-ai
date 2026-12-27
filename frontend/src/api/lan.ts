@@ -15,6 +15,9 @@ export interface LanStatus {
   running: boolean
   port: number | null
   addresses: string[]
+  https: boolean
+  savedHttps: boolean
+  certFingerprint: string | null
 }
 
 export interface LanDevice {
@@ -90,6 +93,9 @@ export function normalizeLanStatus(data: unknown): LanStatus {
     running: running === true,
     port: pickPort(merged),
     addresses: pickAddresses(merged),
+    https: merged.https === true,
+    savedHttps: merged.saved_https === true || merged.https === true,
+    certFingerprint: pickString(merged, ['cert_fingerprint']) || null,
   }
 }
 
@@ -104,7 +110,7 @@ export function normalizeLanDevices(data: unknown): LanDevice[] {
     const address = pickString(raw, ['address', 'ip_address', 'ip', 'host', 'remote_address'])
     return {
       id: pickString(raw, ['id', 'device_id', 'session_id']) || address || `device-${i}`,
-      name: pickString(raw, ['name', 'device_name', 'hostname', 'label', 'user_agent', 'user_email']) || address,
+      name: pickString(raw, ['name', 'device_name', 'hostname', 'label']) || address,
       address,
       connectedAt: pickString(raw, ['connected_at', 'connectedAt', 'paired_at', 'created_at']) || null,
       lastSeen: pickString(raw, ['last_seen_at', 'last_seen', 'lastSeen', 'last_active_at', 'seen_at']) || null,
@@ -118,10 +124,10 @@ export async function getLanStatus(): Promise<LanStatus> {
   return normalizeLanStatus(await r.json().catch(() => ({})))
 }
 
-export async function startLan(port: number): Promise<LanStatus> {
+export async function startLan(port: number, https = false): Promise<LanStatus> {
   const r = await apiFetch('/lan/start', {
     method: 'POST',
-    body: JSON.stringify({ port }),
+    body: JSON.stringify({ port, https }),
   })
   return normalizeLanStatus(await r.json().catch(() => ({})))
 }

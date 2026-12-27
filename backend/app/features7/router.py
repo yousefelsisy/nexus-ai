@@ -25,6 +25,7 @@ import structlog
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 
 from app import db
@@ -1418,6 +1419,36 @@ async def mark_all_notifications_read(company_id: str, user: User = Depends(get_
             note.updated_at = _now()
         await session.commit()
         return {"marked_read": len(rows), "unread_count": 0}
+
+
+@router.delete("/companies/{company_id}/notifications/{notification_id}")
+async def delete_notification(
+    company_id: str, notification_id: str, user: User = Depends(get_current_user)
+):
+    """Delete one of the caller's own notifications in this company."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        note = await session.get(Notification, notification_id)
+        if not note or note.company_id != company_id or note.user_id != user.id:
+            raise NotFoundError("Notification not found")
+        await session.delete(note)
+        await session.commit()
+        return {"deleted": 1}
+
+
+@router.delete("/companies/{company_id}/notifications")
+async def clear_notifications(company_id: str, user: User = Depends(get_current_user)):
+    """Clear all of the caller's own notifications in this company."""
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.VIEWER)
+        result = await session.execute(
+            sql_delete(Notification).where(
+                Notification.company_id == company_id,
+                Notification.user_id == user.id,
+            )
+        )
+        await session.commit()
+        return {"deleted": int(result.rowcount or 0)}
 
 
 @router.post("/companies/{company_id}/notifications/subscribe", status_code=status.HTTP_201_CREATED)

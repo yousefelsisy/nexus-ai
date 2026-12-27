@@ -42,7 +42,7 @@ function targetView(status: PresenceItem['status']): string {
 export function PresenceStrip({ companyId, onNavigate }: { companyId: string; onNavigate: (v: string) => void }) {
   const [people, setPeople] = useState<PresenceItem[] | null>(null)
   const [summary, setSummary] = useState<WorkStatusSummary | null>(null)
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus(companyId))
+  const [, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus(companyId))
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('presenceStripCollapsed') !== '0' } catch { return false }
   })
@@ -136,11 +136,6 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
               {sorted.length > 4 && <span className="avatar-stack-item avatar-stack-more">+{sorted.length - 4}</span>}
             </span>
           )}
-          <span className={`presence-sync sync-${syncStatus}`} role="status"
-            title={syncStatus === 'live' ? t("مزامنة مباشرة بين أجهزتك") : t("المزامنة بالاستطلاع الدوري")}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></svg>
-            {syncStatus === 'live' ? t("مباشر") : syncStatus === 'polling' ? t("مزامنة دورية") : t("غير متصل")}
-          </span>
           <button
             type="button"
             className="presence-toggle"

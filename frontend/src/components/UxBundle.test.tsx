@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
 import {
   notificationBody, notificationNeeded, notificationTitle, notificationView,
   startCompanySync, type ActionableNotification,
@@ -21,6 +21,8 @@ vi.mock('../api/ux', async (importOriginal) => {
     listActionableNotifications: vi.fn(),
     markNotificationReadUx: vi.fn().mockResolvedValue({}),
     markAllNotificationsRead: vi.fn().mockResolvedValue({}),
+    deleteNotification: vi.fn().mockResolvedValue({ deleted: 1 }),
+    clearNotifications: vi.fn().mockResolvedValue({ deleted: 1 }),
   }
 })
 vi.mock('../api/skills', () => ({ adminBoard: vi.fn().mockResolvedValue({ count: 0, items: [] }) }))
@@ -63,6 +65,26 @@ describe('actionable notifications (3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'مراجعة طلب الموافقة' }))
     expect(onNavigate).toHaveBeenCalledWith('approvals')
     expect(JSON.parse(sessionStorage.getItem('nexus-focus') || '{}').approval_id).toBe('a1')
+  })
+
+  it('deletes a single notification and clears all, with panel animation classes', async () => {
+    const second = { ...approvalNotif, id: 'n2', is_read: true }
+    mockNotifs.mockResolvedValue({ notifications: [approvalNotif, second], unread_count: 1 })
+    const { container } = render(<NotificationsCenter companyId="c1" onNavigate={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /الإشعارات/ }))
+    const panel = await screen.findByRole('dialog', { name: 'الإشعارات' })
+    expect(panel.className).toContain('is-opening')
+    const deleteButtons = screen.getAllByRole('button', { name: /حذف الإشعار/ })
+    expect(deleteButtons).toHaveLength(2)
+    fireEvent.click(deleteButtons[0])
+    await waitFor(() => expect(uxApi.deleteNotification).toHaveBeenCalledWith('c1', 'n1'))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /حذف الإشعار/ })).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'مسح كل الإشعارات' }))
+    await waitFor(() => expect(uxApi.clearNotifications).toHaveBeenCalledWith('c1'))
+    await waitFor(() => expect(screen.getByText('لا إشعارات جديدة')).toBeTruthy())
+    // Close animates before unmounting.
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
+    expect(container.querySelector('.notif-panel')?.className).toContain('is-closing')
   })
 })
 

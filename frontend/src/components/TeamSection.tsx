@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -52,6 +52,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   const [events, setEvents] = useState<MembershipEventPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const seqRef = useRef(0)
 
   // Invite form state
   const [showInviteForm, setShowInviteForm] = useState(false)
@@ -78,26 +79,29 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   const [removeConfirm, setRemoveConfirm] = useState<{ userId: string; name: string } | null>(null)
 
   const loadData = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const [membersData, invitesData, eventsData] = await Promise.all([
-        listMembers(companyId),
-        listInvites(companyId).catch(() => []),
-        listMembershipEvents(companyId).catch(() => []),
-      ])
-      setMembers(membersData.members)
-      setMyRole(membersData.my_role)
-      setInvites(invitesData)
-      setEvents(eventsData)
-    } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل البيانات")))
-    } finally {
-      setLoading(false)
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    setLoading(true)
+    const [membersData, invitesData, eventsData] = await Promise.allSettled([
+      listMembers(forCompany),
+      listInvites(forCompany),
+      listMembershipEvents(forCompany),
+    ])
+    if (seqRef.current !== seq) return
+    if (membersData.status === 'fulfilled') {
+      setMembers(membersData.value.members)
+      setMyRole(membersData.value.my_role)
     }
+    if (invitesData.status === 'fulfilled') setInvites(invitesData.value)
+    if (eventsData.status === 'fulfilled') setEvents(eventsData.value)
+    const failed = [membersData, invitesData, eventsData].some(r => r.status === 'rejected')
+    setError(failed ? t("فشل تحميل البيانات") : null)
+    setLoading(false)
   }
 
   useEffect(() => {
+    seqRef.current += 1
+    setMembers([]); setInvites([]); setEvents([]); setMyRole('')
     loadData()
   }, [companyId])
 
@@ -111,7 +115,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
       }
       const result = await createInvite(companyId, data)
       notify('success', t("تم إنشاء الدعوة"))
-      setInvites([result.invite, ...invites])
+      setInvites(prev => [result.invite, ...prev.filter(i => i.id !== result.invite.id)])
       setNewInviteCode(result.code)
       setShowInviteForm(false)
       setInviteRole('member')
@@ -125,7 +129,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   const handleRevokeInvite = async (inviteId: string) => {
     try {
       await revokeInvite(companyId, inviteId)
-      setInvites(invites.filter(i => i.id !== inviteId))
+      setInvites(prev => prev.filter(i => i.id !== inviteId))
     } catch (err) {
       setError(friendlyError(err, t("فشل إلغاء الدعوة")))
     }
@@ -159,7 +163,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   const handleRoleChange = async (userId: string, newRole: string) => {
     try {
       const updated = await updateMemberRole(companyId, userId, newRole)
-      setMembers(members.map(m => m.user_id === userId ? updated : m))
+      setMembers(prev => prev.map(m => m.user_id === userId ? updated : m))
       setRoleChanges(prev => ({ ...prev, [userId]: newRole }))
     } catch (err) {
       setError(friendlyError(err, t("فشل تغيير الدور")))
@@ -175,7 +179,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   const handleRemoveMember = async (userId: string) => {
     try {
       await removeMember(companyId, userId)
-      setMembers(members.filter(m => m.user_id !== userId))
+      setMembers(prev => prev.filter(m => m.user_id !== userId))
       setRemoveConfirm(null)
     } catch (err) {
       setError(friendlyError(err, t("فشل إزالة العضو")))
@@ -238,15 +242,18 @@ export function TeamSection({ companyId }: TeamSectionProps) {
         <h2>{t("الفريق")}</h2>
       </div>
 
-      {error && <div className="error-message">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadData}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
 
       {/* Members Table */}
       <div className="card" style={{ marginBottom: 'var(--spacing-lg)' }}>
         <h3>{t("الأعضاء")}</h3>
-        {members.length === 0 ? (
-          <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>
-            {t("لا يوجد أعضاء")}
-          </p>
+        {members.length === 0 && !loading && !error ? (
+          <p className="empty-state">{t("لا يوجد أعضاء")}</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table className="members-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>

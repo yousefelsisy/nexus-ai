@@ -3,12 +3,14 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
 import { initI18n } from './i18n'
+import { applyTheme, storedTheme } from './shared/theme'
 
 // Apply the saved theme before first paint so the login screen (which has
 // no sidebar ThemeToggle mounted yet) matches the user's choice.
-try {
-  document.documentElement.dataset.theme = localStorage.getItem('nexus-theme') === 'dark' ? 'dark' : 'light'
-} catch { /* storage unavailable */ }
+if ((window as unknown as { nexusAPI?: unknown }).nexusAPI) {
+  document.documentElement.classList.add('desktop-shell')
+}
+applyTheme(storedTheme())
 
 initI18n().finally(() => {
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(

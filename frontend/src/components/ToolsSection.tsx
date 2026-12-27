@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import {
@@ -54,6 +54,8 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   const [mcpServers, setMcpServers] = useState<McpServerPublic[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const seqRef = useRef(0)
 
   // Tool grants form state
   const [showGrantForm, setShowGrantForm] = useState(false)
@@ -75,29 +77,37 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   const [discoveredTools, setDiscoveredTools] = useState<{ serverId: string; tools: any[]; error: string | null } | null>(null)
 
   const loadData = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const [toolsData, employeesData, grantsData, executionsData, mcpServersData] = await Promise.all([
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    setLoading(true)
+    // Settled per list: one failing endpoint must not blank the rest,
+    // and a failed refetch keeps the previous data on screen.
+    const [toolsData, employeesData, grantsData, executionsData, mcpServersData] =
+      await Promise.allSettled([
         listTools(),
-        listEmployees(companyId),
-        listGrants(companyId),
-        listExecutions(companyId),
-        listMcpServers(companyId),
+        listEmployees(forCompany),
+        listGrants(forCompany),
+        listExecutions(forCompany),
+        listMcpServers(forCompany),
       ])
-      setTools(toolsData)
-      setEmployees(employeesData)
-      setGrants(grantsData)
-      setExecutions(executionsData)
-      setMcpServers(mcpServersData)
-    } catch (err) {
-      setError(friendlyError(err, t("فشل تحميل البيانات")))
-    } finally {
-      setLoading(false)
-    }
+    if (seqRef.current !== seq) return
+    if (toolsData.status === 'fulfilled') setTools(toolsData.value)
+    if (employeesData.status === 'fulfilled') setEmployees(employeesData.value)
+    if (grantsData.status === 'fulfilled') setGrants(grantsData.value)
+    if (executionsData.status === 'fulfilled') setExecutions(executionsData.value)
+    if (mcpServersData.status === 'fulfilled') setMcpServers(mcpServersData.value)
+    const failed = [toolsData, employeesData, grantsData, executionsData, mcpServersData]
+      .some(r => r.status === 'rejected')
+    setError(failed ? t("فشل تحميل البيانات") : null)
+    setHasLoaded(true)
+    setLoading(false)
   }
 
   useEffect(() => {
+    seqRef.current += 1
+    setHasLoaded(false)
+    setEmployees([]); setGrants([]); setExecutions([]); setMcpServers([])
+    setGrantEmployeeId(''); setDiscoveredTools(null)
     loadData()
   }, [companyId])
 
@@ -117,7 +127,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         tool_name: grantToolName,
         constraints,
       })
-      setGrants([grant, ...grants])
+      setGrants(prev => [grant, ...prev.filter(g => g.id !== grant.id)])
       notify('success', t("تم منح الصلاحية"))
       setShowGrantForm(false)
       setGrantEmployeeId('')
@@ -133,7 +143,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
     try {
       await deleteGrant(companyId, grantId)
       notify('success', t("تم سحب الصلاحية"))
-      setGrants(grants.filter(g => g.id !== grantId))
+      setGrants(prev => prev.filter(g => g.id !== grantId))
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف المنح")))
     }
@@ -159,7 +169,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         serverData.url = mcpUrl
       }
       const server = await createMcpServer(companyId, serverData)
-      setMcpServers([server, ...mcpServers])
+      setMcpServers(prev => [server, ...prev.filter(m => m.id !== server.id)])
       setShowMcpForm(false)
       setMcpName('')
       setMcpCommand('')
@@ -174,7 +184,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
     if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
     try {
       await deleteMcpServer(companyId, serverId)
-      setMcpServers(mcpServers.filter(s => s.id !== serverId))
+      setMcpServers(prev => prev.filter(s => s.id !== serverId))
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف خادم MCP")))
     }
@@ -213,9 +223,15 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   }
 
   return (
-    <section className="section">
-      <h2>{t("الأدوات")}</h2>
-      {error && <div className="error-message">{error}</div>}
+    <section className="section tools-section">
+      <div className="section-header"><h2>{t("الأدوات")}</h2></div>
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadData}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
+      {loading && hasLoaded && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
 
       {/* Tool List */}
       <div className="card" style={{ marginBottom: 'var(--spacing-lg)', padding: 'var(--spacing-lg)' }}>
@@ -264,7 +280,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
             </div>
           </div>
         )}
-        {builtInTools.length === 0 && mcpTools.length === 0 && (
+        {hasLoaded && !error && builtInTools.length === 0 && mcpTools.length === 0 && (
           <p style={{ color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-lg)' }}>{t("لا توجد أدوات متاحة")}</p>
         )}
       </div>

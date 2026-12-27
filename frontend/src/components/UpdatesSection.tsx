@@ -35,7 +35,7 @@ export function UpdatesSection() {
   useEffect(() => {
     // Local backups (with the encrypted secret store) restore from
     // this list; upload Import refuses secret-carrying files.
-    listLocalBackups().then(setLocalBackups).catch(() => setLocalBackups([]))
+    listLocalBackups().then(setLocalBackups).catch(() => { /* keep previous list */ })
   }, [backupPath])
 
   const doRestoreLocal = async (name: string) => {
@@ -100,7 +100,7 @@ export function UpdatesSection() {
           <>
             <p role="status"><strong>{t("يوجد تحديث جديد متاح!")}</strong></p>
             <ol style={{ display: 'grid', gap: 12, paddingInlineStart: 22, margin: 0 }}>
-              <li>{t("اضغط زر النسخة الاحتياطية أولًا، وسيتم حفظ بياناتك ومشاريعك وإعداداتك على جهازك.")}</li>
+              <li>{t("اضغط زر لقطة ما قبل التحديث أولًا، وستُحفظ نسخة على هذا الجهاز فقط لتعود إليها لو فشل التحديث.")}</li>
               <li>{t("بعد نجاح النسخة الاحتياطية، نزّل نسخة نظامك: ويندوز ملف exe، لينكس ملف deb للتثبيت أو AppImage للتشغيل المباشر.")}</li>
               <li>{t("أغلق البرنامج، ثم ثبّت النسخة الجديدة فوق القديمة. بياناتك تبقى كما هي.")}</li>
               <li>{t("افتح البرنامج من جديد وتأكد أن شركاتك ومشاريعك موجودة. لو حدثت مشكلة، استورد النسخة الاحتياطية من زر الاستيراد بالأسفل.")}</li>
@@ -108,7 +108,7 @@ export function UpdatesSection() {
             {backupPath && <p className="muted" role="status">{t("تم إنشاء النسخة الاحتياطية")}: {backupPath}</p>}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               <button className="btn btn-primary" disabled={busy === 'backup'} onClick={backup}>
-                {t("1. إنشاء نسخة احتياطية الآن")}
+                {t("1. حفظ لقطة على هذا الجهاز قبل التحديث")}
               </button>
               <button className="btn btn-secondary" disabled={!backupPath || !info.windows}
                 onClick={() => download(info.windows?.url)}>
@@ -134,20 +134,20 @@ export function UpdatesSection() {
       </div>
 
       <div className="card" style={{ padding: 24, display: 'grid', gap: 16 }}>
-        <h3>{t("تصدير واستيراد بياناتك")}</h3>
+        <h3>{t("ملف النسخة الاحتياطية: تنزيل واستعادة")}</h3>
         <p className="muted">
-          {t("التصدير يحفظ قاعدة البيانات والمشاريع والملفات في ملف zip واحد. لا يحتوي أبدًا على مفاتيح API أو كلمات المرور، فستحتاج إعادة إدخال مفاتيح المزودين بعد الاستيراد على جهاز جديد.")}
+          {t("هذا هو ملف النسخة الاحتياطية الوحيد الذي تنقله بين الأجهزة: قاعدة البيانات والمشاريع والملفات في ملف zip واحد. لا يحتوي أبدًا على مفاتيح API أو كلمات المرور، فستحتاج إعادة إدخال مفاتيح المزودين بعد الاستعادة على جهاز جديد.")}
         </p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <button className="btn btn-primary" disabled={busy === 'export'} onClick={doExport}>
-            {t("تصدير (Export)")}
+            {t("تنزيل ملف النسخة الاحتياطية")}
           </button>
           <button className="btn btn-secondary" disabled={busy === 'import'}
             onClick={() => fileRef.current?.click()}>
-            {t("استيراد (Import)")}
+            {t("استعادة من ملف")}
           </button>
           <input ref={fileRef} type="file" accept=".zip,application/zip" hidden
-            aria-label={t("استيراد (Import)")}
+            aria-label={t("استعادة من ملف")}
             onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = '' }} />
         </div>
         <p className="muted">{t("عند الاستيراد يتم فحص الملف وحفظ نسخة من بياناتك الحالية أولًا، ثم تُطبق البيانات بعد إعادة تشغيل البرنامج.")}</p>
@@ -158,7 +158,7 @@ export function UpdatesSection() {
                 <span className="muted">{b.name} {fmtMB(b.size_bytes)}</span>
                 <button className="btn btn-secondary" disabled={busy === 'import'}
                   onClick={() => doRestoreLocal(b.name)}>
-                  {t("استيراد (Import)")}
+                  {t("استعادة هذه النسخة")}
                 </button>
               </div>
             ))}

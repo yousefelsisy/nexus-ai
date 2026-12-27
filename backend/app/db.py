@@ -10,10 +10,23 @@ from app.config import settings
 
 
 def get_engine() -> AsyncEngine:
+    # Pool: the SQLAlchemy default (5 + 10 overflow, 30s wait) was the
+    # stuck-pages bug. Each page load opens several sessions, office /
+    # sync SSE poll in the background, and every extra device adds
+    # more; once 15 connections were checked out, requests queued for
+    # up to 30s and pages showed data, then nothing. SQLite in WAL
+    # mode handles many readers fine, so size for a household of
+    # devices and fail fast (10s) instead of hanging.
+    pool_kwargs = (
+        {"pool_size": 20, "max_overflow": 20, "pool_timeout": 10, "pool_pre_ping": True}
+        if "sqlite" in settings.DATABASE_URL and ":memory:" not in settings.DATABASE_URL
+        else {}
+    )
     eng = create_async_engine(
         settings.DATABASE_URL,
         echo=settings.DEBUG,
         connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {},
+        **pool_kwargs,
     )
     if "sqlite" in settings.DATABASE_URL:
         from sqlalchemy import event as _event
@@ -24,6 +37,7 @@ def get_engine() -> AsyncEngine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA busy_timeout=5000")
+            cur.execute("PRAGMA synchronous=NORMAL")
             cur.close()
 
     return eng
@@ -117,6 +131,11 @@ class RefreshToken(Base):
     # extended into a long one by refreshing. Old databases gain the
     # column via sync_missing_columns (and alembic 20261226_0013).
     remember_me: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Optional label an app client sends at login/register/pairing
+    # (e.g. the phone's name). Shown in the devices list instead of
+    # OS/browser. Display only, never trusted for authorization.
+    # Old databases gain it via sync_missing_columns at startup.
+    device_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     user = relationship("User", backref="refresh_tokens")
 

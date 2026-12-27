@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { t, formatDate } from '../i18n'
 import { friendlyError } from '../shared/errors'
 import { notify, undoableDelete, undoableEdit } from './Toasts'
@@ -26,16 +26,26 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
   const [linkCompany, setLinkCompany] = useState(false)
   const [editing, setEditing] = useState<ProjectPublic | null>(null)
   const [busy, setBusy] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const seqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
     setLoading(true)
     try {
-      setProjects(await listProjects(filter || undefined))
+      const rows = await listProjects(filter || undefined)
+      if (seqRef.current !== seq) return
+      setProjects(rows)
       setError(null)
+      setHasLoaded(true)
     } catch (e) {
-      setError(friendlyError(e, t("فشل تحميل المشاريع")))
+      // Keep the previous projects on a failed refetch/filter change.
+      if (seqRef.current === seq) {
+        setError(friendlyError(e, t("فشل تحميل المشاريع")))
+        setHasLoaded(true)
+      }
     } finally {
-      setLoading(false)
+      if (seqRef.current === seq) setLoading(false)
     }
   }, [filter])
 
@@ -126,7 +136,12 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
       <p className="muted" style={{ marginBottom: 24 }}>
         {t("مشاريعك القديمة والجارية، كل مشروع في مكانه وبمجلده الخاص.")}
       </p>
-      {error && <div className="error-message" role="alert">{error}</div>}
+      {error && (
+        <div className="error-message error-state" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
 
       <div className="summary-strip" aria-label={t("المشاريع")}>
         <span className="summary-chip">{t("قيد العمل")}: {counts.active}</span>
@@ -175,7 +190,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
       </form>
 
       <div className="projects-toolbar">
-        <input aria-label={t("بحث في المشاريع")} placeholder={t("ابحث في المشاريع...")}
+        <input type="search" className="projects-search" aria-label={t("بحث في المشاريع")} placeholder={t("ابحث في المشاريع...")}
           value={query} onChange={e => setQuery(e.target.value)} />
         <select aria-label={t("تصفية حسب الحالة")} value={filter} onChange={e => setFilter(e.target.value)}>
           <option value="">{t("كل الحالات")}</option>
@@ -185,11 +200,11 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
         </select>
       </div>
 
-      {loading ? (
-        <div className="section-loading">{t("جاري التحميل...")}</div>
-      ) : visible.length === 0 ? (
-        <p className="empty-state">{t("لا توجد مشاريع بعد. أضف أول مشروع من النموذج بالأعلى.")}</p>
-      ) : (
+      {loading && projects.length === 0 && !hasLoaded ? (
+        <div className="section-loading" role="status">{t("جاري التحميل...")}</div>
+      ) : visible.length === 0 && hasLoaded && !error ? (
+        <p className="empty-state">{query.trim() ? t("لا توجد مشاريع مطابقة لبحثك.") : t("لا توجد مشاريع بعد. أضف أول مشروع من النموذج بالأعلى.")}</p>
+      ) : visible.length === 0 ? null : (
         <div className="project-grid">
           {visible.map(p => (
             <article key={p.id} className="card project-card">

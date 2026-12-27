@@ -100,3 +100,12 @@ export async function choosePort(envPort) {
   if (await tryPort(preferred)) return preferred;
   return findFreePort();
 }
+
+// Title-bar overlay colors match the warm frontend theme tokens
+// (--surface / --text in frontend/src/App.css). Unknown input falls
+// back to light so a bad IPC payload can never blank the controls.
+export function titleBarTheme(theme) {
+  return theme === 'dark'
+    ? { color: '#2a2119', symbolColor: '#f4ecdb', height: 44 }
+    : { color: '#ffffff', symbolColor: '#221d15', height: 44 };
+}

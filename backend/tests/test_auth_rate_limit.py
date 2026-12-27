@@ -42,16 +42,14 @@ def test_validation_errors_and_register_success_do_not_count(client):
     assert _login(client, email).status_code == 200
 
 
-def test_closed_registration_is_clear_and_not_a_quick_lockout(client, monkeypatch):
+def test_registration_stays_open_and_success_is_not_counted(client, monkeypatch):
+    # Registration never closes: the legacy flag no longer gates it,
+    # and successful registrations do not eat the failed-attempt cap.
     owner = _email("owner")
     assert _register(client, owner).status_code == 200
     monkeypatch.setattr(settings, "OPEN_REGISTRATION", False)
-    late = _email("late")
-    for _ in range(8):
-        r = _register(client, late)
-        assert r.status_code == 403, r.text
-        assert "Registration is closed" in r.text
-    # The existing owner can still log in.
+    for tag in ("tablet", "phone", "laptop"):
+        assert _register(client, _email(tag)).status_code == 200
     assert _login(client, owner).status_code == 200
 
 

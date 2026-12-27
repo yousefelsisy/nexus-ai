@@ -42,6 +42,8 @@ def _port(request: Request) -> int:
 
 class RedeemRequest(BaseModel):
     token: str = Field(min_length=1, max_length=512)
+    # Optional app/device label for the devices list.
+    device_name: str | None = Field(default=None, max_length=80)
 
 
 @router.post("/token")
@@ -60,7 +62,7 @@ async def create_pairing_token(request: Request, user: User = Depends(get_curren
     hosts = addresses or ["127.0.0.1"]
     options = []
     for host in hosts:
-        payload = f"nexus://pair?host={host}&port={port}&token={token}"
+        payload = f"nexus://pair?host={host}&port={port}&scheme={lan_manager.scheme}&token={token}"
         buf = io.BytesIO()
         segno.make(payload, error="m").save(buf, kind="svg", scale=6, border=2)
         options.append({"host": host, "port": port, "payload": payload,
@@ -81,5 +83,5 @@ async def redeem_pairing_token(body: RedeemRequest, request: Request):
         raise HTTPException(status_code=401, detail="Invalid or expired pairing token")
     # Redeeming pairs a new device: record its session metadata and
     # notify the owner like any other new-device sign-in.
-    access, refresh, _session = await issue_tokens(user, request)
+    access, refresh, _session = await issue_tokens(user, request, device_name=body.device_name)
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}

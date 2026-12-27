@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { friendlyError } from '../shared/errors'
 import { notify } from './Toasts'
@@ -19,19 +19,46 @@ export function SkillsSection({ companyId }: { companyId: string }) {
   const [form, setForm] = useState({ name: '', description: '', instructions: '' })
   const [imp, setImp] = useState('')
   const [mcpForm, setMcpForm] = useState({ name: '', transport: 'stdio', command: '', args: '', url: '', secret_value: '' })
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const seqRef = useRef(0)
+  const empSeqRef = useRef(0)
 
   const load = async () => {
-    try {
-      const [s, e] = await Promise.all([api.listSkills(companyId), listEmployees(companyId)])
-      setSkills(s); setEmployees(e)
-      if (!empId && e.length) setEmpId(e[0].id)
-    } catch (err: any) { setMsg(friendlyError(err, t("فشل التنفيذ"))) }
+    const seq = ++seqRef.current
+    const forCompany = companyId
+    setLoading(true)
+    // Settled, not all-or-nothing: employees failing must not hide
+    // skills (and the reverse). Previous data stays on refetch error.
+    const [s, e] = await Promise.allSettled([api.listSkills(forCompany), listEmployees(forCompany)])
+    if (seqRef.current !== seq) return
+    if (s.status === 'fulfilled') setSkills(s.value)
+    if (e.status === 'fulfilled') {
+      setEmployees(e.value)
+      setEmpId(prev => (prev && e.value.some((x: any) => x.id === prev)) ? prev : (e.value[0]?.id ?? ''))
+    }
+    setLoadError(s.status === 'rejected' || e.status === 'rejected' ? t("تعذر تحميل المهارات") : '')
+    setLoading(false)
   }
-  useEffect(() => { load() }, [companyId])
   useEffect(() => {
-    if (!empId) return
-    api.employeeSkills(companyId, empId).then(setAssigned).catch(() => {})
-    api.listMcp(companyId, empId).then(setMcps).catch(() => {})
+    // Company switch: the previous company's employee id is invalid
+    // here; clear selection/assignments before loading the new ones.
+    seqRef.current += 1
+    empSeqRef.current += 1
+    setEmpId(''); setAssigned([]); setMcps([]); setSkills([]); setEmployees([])
+    load()
+  }, [companyId])
+  useEffect(() => {
+    if (!empId) { setAssigned([]); setMcps([]); return }
+    const seq = ++empSeqRef.current
+    const forCompany = companyId
+    const forEmployee = empId
+    api.employeeSkills(forCompany, forEmployee)
+      .then(rows => { if (empSeqRef.current === seq) setAssigned(rows) })
+      .catch(() => { if (empSeqRef.current === seq) setLoadError(t("تعذر تحميل المهارات")) })
+    api.listMcp(forCompany, forEmployee)
+      .then(rows => { if (empSeqRef.current === seq) setMcps(rows) })
+      .catch(() => { if (empSeqRef.current === seq) setLoadError(t("تعذر تحميل المهارات")) })
   }, [empId, companyId, skills])
 
   const assignedIds = new Set(assigned.map(a => a.skill_id))
@@ -40,10 +67,17 @@ export function SkillsSection({ companyId }: { companyId: string }) {
   }
 
   return (
-    <div>
+    <div className="skills-section">
       <h2>{t("المهارات وMCP لكل موظف")}</h2>
       <p>{t("كل موظف له مهاراته الخاصة وخوادم MCP المرتبطة به وحده. الأسرار تُحفظ مشفرة ولا تظهر أبدًا.")}</p>
       {msg && <div className="error-message" role="status">{msg}</div>}
+      {loadError && (
+        <div className="error-message error-state" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+        </div>
+      )}
+      {loading && skills.length === 0 && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
       <div className="form-group">
         <label>{t("الموظف")}</label>
         <select value={empId} onChange={e => setEmpId(e.target.value)}>
@@ -52,6 +86,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
       </div>
 
       <h3>{t("مكتبة المهارات")}</h3>
+      {!loading && !loadError && skills.length === 0 && <p className="empty-state">{t("لا مهارات في المكتبة بعد.")}</p>}
       <div style={{ display: 'grid', gap: 16 }}>
         {skills.map(s => {
           const a = assigned.find(x => x.skill_id === s.id)
@@ -115,7 +150,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
             </div>
           </div>
         ))}
-        {!mcps.length && <p>{t("لا خوادم MCP مرتبطة بعد.")}</p>}
+        {!mcps.length && !loading && <p className="empty-state">{t("لا خوادم MCP مرتبطة بعد.")}</p>}
       </div>
 
       <h3>{t("ربط MCP جديد بهذا الموظف")}</h3>
