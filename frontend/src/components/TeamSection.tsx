@@ -283,7 +283,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                         <div>
                           <strong>{member.name || member.email.split('@')[0]}</strong>
                           <br />
-                          <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
+                          <span className="member-email" dir="ltr" title={member.email}>
                             {member.email}
                           </span>
                         </div>

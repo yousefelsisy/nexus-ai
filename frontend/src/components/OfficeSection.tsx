@@ -734,6 +734,20 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     setDecorKind('plant')
     setTool('addDecor')
     setAssignState(null)
+    // The build palette sits below the canvas fold, so opening it
+    // alone looked like a dead button: bring it into view and move
+    // focus to the armed decor item once it has rendered open.
+    // Wait out the palette's 0.24s open transition: scrolling while
+    // it is still collapsed lands short of the opened palette.
+    setTimeout(() => {
+      const palette = document.getElementById('office-build-palette')
+      if (!palette) return
+      if (typeof palette.scrollIntoView === 'function') {
+        palette.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+      palette.querySelector<HTMLElement>('[data-decor-kind="plant"]')
+        ?.focus({ preventScroll: true })
+    }, 280)
   }
   // Layout coordinates are grid cells; the SVG is scaled by zoom and
   // translated by pan, and its bounding rect already includes both, so
@@ -1714,6 +1728,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             {buildTools.map(([id, label]) => (
               <button key={id} type="button" data-tool={id} tabIndex={buildOpen ? 0 : -1}
                 className={`nx-build-item${tool === id ? ' active' : ''}`}
+                aria-label={label} title={label}
                 aria-pressed={tool === id}
                 onClick={() => {
                   if (tool === id) cancelTool()
@@ -1728,6 +1743,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               <button key={entry.kind} type="button" data-decor-kind={entry.kind}
                 tabIndex={buildOpen ? 0 : -1}
                 className={`nx-build-item${tool === 'addDecor' && decorKind === entry.kind ? ' active' : ''}`}
+                aria-label={t(entry.label)} title={t(entry.label)}
                 aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
                 onClick={() => {
                   if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
@@ -1756,7 +1772,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
       <div className="office-header">
         <div className="office-header-text">
           <h2>{viewMode === '3d' ? t("مكتب ثلاثي الأبعاد") : t("مكتب ثنائي الأبعاد")}</h2>
-          <p className="office-subtitle">{t("نفس الطابق من الأعلى. حرّك مكتبًا في العرض ثنائي الأبعاد وسيتحرك هنا.")}</p>
+          {viewMode === '3d' && (
+            <p className="office-subtitle">{t("نفس الطابق من الأعلى. حرّك مكتبًا في العرض ثنائي الأبعاد وسيتحرك هنا.")}</p>
+          )}
         </div>
         <div className="office-header-actions">
           {unsavedChanges && <span className="unsaved-indicator">{t("⬤ تغييرات غير محفوظة")}</span>}
@@ -2165,7 +2183,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
           </div>
 
           <div className="sidebar-section empty-room-panel">
-            {roomCounts.decor === 0 ? (
+            {roomCounts.decor === 0 && roomCounts.desks === 0 && allEmployees.length === 0 ? (
               <>
                 <span className="empty-room-icon" aria-hidden="true">+</span>
                 <h3>{t("غرفة فارغة")}</h3>

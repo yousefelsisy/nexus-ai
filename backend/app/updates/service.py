@@ -49,8 +49,13 @@ from app.version import APP_VERSION
 MAX_IMPORT_BYTES = 500 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024
-SECRET_NAMES = {"jwt.secret", "secrets.json", "secret.key", ".env"}
+SECRET_NAMES = {"jwt.secret", "secrets.json", "secret.key", ".env", ".npmrc"}
 SECRET_SUFFIXES = (".key", ".pem")
+SECRET_NAME_PATTERNS = (
+    re.compile(r"^\.env(\..+)?$"),
+    re.compile(r"^id_(rsa|ed25519|ecdsa|dsa)(\..*)?$"),
+    re.compile(r"^credentials.*\.json$"),
+)
 PENDING_NAME = "pending-restore.zip"
 
 
@@ -94,7 +99,12 @@ def db_path() -> Path | None:
 
 
 def _is_secret(p: Path) -> bool:
-    return p.name in SECRET_NAMES or p.suffix in SECRET_SUFFIXES
+    name = p.name.lower()
+    return (
+        name in SECRET_NAMES
+        or p.suffix.lower() in SECRET_SUFFIXES
+        or any(pat.match(name) for pat in SECRET_NAME_PATTERNS)
+    )
 
 
 def _ro_uri(path: Path) -> str:
@@ -288,11 +298,7 @@ def validate_backup(path: Path, *, allow_secrets: bool = False) -> dict:
             raise ValueError(f"Unsafe path in backup: {name}")
         if (i.external_attr >> 16) & 0o170000 == 0o120000:
             raise ValueError("Symlinks are not allowed in backups")
-        is_secret_entry = (
-            Path(name).name in SECRET_NAMES
-            or Path(name).suffix in SECRET_SUFFIXES
-            or name.startswith("secrets/")
-        )
+        is_secret_entry = _is_secret(Path(name)) or name.startswith("secrets/")
         if is_secret_entry and not allow_secrets:
             raise ValueError(
                 "This backup contains secret files (it is a local backup). "

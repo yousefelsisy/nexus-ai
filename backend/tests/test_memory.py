@@ -407,7 +407,13 @@ class TestMemoryAPI:
         assert resp.json()["total"] >= 1
 
     def test_cross_company_isolation(self, client):
-        """Test that Company A cannot access Company B memories."""
+        """Ordinary users: Company A cannot access Company B memories.
+
+        A throwaway first account takes the instance (global) admin
+        role, which by design has full access to every company; the
+        isolation contract applies between ordinary accounts.
+        """
+        client.post("/auth/register", json={"email": "instance-admin@example.com", "password": "password123"})
         # Create User 1 with Company A
         token1, company_a_id = self._setup_user_and_company(client)
         employee_a_id, _ = self._setup_employee(client, token1, company_a_id)

@@ -76,7 +76,10 @@ def _now() -> datetime:
 async def accessible_companies(session, user_id: str) -> list[tuple[Company, str]]:
     """(company, my_role) for every company the user can access,
     owned first then memberships, oldest first within each group,
-    archived excluded. Stable order matches GET /companies."""
+    archived excluded. Stable order matches GET /companies. The
+    instance (global) admin can access every company (as owner)."""
+    caller = await session.get(User, user_id)
+    is_global_admin = bool(caller and caller.is_admin)
     stmt = (
         select(Company, CompanyMembership.role)
         .outerjoin(
@@ -88,6 +91,7 @@ async def accessible_companies(session, user_id: str) -> list[tuple[Company, str
             or_(
                 Company.owner_user_id == user_id,
                 CompanyMembership.user_id == user_id,
+                is_global_admin,
             ),
             Company.status != CompanyStatus.ARCHIVED.value,
         )
@@ -104,7 +108,7 @@ async def accessible_companies(session, user_id: str) -> list[tuple[Company, str
         if company.id in seen:
             continue
         seen.add(company.id)
-        if company.owner_user_id == user_id:
+        if company.owner_user_id == user_id or is_global_admin:
             owned.append((company, CompanyRole.OWNER.value))
         else:
             role = membership_role

@@ -284,3 +284,19 @@ def test_export_import_fresh_install_simulation(client, test_db_path, tmp_path, 
     # provider secret store until keys are re-entered.
     assert (data_b / "jwt.secret").read_text() == "b-jwt"
     assert not (data_b / "secrets.json").exists()
+
+
+def test_secret_filter_covers_common_credential_files():
+    from pathlib import Path
+
+    from app.updates.service import _is_secret
+
+    for name in [
+        ".env", ".env.local", ".env.production", "id_rsa", "id_rsa.pub",
+        "id_ed25519", "credentials.json", "credentials-prod.json",
+        ".npmrc", "jwt.secret", "secrets.json", "secret.key",
+        "server.key", "cert.pem",
+    ]:
+        assert _is_secret(Path(name)), name
+    for name in ["notes.txt", "photo.png", "environment.md", "identity.json"]:
+        assert not _is_secret(Path(name)), name

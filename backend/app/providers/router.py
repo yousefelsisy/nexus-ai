@@ -95,8 +95,9 @@ async def get_provider_in_accessible_companies(provider_id: str, user: User) -> 
         if not provider:
             return None
 
-        # If user owns it, return it
-        if provider.owner_user_id == user.id:
+        # Owner, or the instance (global) admin with full
+        # permission over every company.
+        if provider.owner_user_id == user.id or getattr(user, "is_admin", False):
             return provider
 
         # Otherwise check if user has admin+ access to the provider's company

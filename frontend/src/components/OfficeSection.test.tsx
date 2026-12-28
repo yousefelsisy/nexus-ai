@@ -831,6 +831,9 @@ describe('bottom build palette + desk chairs', () => {
     items.forEach((item) => {
       expect(item.querySelector('svg.nx-build-thumb')).toBeTruthy()
       expect(item.querySelector('.nx-build-name')?.textContent?.trim()).toBeTruthy()
+      // Every build item has an accessible name (sweep 2026-12-28).
+      expect(item.getAttribute('aria-label')?.trim()).toBeTruthy()
+      expect(item.getAttribute('title')?.trim()).toBeTruthy()
     })
     for (const kind of ['plant', 'sofa', 'table', 'rug', 'lamp', 'shelf', 'board', 'chair']) {
       expect(palette.querySelector(`[data-decor-kind="${kind}"]`)).toBeTruthy()
@@ -844,6 +847,17 @@ describe('bottom build palette + desk chairs', () => {
     fireEvent.click(canvas, iso(14, 10))
     const placed = document.querySelector('[data-decor-item-kind="chair"]')
     expect(placed).toBeTruthy()
+  })
+
+  it('no empty-room card or 3D subtitle while desks/employees exist in 2D', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.queryByText(/غرفة فارغة|Empty room/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/حرّك مكتبًا في العرض ثنائي الأبعاد|Move a desk in the 2D/)).not.toBeInTheDocument()
   })
 
   it('every desk has a chair in 2D, assigned or empty', async () => {

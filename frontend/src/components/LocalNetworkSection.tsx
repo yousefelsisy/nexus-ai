@@ -340,7 +340,7 @@ export function LocalNetworkSection() {
               <button
                 className="btn btn-primary"
                 onClick={generatePair}
-                disabled={!running || busy !== ''}
+                disabled={!running || (status?.addresses.length ?? 0) === 0 || busy !== ''}
               >
                 {t("إنشاء رمز الربط")}
               </button>
@@ -374,7 +374,7 @@ export function LocalNetworkSection() {
                   src={`data:image/svg+xml;utf8,${encodeURIComponent(pairOption.qr_svg)}`}
                 />
                 <p dir="ltr">{pairOption.host}:{pairOption.port}</p>
-                <button className="btn btn-secondary" onClick={generatePair} disabled={busy !== ''}>
+                <button className="btn btn-secondary" onClick={generatePair} disabled={busy !== '' || !running || (status?.addresses.length ?? 0) === 0}>
                   {t("إنشاء رمز جديد")}
                 </button>
               </div>

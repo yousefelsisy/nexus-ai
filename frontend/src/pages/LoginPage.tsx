@@ -25,7 +25,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         <div className="login-brand">
           <div className="brand-mark" aria-hidden="true">N</div>
           <h1 className="login-brand-title">{t("نيكسوس آي")}</h1>
-          <p className="login-brand-tagline">{t("شركاتك الافتراضية وموظفوك، على جهازك")}</p>
+          <p className="login-brand-tagline">{t("شركاتك وموظفوك، على جهازك")}</p>
           <ul className="login-features">
             <li>
               <span className="feature-icon" aria-hidden="true">

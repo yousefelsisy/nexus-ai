@@ -70,7 +70,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
 
   const pct = budget ? Math.min(100, budget.budget_percent_used || 0) : 0
   return (
-    <div>
+    <div className="budgets-section">
       <div className="section-header"><h2>{t("الميزانية والتكاليف")}</h2></div>
       {error && (
         <div className="error-message error-state" role="alert">
@@ -80,7 +80,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
       )}
       {loading && !budget && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
       {budget && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div className="budgets-grid">
           <div className="card" style={{ padding: 16 }}>
             <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${budget.monthly_budget_usd}</bdi> : <span>{t("غير محددة")}</span>}</div>
             <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(2)}</bdi></div>
@@ -91,19 +91,19 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
             </div>
             <p style={{ marginTop: 8 }}><bdi dir="ltr">{pct.toFixed(1)}%</bdi> {t("من الميزانية")}</p></>}
           </div>
-          <div className="card" style={{ padding: 20, display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ flex: '1 1 240px', marginBottom: 0 }}>
+          <div className="card budget-save-card">
+            <div className="form-group budget-save-field">
               <label htmlFor="budget-monthly">{t("ميزانية شهرية بالدولار")}</label>
               <input id="budget-monthly" type="number" min="0" step="0.01" placeholder={t("ميزانية شهرية بالدولار")}
                 value={value} onChange={(e) => setValue(e.target.value)} />
             </div>
-            <button className="btn btn-primary" onClick={save}>{t("حفظ")}</button>
+            <button className="btn btn-primary budget-save-btn" onClick={save}>{t("حفظ")}</button>
           </div>
           <div className="card" style={{ padding: 16 }}>
             <h3>{t("تكلفة كل مهمة")}</h3>
             {taskCosts.length === 0 && <p>{t("لا توجد تكاليف مسجلة بعد.")}</p>}
             {taskCosts.map((t, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+              <div key={i} className="budget-task-row">
                 <span>{t.title}</span><bdi dir="ltr" className="money">${t.cost.toFixed(4)}</bdi>
               </div>
             ))}

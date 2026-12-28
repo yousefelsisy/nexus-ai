@@ -542,7 +542,12 @@ class TestOfficeCrossUserIsolation:
         return emp_resp.json()["id"]
 
     def test_cross_user_company_returns_404(self, client):
-        """Test that user A cannot access user B's company office."""
+        """Ordinary user A cannot access user B's company office.
+
+        A throwaway first account takes the instance (global) admin
+        role, which by design has full access to every company.
+        """
+        client.post("/auth/register", json={"email": "instance-admin-office@example.com", "password": "password123"})
         token_a, company_a_id = self._setup_user_and_company(client)
         token_b, company_b_id = self._setup_user_and_company(client)
 

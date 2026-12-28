@@ -80,6 +80,14 @@ describe('LocalNetworkSection', () => {
     expect(await screen.findByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ })).toBeTruthy()
   })
 
+  it('disables Create QR code when running with no local addresses', async () => {
+    vi.mocked(getLanStatus).mockResolvedValue({ ...running, addresses: [] })
+    render(<LocalNetworkSection />)
+    const generate = await screen.findByRole('button', { name: /إنشاء رمز الربط|إنشاء رمز QR|Create QR code/ })
+    await waitFor(() => expect(generate).toBeDisabled())
+    expect(screen.getByText(/لا توجد عناوين شبكة محلية|No local network addresses/)).toBeTruthy()
+  })
+
   it('rejects an invalid port without calling start', async () => {
     render(<LocalNetworkSection />)
     const input = await screen.findByLabelText(/المنفذ|Port/)

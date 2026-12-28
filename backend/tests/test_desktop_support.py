@@ -292,10 +292,15 @@ class TestNexusBackendEntrypoint:
     def test_prepare_env_custom(self, tmp_path, monkeypatch):
         mod = self._load()
         monkeypatch.setenv("NEXUS_DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("NEXUS_PORT", "18099")
+        import socket
+
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            free_port = sock.getsockname()[1]
+        monkeypatch.setenv("NEXUS_PORT", str(free_port))
         monkeypatch.delenv("SECRET_KEY", raising=False)
         host, port, data = mod.prepare_env()
-        assert (host, port) == ("127.0.0.1", 18099)
+        assert (host, port) == ("127.0.0.1", free_port)
         assert (tmp_path / "jwt.secret").exists()
         assert oct((tmp_path / "jwt.secret").stat().st_mode)[-3:] == "600"
         first = (tmp_path / "jwt.secret").read_text()

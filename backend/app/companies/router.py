@@ -5,8 +5,9 @@ CompanyPublic.permissions payload for the UI):
 - Read: viewer+ of the company.
 - Update / archive / unarchive: admin+ (owner or company admin).
 - Delete (hard, cascading): admin+ of that company. Member/viewer
-  get 403, non-members get the IDOR-safe 404, and no role in one
-  company grants anything in another.
+  get 403, non-members get the IDOR-safe 404, and no company role
+  grants anything in another company. The instance (global) admin
+  has full OWNER-level permission in every company.
 - Archive is the reversible soft state (POST /{id}/archive or
   PATCH status); DELETE removes the company and its data for good.
 """
@@ -167,6 +168,8 @@ async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
                 or_(
                     Company.owner_user_id == user.id,
                     CompanyMembership.user_id == user.id,
+                    # Instance (global) admin sees every company.
+                    bool(getattr(user, "is_admin", False)),
                 )
             )
         )
@@ -190,6 +193,7 @@ async def get_user_companies_with_role(user: User) -> list[CompanyPublic]:
         my_role = (
             CompanyRole.OWNER.value
             if company.owner_user_id == user.id
+            or getattr(user, "is_admin", False)
             else parse_role(membership_role).value
         )
         result.append(_company_public(company, my_role))
@@ -202,7 +206,7 @@ async def get_company_with_role(company_id: str, user: User) -> CompanyPublic | 
         company = await session.get(Company, company_id)
         if not company:
             return None
-        if company.owner_user_id == user.id:
+        if company.owner_user_id == user.id or getattr(user, "is_admin", False):
             my_role = CompanyRole.OWNER.value
         else:
             membership = (

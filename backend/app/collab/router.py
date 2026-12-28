@@ -15,6 +15,7 @@ from app.auth import get_current_user
 from app.collab.permissions import (
     RoleRank,
     can_manage_admins,
+    parse_role,
     require_company_role,
 )
 from app.db import User
@@ -244,7 +245,9 @@ async def list_members(
 
         # Also include owner if not in memberships (back-compat)
         company = await session.get(Company, company_id)
-        if company and company.owner_user_id == user.id:
+        if company and (
+            company.owner_user_id == user.id or getattr(user, "is_admin", False)
+        ):
             my_role = CompanyRole.OWNER.value
         if (
             company
@@ -512,7 +515,7 @@ async def update_member_role(
             raise NotFoundError("Member not found")
 
         new_role = CompanyRole(member_update.role)
-        old_role = CompanyRole(target_membership.role)
+        old_role = parse_role(target_membership.role)
 
         if (
             old_role == CompanyRole.ADMIN
@@ -607,7 +610,7 @@ async def remove_member(
         if not target_membership:
             raise NotFoundError("Member not found")
 
-        target_role = CompanyRole(target_membership.role)
+        target_role = parse_role(target_membership.role)
 
         # Admin can remove member/viewer
         if target_role in (CompanyRole.MEMBER, CompanyRole.VIEWER):

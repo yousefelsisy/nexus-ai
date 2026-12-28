@@ -90,8 +90,12 @@ CAN_MANAGE_INVITES = {
 # Owner/admin permissions: a company admin has full permissions
 # over the company's own resources, including managing other
 # admins and deleting the company. The owner row itself stays
-# protected (cannot be demoted/removed; see collab router), and
-# nothing here grants access to any other company.
+# protected (cannot be demoted/removed; see collab router).
+# The instance (global) admin — the first account, User.is_admin —
+# is the owner of the whole install and has full OWNER-level
+# permission in EVERY company, member or not, so they can never be
+# locked out of their own project. Company roles alone still grant
+# nothing in any other company.
 CAN_MANAGE_ADMINS = {
     CompanyRole.VIEWER: False,
     CompanyRole.MEMBER: False,
@@ -158,14 +162,22 @@ async def get_membership(session: AsyncSession, company_id: str, user_id: str) -
     return result.scalar_one_or_none()
 
 
+async def _is_global_admin(session: AsyncSession, user_id: str) -> bool:
+    user = await session.get(User, user_id)
+    return bool(user and user.is_admin)
+
+
 async def get_user_role_in_company(session: AsyncSession, company_id: str, user_id: str) -> CompanyRole | None:
     """Get the effective role of a user in a company.
 
-    Owner of the company row counts as OWNER even without membership row (back-compat).
+    Owner of the company row counts as OWNER even without membership
+    row (back-compat), and so does the instance (global) admin in
+    every company.
     """
-    # Check if user is the company owner
     company = await session.get(Company, company_id)
-    if company and company.owner_user_id == user_id:
+    if not company:
+        return None
+    if company.owner_user_id == user_id or await _is_global_admin(session, user_id):
         return CompanyRole.OWNER
 
     # Check membership
@@ -185,10 +197,13 @@ async def require_company_role(
         NotFoundError: If user is not a member (IDOR-safe per SEC-062)
         PermissionDeniedError: If user has insufficient role
     """
-    # Check if user is the company owner
     company = await session.get(Company, company_id)
-    if company and company.owner_user_id == user.id:
-        # Create a pseudo-membership for owner
+    if company and (
+        company.owner_user_id == user.id or getattr(user, "is_admin", False)
+    ):
+        # Pseudo-membership for the company owner and for the
+        # instance (global) admin, who has full permission in
+        # every company.
         return CompanyMembership(
             id="owner",
             company_id=company_id,
@@ -209,7 +224,15 @@ async def require_company_role(
 
 
 async def accessible_company_ids(session: AsyncSession, user_id: str) -> list[str]:
-    """Get all company IDs the user has access to (owned + member)."""
+    """All company IDs the user can access (owned + member).
+
+    The instance (global) admin can access every company.
+    """
+    if await _is_global_admin(session, user_id):
+        rows = await session.execute(
+            select(Company.id).order_by(Company.created_at.asc(), Company.id.asc())
+        )
+        return [row[0] for row in rows.all()]
     # Owned companies
     owned_stmt = select(Company.id).where(Company.owner_user_id == user_id)
     owned_result = await session.execute(owned_stmt)

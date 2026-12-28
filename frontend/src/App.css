@@ -4384,3 +4384,42 @@ input[type="checkbox"].nx-check { width: 18px !important; height: 18px !importan
 @media (min-width: 721px) and (max-width: 1024px) and (orientation: portrait) {
   .topbar .search-trigger { width: min(320px, 46vw) !important; }
 }
+
+/* ---- Sweep 2026-12-28 fix batch ---- */
+/* Budget page overflowed a 390px phone (506px wide, values + Save
+   off-screen): the grid column sized to the widest card's min-content.
+   Pin the column to the container and let every card/field shrink. */
+.budgets-section { min-width: 0; max-width: 100%; }
+.budgets-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.budgets-grid > .card, .budgets-section .ux-panel { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.budget-row { flex-wrap: wrap; }
+.budget-row > span { min-width: 0; overflow-wrap: anywhere; }
+.budget-row .money { flex: none; }
+.budget-save-card { padding: 20px; display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.budget-save-field { flex: 1 1 200px; min-width: 0; margin-bottom: 0; }
+.budget-save-field input { min-width: 0; width: 100%; box-sizing: border-box; }
+.budget-save-btn { flex: none; }
+.budget-task-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.budget-task-row > span { min-width: 0; overflow-wrap: anywhere; }
+.budgets-section .ux-table-wrap { max-width: 100%; overflow-x: auto; }
+@media (max-width: 560px) {
+  .budget-save-card { padding: 16px; }
+  .budget-save-field { flex-basis: 100%; }
+  .budget-save-btn { flex: 1 1 100%; justify-content: center; }
+}
+/* Boards: columns scroll inside the board, never widen the page;
+   a visible scrollbar + snap makes the sideways scroll obvious. */
+.boards-section { min-width: 0; max-width: 100%; }
+.board-kanban {
+  max-width: 100%; min-width: 0; box-sizing: border-box;
+  overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x proximity; scrollbar-width: thin;
+  padding-bottom: 14px;
+}
+.board-kanban > .board-column { scroll-snap-align: start; box-sizing: border-box; }
+/* Team member email: break cleanly instead of mid-word at random. */
+.member-email {
+  font-size: .82rem; color: var(--color-text-secondary);
+  overflow-wrap: anywhere; word-break: break-word;
+  unicode-bidi: isolate; min-width: 0;
+}

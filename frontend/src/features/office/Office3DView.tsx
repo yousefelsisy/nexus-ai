@@ -59,11 +59,13 @@ export function floorPointToCell(point: { x: number; z: number }): { x: number; 
  * with the 2D view. Renderer is created ONCE; layout changes rebuild only
  * the office group, presence changes recolor in place. Graphics are
  * fixed at the highest preset automatically (no quality selector, no
- * FPS cap, no auto-degrade); the FPS meter shows the true frame rate.
+ * FPS cap, no auto-degrade). The frame rate is tracked internally
+ * only and is not displayed.
  */
 export default function Office3DView({ layout, presenceMap, onSelectEmployee, selectedEmployeeId, onFallbackTo2D, cameraPreset = 'iso', cameraNonce = 0, placementSize = null, onPlaceAtCell, selectedItem = null, onSelectItem, onItemDragStart, onItemDragMove, onItemDragEnd, assignMode = false }: Office3DViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const [fps, setFps] = useState(0)
+  // Frame rate is tracked internally only; never shown to users.
+  const fpsRef = useRef(0)
   const [fallback, setFallback] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
   // GLB employee character; null = still loading or failed -> procedural
@@ -383,7 +385,7 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
       frames++
       if (now - lastFpsAt >= 1000) {
         const current = Math.round((frames * 1000) / (now - lastFpsAt))
-        setFps(current)
+        fpsRef.current = current
         frames = 0
         lastFpsAt = now
       }
@@ -630,9 +632,6 @@ export default function Office3DView({ layout, presenceMap, onSelectEmployee, se
   return (
     <div ref={containerRef} className="office-3d-container" data-testid="office-3d-view"
       style={placementSize ? { cursor: 'crosshair', touchAction: 'none' } : undefined}>
-      <div className="office-3d-overlay">
-        <span className="office-3d-fps">{fps} FPS</span>
-      </div>
     </div>
   )
 }

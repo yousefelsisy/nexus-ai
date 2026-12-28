@@ -3,6 +3,24 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.2] - 2026-12-28
+
+Hourly sweep fix: the instance (global) admin can no longer be
+locked out of any company. README screenshots refreshed with clean
+English-default captures.
+
+### Fixed
+- The instance (global) admin — the first account — now has full
+  OWNER-level permission in every company, including companies
+  created by other accounts: they are listed on login, and can be
+  opened, edited, managed (members, employees, tasks, office,
+  budgets, tools) and permanently deleted. Ordinary non-members
+  still get the IDOR-safe 404 and company roles still grant
+  nothing in other companies.
+- Export contract pinned by test: an export keeps bcrypt password
+  hashes in the database snapshot so you can log in after importing
+  on a new device, and never contains API keys or the secret store.
+
 ## [0.11.1] - 2026-12-28
 
 Desktop and tablet fix round from a page-by-page audit: owner

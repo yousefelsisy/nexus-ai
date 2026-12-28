@@ -316,14 +316,14 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
     ) : null
 
     return (
-      <div className="board-kanban" style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)', minHeight: '500px' }}>
+      <div className="board-kanban" style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)', minHeight: '500px' }} tabIndex={0} aria-label={t("اللوحات")}>
         {getColumnOrder().map(columnKey => {
           const column = taskBoard.columns.find(c => c.column === columnKey)
           if (!column) return null
           return (
             <div key={columnKey} className="board-column" style={{
-              flex: '1 1 300px',
-              minWidth: '280px',
+              flex: '1 0 min(300px, 82vw)',
+              minWidth: 'min(280px, 82vw)',
               backgroundColor: 'var(--color-bg-secondary)',
               borderRadius: 'var(--border-radius)',
               padding: 'var(--spacing-md)',
@@ -472,9 +472,9 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)' }}>
+        <div className="board-kanban" style={{ display: 'flex', gap: 'var(--spacing-md)', overflowX: 'auto', padding: 'var(--spacing-sm)' }} tabIndex={0} aria-label={t("اللوحات")}>
           {Object.entries(columns).map(([colName, cards]) => (
-            <div key={colName} style={{ flex: '1 1 300px', minWidth: '280px' }}>
+            <div key={colName} className="board-column" style={{ flex: '1 0 min(300px, 82vw)', minWidth: 'min(280px, 82vw)' }}>
               <h4 style={{ marginBottom: 'var(--spacing-sm)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                 {colName}
                 <span className="status-badge" style={{ fontSize: '0.82rem' }}>{cards.length}</span>
