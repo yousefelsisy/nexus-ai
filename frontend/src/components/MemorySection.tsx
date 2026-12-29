@@ -26,7 +26,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
   const [memories, setMemories] = useState<MemoryPublic[]>([])
   const [employees, setEmployees] = useState<EmployeePublic[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [query, setQuery] = useState('')
   const [scopeFilter, setScopeFilter] = useState('')
   const [showArchived, setShowArchived] = useState(false)
@@ -56,7 +56,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
     }
     if (emps.status === 'fulfilled') setEmployees(emps.value)
     const failed = [mems, emps, userMems].some(r => r.status === 'rejected')
-    setError(failed ? t("فشل تحميل الذاكرة") : null)
+    setError(failed ? { msg: t("فشل تحميل الذاكرة"), retry: true } : null)
     setHasLoaded(true)
     setLoading(false)
   }, [companyId, showArchived])
@@ -77,7 +77,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
       if (seqRef.current !== seq) return
       setMemories(rows); setError(null); setHasLoaded(true)
     } catch (e) {
-      if (seqRef.current === seq) setError(friendlyError(e, t("فشل البحث")))
+      if (seqRef.current === seq) setError({ msg: friendlyError(e, t("فشل البحث")), retry: true })
     } finally {
       if (seqRef.current === seq) setLoading(false)
     }
@@ -93,7 +93,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
   }
 
   const handleSubmit = async () => {
-    if (!title.trim() || !content.trim()) { setError(t("املأ جميع الحقول المطلوبة")); return }
+    if (!title.trim() || !content.trim()) { setError({ msg: t("املأ جميع الحقول المطلوبة"), retry: false }); return }
     setError(null)
     try {
       if (editing) {
@@ -112,7 +112,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
       notify('success', t("تم حفظ الذاكرة"))
       load()
     } catch (e) {
-      setError(friendlyError(e, t("فشل الحفظ")))
+      setError({ msg: friendlyError(e, t("فشل الحفظ")), retry: true })
     }
   }
 
@@ -131,8 +131,8 @@ export function MemorySection({ companyId }: { companyId: string }) {
       <div className="section-header"><h2>{t("الذاكرة")}</h2></div>
       {error && (
         <div className="error-message error-state" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+          <span>{error.msg}</span>
+          {error.retry && <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>}
         </div>
       )}
 
@@ -172,7 +172,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
           className="btn btn-secondary"
           onClick={async () => {
             try { await runRetention(companyId); load() }
-            catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
+            catch (e) { setError({ msg: friendlyError(e, t("فشل التنفيذ")), retry: true }) }
           }}
         >
           {t("تشغيل الاحتفاظ")}
@@ -264,7 +264,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
                   className="btn btn-secondary"
                   onClick={async () => {
                     try { await togglePinMemory(m.id, !m.pinned); load() }
-                    catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
+                    catch (e) { setError({ msg: friendlyError(e, t("فشل التنفيذ")), retry: true }) }
                   }}
                 >
                   {m.pinned ? t("إلغاء التثبيت") : t("تثبيت")}
@@ -276,7 +276,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
                   className="btn btn-secondary"
                   onClick={async () => {
                     try { await updateMemory(m.id, { archived: !m.archived }); load() }
-                    catch (e) { setError(friendlyError(e, t("فشل التنفيذ"))) }
+                    catch (e) { setError({ msg: friendlyError(e, t("فشل التنفيذ")), retry: true }) }
                   }}
                 >
                   {m.archived ? t("إلغاء الأرشفة") : t("أرشفة")}

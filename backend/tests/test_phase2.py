@@ -632,7 +632,11 @@ class TestPhase2BudgetEnforcement:
         assert task_after["status"] == "waiting_for_approval"
         approval_id = task_after["approval_request_id"]
 
-        # Now approve the request (approve resumes execution to completion)
+        # Now approve the request. Approve returns immediately and
+        # resumes execution in the background, so poll (inside the
+        # mock patch) until the resumed task completes.
+        import time as _time
+
         with patch('app.adapters.openai.OpenAIAdapter.chat_completion') as mock_chat:
             mock_chat.return_value = ChatCompletion(
                 id="chatcmpl-test", object="chat.completion", created=1234567890,
@@ -643,14 +647,18 @@ class TestPhase2BudgetEnforcement:
                 json={},
                 headers={"Authorization": f"Bearer {token}"},
             )
-
-        # After approval, check task status
-        task_final = client.get(
-            f"/tasks/{task_id}?company_id={company_id}",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        # Approve resumes execution; task completes
-        assert task_final.json()["status"] == "completed"
+            assert approve_response.status_code == 200
+            status = None
+            for _ in range(100):
+                task_final = client.get(
+                    f"/tasks/{task_id}?company_id={company_id}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                status = task_final.json()["status"]
+                if status == "completed":
+                    break
+                _time.sleep(0.05)
+        assert status == "completed"
 
 class TestPhase2QueueAndManualApproval:
     def _setup(self, client, email):

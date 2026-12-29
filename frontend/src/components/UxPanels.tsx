@@ -23,8 +23,26 @@ export function QuotaNote() {
 
 // ---------------------------------------------------------- daily report
 
-function reportPromptKey(companyId: string, userId?: string | null) {
-  return `nexus-daily-report-prompt:${userId || 'anon'}:${companyId}`
+// Once per user per day, not once per company: answering for one
+// company must not re-ask for every other company the same day
+// (real-use sweep 2026-12-29 11:54). The report button on the
+// dashboard still opens any company's report any time.
+function reportPromptKey(userId?: string | null) {
+  return `nexus-daily-report-prompt:${userId || 'anon'}`
+}
+
+function reportAnsweredToday(userId?: string | null) {
+  try {
+    if (localStorage.getItem(reportPromptKey(userId)) === todayKey()) return true
+    // Legacy per-company keys: an answer recorded before this change
+    // still counts for today.
+    const prefix = `nexus-daily-report-prompt:${userId || 'anon'}:`
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefix) && localStorage.getItem(k) === todayKey()) return true
+    }
+  } catch { /* ignore */ }
+  return false
 }
 
 function todayKey(now = new Date()) {
@@ -34,7 +52,7 @@ function todayKey(now = new Date()) {
 /**
  * Once per day on open: "There is a report for last day. View it?"
  * Shown only after the report actually loaded; dismissing (or viewing)
- * marks today as answered for this company+user on this device.
+ * marks today as answered for this user on this device.
  */
 export function DailyReportPrompt({ companyId, userId }: { companyId: string; userId?: string | null }) {
   const [report, setReport] = useState<DailyReport | null>(null)
@@ -54,17 +72,24 @@ export function DailyReportPrompt({ companyId, userId }: { companyId: string; us
     setPromptVisible(false)
     setOpen(false)
     setReport(null)
-    let answered = false
-    try { answered = localStorage.getItem(reportPromptKey(companyId, userId)) === todayKey() } catch { /* ignore */ }
+    const answered = reportAnsweredToday(userId)
     if (answered) return
     getDailyReport(companyId)
-      .then(r => { if (alive) { setReport(r); setPromptVisible(true) } })
+      .then(r => {
+        if (!alive) return
+        // The user may have answered (Later/View) while this fetch
+        // was in flight, or in another tab — never resurrect a
+        // dismissed prompt.
+        const answeredNow = reportAnsweredToday(userId)
+        setReport(r)
+        if (!answeredNow) setPromptVisible(true)
+      })
       .catch(() => { /* no prompt when the report cannot load */ })
     return () => { alive = false }
   }, [companyId, userId, dayTick])
 
   const answer = () => {
-    try { localStorage.setItem(reportPromptKey(companyId, userId), todayKey()) } catch { /* ignore */ }
+    try { localStorage.setItem(reportPromptKey(userId), todayKey()) } catch { /* ignore */ }
     setPromptVisible(false)
   }
 

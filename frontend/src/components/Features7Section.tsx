@@ -210,6 +210,16 @@ export function Features7Section({ companyId, onCompanyCreated }: {
     setMeetings(prev => prev.map(m => (s(m.id) === s(updated.id) ? { ...m, ...updated } : m)))
 
   const onPickImage = (f: File | null) => {
+    // Sweep 2026-12-29 09:54: a non-image file (picked via
+    // "all files") got a broken preview and only failed at save
+    // with a raw backend message. Reject it here, in the UI language.
+    if (f && !f.type.startsWith('image/')) {
+      setVFile(null); setVPreview('')
+      if (fileRef.current) fileRef.current.value = ''
+      setError(t("اختر صورة أولًا"))
+      return
+    }
+    setError('')
     setVFile(f)
     setVPreview(f ? URL.createObjectURL(f) : '')
   }
@@ -303,7 +313,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
             <fieldset className="form-group" style={{ border: 'none', padding: 0, margin: 0 }}><legend>{t("المشاركون")}</legend>
               {employees.length === 0 && <p className="empty-state">{t("لا يوجد موظفون بعد")}</p>}
               {employees.map(emp => (
-                <label key={emp.id} style={{ display: 'block' }}>
+                <label key={emp.id}>
                   <input type="checkbox" checked={mParts.includes(emp.id)}
                     onChange={e => setMParts(prev => e.target.checked
                       ? [...prev, emp.id] : prev.filter(id => id !== emp.id))} /> {emp.name}
@@ -313,7 +323,9 @@ export function Features7Section({ companyId, onCompanyCreated }: {
             <button className="btn btn-primary" disabled={busy}>{t("إنشاء الاجتماع")}</button>
           </form>
           {meetings.length === 0 && <p className="empty-state">{t("لا توجد اجتماعات بعد")}</p>}
-          <div style={grid}>
+          {/* Meeting results (minutes/action items) need a wide
+              column; the shared 280px card grid squeezed them. */}
+          <div style={{ ...grid, gridTemplateColumns: 'repeat(auto-fill,minmax(min(560px,100%),1fr))' }}>
             {meetings.map(m => (
               <article key={s(m.id)} className="card">
                 <h3>{titleOf(m)}</h3><StatusLine r={m} />
@@ -455,7 +467,13 @@ export function Features7Section({ companyId, onCompanyCreated }: {
               <button type="button" className="btn btn-secondary" disabled={storeBusy}
                 onClick={() => void loadStore(storeQuery, storeSort, true)}>{t("تحديث")}</button>
             </form>
-            {storeError && <div className="error-message" role="alert">{storeError}</div>}
+            {storeError && (
+              <div className="error-message error-state" role="alert">
+                <span>{storeError}</span>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={storeBusy}
+                  onClick={() => void loadStore(storeQuery, storeSort, false)}>{t("إعادة المحاولة")}</button>
+              </div>
+            )}
             {store && (
               <p style={{ margin: 0 }}>
                 {store.items.length} {t("مهارة من")} {store.repositories_scanned} {t("مستودعًا مفحوصًا")}

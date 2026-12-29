@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 import structlog
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import db
 from app.auth import get_current_user
@@ -17,6 +17,7 @@ from app.errors import (
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
 from app.netenv import literal_ip
 from app.secret_store import delete_secret, retrieve_secret, store_secret
+from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
 
@@ -26,16 +27,16 @@ router = APIRouter(prefix="/providers", tags=["providers"])
 class ProviderCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str
-    base_url: str
-    secret: str | None = None
+    # Caps match the rest of the API (names 255, URLs 2000); these were
+    # unbounded, so a 10k-char name/URL or 100k-char secret was stored.
+    name: str = Field(min_length=1, max_length=255)
+    base_url: str = Field(min_length=1, max_length=2000)
+    secret: str | None = Field(default=None, max_length=8192)
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip()
+        return clean_display_name(v)
 
     @field_validator("base_url")
     @classmethod
@@ -48,10 +49,15 @@ class ProviderCreate(BaseModel):
 class ProviderUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str | None = None
-    base_url: str | None = None
-    secret: str | None = None
-    status: str | None = None
+    name: str | None = Field(default=None, max_length=255)
+    base_url: str | None = Field(default=None, max_length=2000)
+    secret: str | None = Field(default=None, max_length=8192)
+    status: str | None = Field(default=None, max_length=32)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str | None) -> str | None:
+        return clean_display_name(v) if v is not None else v
 
 
 class ProviderPublic(BaseModel):
@@ -119,6 +125,10 @@ def validate_provider_url(url: str, user: User) -> str:
     """Reject key-leak / SSRF shapes. Private/local targets (Ollama,
     FreeLLMAPI) stay possible for the instance admin only; public targets
     must be https so the API key is never sent in plaintext."""
+    # urlparse strips tab/CR/LF anywhere, so control characters
+    # would make the stored URL parse differently downstream.
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url.strip()):
+        raise ValidationError("Base URL must not contain control characters or spaces")
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValidationError("Base URL must be an http(s) URL with a host")
@@ -139,13 +149,44 @@ def validate_provider_url(url: str, user: User) -> str:
         raise ValidationError("Public provider URLs must use https")
     return url.strip()
 
+
+async def validate_provider_url_resolved(url: str, user: User) -> str:
+    """validate_provider_url + DNS check for non-admins.
+
+    A public hostname that resolves to loopback/LAN (e.g.
+    127.0.0.1.nip.io) passed the literal checks, so a non-admin
+    could point a provider at a local service and the server would
+    send it the stored API key on probe/task calls. MCP URLs
+    already get this resolved-host check; providers now match.
+    The instance admin keeps local targets (Ollama etc.).
+    """
+    cleaned = validate_provider_url(url, user)
+    if not getattr(user, "is_admin", False):
+        from app.netenv import resolved_host_is_nonpublic
+
+        if await resolved_host_is_nonpublic(cleaned):
+            raise ValidationError(
+                "Local/private provider URLs require the instance admin"
+            )
+    return cleaned
+
+def _has_usable_secret(secret_ref: str | None) -> bool:
+    """True only when the secret is actually in the local store.
+
+    secret_ref survives export/import (it is a DB column) while the
+    secret itself is never exported, so ref-presence alone reported
+    has_secret=true on a fresh device where no key exists yet.
+    """
+    return bool(secret_ref) and retrieve_secret(secret_ref) is not None
+
+
 @router.post("", response_model=ProviderPublic, status_code=status.HTTP_201_CREATED)
 async def create_provider(
     provider_in: ProviderCreate,
     user: User = Depends(get_current_user),
 ):
     """Create a provider. Owner-managed only."""
-    provider_in.base_url = validate_provider_url(provider_in.base_url, user)
+    provider_in.base_url = await validate_provider_url_resolved(provider_in.base_url, user)
     secret_ref = None
     if provider_in.secret:
         secret_ref = f"provider-{uuid.uuid4()}"
@@ -185,17 +226,42 @@ async def create_provider(
 
 
 @router.get("", response_model=list[ProviderPublic])
-async def list_providers(user: User = Depends(get_current_user)):
-    """List providers owned by the user. Secrets never shared."""
+async def list_providers(
+    company_id: str | None = None,
+    user: User = Depends(get_current_user),
+):
+    """List the user's providers, or those usable in one company.
+
+    Employee save only accepts a provider owned by the company
+    owner. Scoping by company therefore returns the company
+    owner's providers (never secrets) to an admin+ of that
+    company, instead of the caller's own providers, which the
+    employee form offered and then rejected with 403 when the
+    company belonged to someone else.
+    """
     async with db.async_session_factory() as session:
         from sqlalchemy import select
 
-        stmt = select(ProviderConnection).where(ProviderConnection.owner_user_id == user.id)
+        owner_user_id = user.id
+        if company_id:
+            from app.collab.permissions import require_company_role
+            from app.models.company import Company
+            from app.models.membership import CompanyRole
+
+            await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+            company = await session.get(Company, company_id)
+            if not company:
+                raise NotFoundError("Company not found")
+            owner_user_id = company.owner_user_id
+
+        stmt = select(ProviderConnection).where(
+            ProviderConnection.owner_user_id == owner_user_id
+        )
         result = await session.execute(stmt)
         providers = result.scalars().all()
 
     for p in providers:
-        p.has_secret = p.secret_ref is not None
+        p.has_secret = _has_usable_secret(p.secret_ref)
     return [ProviderPublic.model_validate(p) for p in providers]
 
 
@@ -206,7 +272,7 @@ async def get_provider(provider_id: str, user: User = Depends(get_current_user))
     if not provider:
         raise NotFoundError("Provider not found")
 
-    provider.has_secret = provider.secret_ref is not None
+    provider.has_secret = _has_usable_secret(provider.secret_ref)
     return ProviderPublic.model_validate(provider)
 
 
@@ -230,7 +296,7 @@ async def update_provider(
         # Validate all fields BEFORE touching the secret store: an
         # invalid status used to delete the old key, then 422.
         new_base_url = (
-            validate_provider_url(provider_in.base_url, user)
+            await validate_provider_url_resolved(provider_in.base_url, user)
             if provider_in.base_url is not None
             else None
         )
@@ -269,7 +335,7 @@ async def update_provider(
         await session.refresh(provider)
 
     logger.info("provider_updated", provider_id=provider.id, user_id=user.id)
-    provider.has_secret = provider.secret_ref is not None
+    provider.has_secret = _has_usable_secret(provider.secret_ref)
     return ProviderPublic.model_validate(provider)
 
 
@@ -299,7 +365,9 @@ async def delete_provider(provider_id: str, user: User = Depends(get_current_use
         )
         secret_ref = provider.secret_ref
         stmt = delete(ProviderConnection).where(ProviderConnection.id == provider_id)
-        await session.execute(stmt)
+        result = await session.execute(stmt)
+        if result.rowcount != 1:
+            raise NotFoundError("Provider not found")
         await session.commit()
         if secret_ref:
             delete_secret(secret_ref)
@@ -314,6 +382,22 @@ async def probe_provider(provider_id: str, user: User = Depends(get_current_user
     provider = await get_provider_in_accessible_companies(provider_id, user)
     if not provider:
         raise NotFoundError("Provider not found")
+
+    # A provider owned by a non-admin must never resolve to a
+    # local/private target at call time either (created before the
+    # resolved-host check existed, or DNS changed since): probing
+    # would send the owner's stored key to that local service.
+    # Admin-owned local providers (Ollama) stay probeable.
+    from app.auth import get_user_by_id
+    from app.netenv import resolved_host_is_nonpublic
+
+    owner = await get_user_by_id(provider.owner_user_id)
+    if not (owner and getattr(owner, "is_admin", False)) and (
+        await resolved_host_is_nonpublic(provider.base_url)
+    ):
+        raise ValidationError(
+            "Local/private provider URLs require the instance admin"
+        )
 
     # Secret is optional: keyless local providers (e.g. Ollama) can be
     # probed without one, matching the adapter (secret=None).

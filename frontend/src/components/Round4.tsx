@@ -52,7 +52,7 @@ export function EmployeeDrawer({ employee, departmentName, managerName, onClose,
         <div><dt>{t("الرتبة")}</dt><dd>{tDynamic(employee.rank)}</dd></div>
         {departmentName && <div><dt>{t("القسم")}</dt><dd>{departmentName}</dd></div>}
         {managerName && <div><dt>{t("المدير المباشر")}</dt><dd>{managerName}</dd></div>}
-        {employee.provider_model_id && <div><dt>{t("الموديل")}</dt><dd dir="ltr">{employee.provider_model_id}</dd></div>}
+        {employee.provider_connection_id && employee.provider_model_id && <div><dt>{t("الموديل")}</dt><dd dir="ltr">{employee.provider_model_id}</dd></div>}
         <div><dt>{t("نطاقات الذاكرة")}</dt><dd>{(employee.memory_scopes || []).map((s: string) => tDynamic(s)).join(', ') || '—'}</dd></div>
       </dl>
       {employee.system_prompt && <><h4>{t("تعليمات الموظف:")}</h4><p className="drawer-text">{employee.system_prompt}</p></>}
@@ -146,7 +146,7 @@ export function ActivityFeed({ tasks, approvals }: { tasks: any[]; approvals: nu
  * Live refresh comes from the device-sync stream; 30s polling is the
  * fallback. A failed refetch keeps the previous list on screen.
  */
-export function NotificationsCenter({ companyId, onNavigate }: { companyId: string | null; onNavigate: (v: string) => void }) {
+export function NotificationsCenter({ companyId, onNavigate, view }: { companyId: string | null; onNavigate: (v: string) => void; view?: string }) {
   const [open, setOpen] = useState(false)
   const [closing, setClosing] = useState(false)
   const [items, setItems] = useState<ActionableNotification[]>([])
@@ -221,6 +221,16 @@ export function NotificationsCenter({ companyId, onNavigate }: { companyId: stri
     const i = setInterval(load, 30000)
     return () => { window.removeEventListener(SYNC_EVENT, onSync); clearInterval(i) }
   }, [companyId])
+
+  // Navigating away (sidebar, hash edit, back/forward, shortcut)
+  // closes the panel: it must not float over the new section.
+  const viewRef = useRef(view)
+  useEffect(() => {
+    if (viewRef.current !== view) {
+      viewRef.current = view
+      if (open) closePanel()
+    }
+  }, [view, open])
 
   useEffect(() => {
     if (!open) return

@@ -16,7 +16,7 @@ import {t, tDynamic } from '../i18n'
 export function ProvidersSection() {
   const [providers, setProviders] = useState<ProviderPublic[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [newProviderName, setNewProviderName] = useState('')
   const [newProviderBaseUrl, setNewProviderBaseUrl] = useState('')
@@ -42,7 +42,7 @@ export function ProvidersSection() {
       setHasLoaded(true)
     } catch (err) {
       if (seqRef.current === seq) {
-        setError(friendlyError(err, t("فشل تحميل المزودين")))
+        setError({ msg: friendlyError(err, t("فشل تحميل المزودين")), retry: true })
         setHasLoaded(true)
       }
     } finally {
@@ -52,11 +52,17 @@ export function ProvidersSection() {
 
   const handleCreateProvider = async () => {
     if (submitting) return
-    if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError(t("أدخل اسم المزود ورابطه")); return }
+    if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    // Two providers with the same name are indistinguishable in the
+    // employee provider dropdown — block instead of silently creating a twin.
+    if (providers.some(p => p.name.trim().toLowerCase() === newProviderName.trim().toLowerCase())) {
+      setError({ msg: t("يوجد مزود بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      return
+    }
     try {
       const u = new URL(newProviderBaseUrl.trim())
       if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
-    } catch { setError(t("أدخل اسم المزود ورابطه")); return }
+    } catch { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
     setSubmitting(true)
 
     try {
@@ -69,16 +75,20 @@ export function ProvidersSection() {
       setNewProviderSecret('')
       setShowCreateForm(false)
     } catch (err) {
-      setError(friendlyError(err, t("فشل إنشاء المزود")))
+      setError({ msg: friendlyError(err, t("فشل إنشاء المزود")), retry: true })
     } finally { setSubmitting(false) }
   }
 
   const handleUpdateProvider = async (id: string) => {
-    if (!editName.trim() || !editBaseUrl.trim()) { setError(t("أدخل اسم المزود ورابطه")); return }
+    if (!editName.trim() || !editBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    if (providers.some(p => p.id !== id && p.name.trim().toLowerCase() === editName.trim().toLowerCase())) {
+      setError({ msg: t("يوجد مزود بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      return
+    }
     try {
       const u = new URL(editBaseUrl.trim())
       if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
-    } catch { setError(t("أدخل اسم المزود ورابطه")); return }
+    } catch { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
     try {
       // Blank secret field = keep the stored secret (never send '').
       const updated = await updateProvider(id, {
@@ -90,9 +100,9 @@ export function ProvidersSection() {
       setEditingId(null)
       setEditSecret('')
       setError(null)
-      notify('success', t("تم التنفيذ"))
+      notify('success', `${t("المزود")}: ${updated.name}`)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحديث المزود")))
+      setError({ msg: friendlyError(err, t("فشل تحديث المزود")), retry: true })
     }
   }
 
@@ -104,7 +114,7 @@ export function ProvidersSection() {
       setProviders(prev => prev.filter(p => p.id !== id))
       setModelsCache(prev => { const next = { ...prev }; delete next[id]; return next })
     } catch (err) {
-      setError(friendlyError(err, t("فشل حذف المزود")))
+      setError({ msg: friendlyError(err, t("فشل حذف المزود")), retry: true })
     }
   }
 
@@ -113,8 +123,18 @@ export function ProvidersSection() {
     try {
       const models = await probeProvider(id)
       setModelsCache(prev => ({ ...prev, [id]: models }))
+      // The probe endpoint returns models but does not persist a new
+      // status, so the card kept saying "Not tested yet" right under
+      // the model list (sweep 2026-12-28 18:54). Mark it active
+      // locally and persist best-effort via the update endpoint
+      // (owner-only there; a non-owner admin still sees the truth
+      // for this session).
+      setProviders(prev => prev.map(p => p.id === id ? { ...p, status: 'active' } : p))
+      updateProvider(id, { status: 'active' }).catch(() => { /* local state already truthful */ })
     } catch (err) {
-      setError(friendlyError(err, t("فشل استكشاف المزود")))
+      setProviders(prev => prev.map(p => p.id === id ? { ...p, status: 'error' } : p))
+      updateProvider(id, { status: 'error' }).catch(() => { /* local state already truthful */ })
+      setError({ msg: friendlyError(err, t("فشل استكشاف المزود")), retry: true })
     } finally {
       setProbingId(null)
     }
@@ -136,8 +156,8 @@ export function ProvidersSection() {
 
       {error && (
         <div className="error-message error-state" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadProviders}>{t("إعادة المحاولة")}</button>
+          <span>{error.msg}</span>
+          {error.retry && <button type="button" className="btn btn-secondary btn-sm" onClick={loadProviders}>{t("إعادة المحاولة")}</button>}
         </div>
       )}
 

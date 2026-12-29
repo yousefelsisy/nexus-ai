@@ -14,6 +14,10 @@ export interface GrantCreate {
   constraints?: Record<string, unknown>
 }
 
+export interface GrantUpdate {
+  constraints?: Record<string, unknown> | null
+}
+
 export interface GrantPublic {
   id: string
   employee_id: string
@@ -149,6 +153,21 @@ export async function createGrant(companyId: string, grant: GrantCreate): Promis
   if (!response.ok) {
     const error = await response.json()
     throw new Error(error.detail || 'Failed to create grant')
+  }
+
+  return response.json()
+}
+
+export async function updateGrant(companyId: string, grantId: string, grant: GrantUpdate): Promise<GrantPublic> {
+  const response = await fetch(`${API_BASE}/tools/grants/${grantId}?company_id=${companyId}`, {
+    method: 'PATCH',
+    headers: getHeaders(),
+    body: JSON.stringify(grant),
+  })
+
+  if (!response.ok) {
+    const error = await response.json()
+    throw new Error(error.detail || 'Failed to update grant')
   }
 
   return response.json()

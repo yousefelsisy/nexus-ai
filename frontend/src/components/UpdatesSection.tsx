@@ -9,8 +9,22 @@ import {
 
 const fmtMB = (n?: number) => n ? `${Math.round(n / 1048576)} MB` : ''
 
+// Numeric semver compare: a local build can be AHEAD of the latest
+// published release (e.g. 0.11.3 local vs 0.11.2 published), and
+// "You are on the latest version" is then simply wrong.
+export function isNewerVersion(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false
+  const pa = a.split('.').map(n => parseInt(n, 10) || 0)
+  const pb = b.split('.').map(n => parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0)
+  }
+  return false
+}
+
 export function UpdatesSection() {
   const [info, setInfo] = useState<UpdateCheck | null>(null)
+  const [checkUnavailable, setCheckUnavailable] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [backupPath, setBackupPath] = useState('')
@@ -20,11 +34,12 @@ export function UpdatesSection() {
 
   const check = useCallback(async () => {
     setBusy('check')
-    try { setInfo(await checkForUpdate()); setError(null) }
+    try { setInfo(await checkForUpdate()); setError(null); setCheckUnavailable(false) }
     catch (e) {
       // Update checks are admin-only on the backend; a non-admin opening
-      // this page must not be greeted with a red error banner.
-      if ((e as { status?: number })?.status === 403) setError(null)
+      // this page must not be greeted with a red error banner — but
+      // "Current version: …" forever is not an answer either.
+      if ((e as { status?: number })?.status === 403) { setError(null); setCheckUnavailable(true) }
       else setError(friendlyError(e, t("تعذر التحقق من التحديثات")))
     }
     finally { setBusy('') }
@@ -93,8 +108,16 @@ export function UpdatesSection() {
           {t("الإصدار الحالي")}: <strong>{info?.current_version || '…'}</strong>
           {info?.latest_version && <> · {t("أحدث إصدار")}: <strong>{info.latest_version}</strong></>}
         </p>
-        {info && !info.update_available && (
-          <p role="status">{t("أنت على أحدث إصدار. لا يوجد تحديث جديد.")}</p>
+        {info && !info.update_available && info.checked && (
+          <p role="status">{isNewerVersion(info.current_version, info.latest_version)
+            ? t("نسختك أحدث من أحدث إصدار منشور. لا يوجد تحديث جديد.")
+            : t("أنت على أحدث إصدار. لا يوجد تحديث جديد.")}</p>
+        )}
+        {((info && !info.checked) || checkUnavailable) && (
+          // The backend returns checked:false when the GitHub check
+          // failed (offline / rate-limited / disabled). Never claim
+          // "latest version" on a check that did not happen.
+          <p role="status">{t("تعذر التحقق من التحديثات")}</p>
         )}
         {info?.update_available && (
           <>

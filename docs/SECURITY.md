@@ -103,7 +103,7 @@ External content (web pages, documents, emails, tool outputs, MCP responses) is 
 Detailed mechanics in [CAPABILITY_SYSTEM.md](CAPABILITY_SYSTEM.md) §4. Security-relevant guarantees:
 
 - Untrusted code and shell tools execute in an OS-isolated sandbox with CPU/memory/time caps (SEC-030).
-- Filesystem access restricted to explicitly granted directories (SEC-031); company workspace root is the default boundary.
+- Filesystem/web tool access is the company admin's explicit choice per employee: restricted (default) to explicitly granted directories/domains (SEC-031), or full permission when the admin selects it by name. Empty constraints never imply full access. Credential files, sensitive directories, the app database, and private-network targets stay blocked even under a full grant.
 - Network access per-tool policy: disabled, allowlist, or unrestricted (flagged high-risk) (SEC-072).
 - Sandbox strength differs by OS (containers/user namespaces on Ubuntu; Job Objects/AppContainer or process isolation on Windows). Per-OS capability matrix is **Unknown until measured** — the capability system must degrade gracefully (refuse to run a tool it cannot sandbox, and say so) (SEC-073).
 - Sandboxed processes run as an unprivileged OS user where the platform allows (SEC-074).

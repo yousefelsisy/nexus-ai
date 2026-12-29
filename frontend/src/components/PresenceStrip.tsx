@@ -78,11 +78,21 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
     }
     window.addEventListener(SYNC_EVENT, onSync)
     window.addEventListener(SYNC_STATUS_EVENT, onStatus)
-    // Fallback poll only while SSE is not live.
-    const i = setInterval(() => { if (syncRef.current !== 'live') load() }, 5000)
+    // Poll every 5s while SSE is down, and every 15s even when it is
+    // live: local edits (e.g. creating an employee in this tab) do not
+    // always emit a sync event, and the strip must not keep showing
+    // "no employees yet" after the first employee is created.
+    let ticks = 0
+    const i = setInterval(() => {
+      ticks += 1
+      if (syncRef.current !== 'live' || ticks % 3 === 0) load()
+    }, 5000)
+    const onFocus = () => load()
+    window.addEventListener('focus', onFocus)
     return () => {
       window.removeEventListener(SYNC_EVENT, onSync)
       window.removeEventListener(SYNC_STATUS_EVENT, onStatus)
+      window.removeEventListener('focus', onFocus)
       clearInterval(i)
     }
   }, [companyId, load])

@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 import structlog
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
 
 from app import db
 from app.auth import get_current_user, get_current_user_from_token
@@ -48,8 +48,8 @@ router = APIRouter(prefix="/office", tags=["office"])
 class LayoutUpdateBody(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    layout: str
-    version: int
+    layout: str = Field(max_length=2_000_000)
+    version: int = Field(ge=0, le=1_000_000_000)
 
 
 class AssignBody(BaseModel):
@@ -264,10 +264,21 @@ async def update_layout(
                     if not emp:
                         raise ValidationError(f"Employee {desk.employee_id} not found in company")
 
-        layout.layout = body.layout
-        layout.schema_version = layout_data.schema_version
-        layout.version = layout.version + 1
-        session.add(layout)
+        # Atomic optimistic lock: the version predicate is part of the UPDATE,
+        # so concurrent saves with the same version cannot both succeed
+        # (a read-check-then-write sequence races under parallel requests).
+        result = await session.execute(
+            update(OfficeLayout)
+            .where(OfficeLayout.id == layout.id, OfficeLayout.version == body.version)
+            .values(
+                layout=body.layout,
+                schema_version=layout_data.schema_version,
+                version=body.version + 1,
+            )
+        )
+        if result.rowcount == 0:
+            await session.rollback()
+            raise ConflictError(f"Layout version conflict: expected {body.version}, layout changed concurrently")
         await session.commit()
         await session.refresh(layout)
 
@@ -320,41 +331,42 @@ async def assign_employee_to_desk(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
-        # Get layout
-        layout = await get_or_create_layout(session, company_id, user.id)
-
         # Validate employee belongs to company
         emp_stmt = select(Employee).where(Employee.id == body.employee_id, Employee.company_id == company_id)
         employee = (await session.execute(emp_stmt)).scalar_one_or_none()
         if not employee:
             raise NotFoundError("Employee not found")
 
-        # Validate layout JSON and check desk exists
-        try:
-            layout_data = validate_layout_json(layout.layout)
-        except ValueError as e:
-            raise ValidationError(str(e)) from None
+        # Read-modify-write with an atomic version predicate; retry on a
+        # concurrent layout change instead of silently overwriting it.
+        layout = None
+        for _attempt in range(3):
+            layout = await get_or_create_layout(session, company_id, user.id)
+            read_version = layout.version
 
-        # Check if desk exists if desk_id provided
-        if body.desk_id:
-            desk_found = any(d.id == body.desk_id for d in layout_data.desks)
-            if not desk_found:
+            # Validate layout JSON and check desk exists
+            try:
+                layout_data = validate_layout_json(layout.layout)
+            except ValueError as e:
+                raise ValidationError(str(e)) from None
+
+            if body.desk_id and not any(d.id == body.desk_id for d in layout_data.desks):
                 raise NotFoundError("Desk not found")
 
-        # Build updated desks
-        updated_desks = build_updated_desks_list(layout_data, body.employee_id, body.desk_id)
-
-        # Update layout JSON
-        layout_data.desks = updated_desks
-        new_desk_ids = {d.id for d in updated_desks if d.employee_id}
-        if body.employee_id in new_desk_ids or body.desk_id is None:
-            pass  # Assignment valid
-
-        layout.layout = json.dumps(layout_data.model_dump())
-        layout.version = layout.version + 1
-        session.add(layout)
-        await session.commit()
-        await session.refresh(layout)
+            layout_data.desks = build_updated_desks_list(layout_data, body.employee_id, body.desk_id)
+            result = await session.execute(
+                update(OfficeLayout)
+                .where(OfficeLayout.id == layout.id, OfficeLayout.version == read_version)
+                .values(layout=json.dumps(layout_data.model_dump()), version=read_version + 1)
+            )
+            if result.rowcount == 1:
+                await session.commit()
+                await session.refresh(layout)
+                break
+            await session.rollback()
+            session.expire_all()
+        else:
+            raise ConflictError("Layout changed concurrently; retry the assignment")
 
     # Publish events
     await notify_layout_update(company_id, layout.version)

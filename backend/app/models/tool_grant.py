@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.base import Base
@@ -9,6 +9,12 @@ from app.base import Base
 
 class ToolGrant(Base):
     __tablename__ = "tool_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "employee_id", "tool_name", "company_id",
+            name="uq_tool_grants_employee_tool_company",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     employee_id: Mapped[str] = mapped_column(String(36), ForeignKey("employees.id"), nullable=False, index=True)

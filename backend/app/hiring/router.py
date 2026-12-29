@@ -39,9 +39,9 @@ class HiringRequestCreate(BaseModel):
     @field_validator("title", "role_needed")
     @classmethod
     def validate_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Cannot be empty")
-        return v.strip()
+        from app.text_validation import clean_display_name
+
+        return clean_display_name(v, "Name")
 
     @field_validator("department_id", mode="before")
     @classmethod
@@ -60,9 +60,9 @@ class HiringRequestUpdate(BaseModel):
     @field_validator("title", "role_needed")
     @classmethod
     def validate_not_empty(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Cannot be empty")
-        return v.strip() if v is not None else v
+        from app.text_validation import clean_optional_display_name
+
+        return clean_optional_display_name(v, "Name")
 
     @field_validator("department_id", mode="before")
     @classmethod
@@ -78,7 +78,16 @@ class HiringRequestPropose(BaseModel):
     proposed_system_prompt: str = Field(min_length=1, max_length=100_000)
     proposed_rank: str = EmployeeRank.MEMBER.value
 
-    @field_validator("proposed_name", "proposed_system_prompt")
+    @field_validator("proposed_name")
+    @classmethod
+    def _proposed_name(cls, v: str) -> str:
+        # Approval turns this into an employee name directly, so it
+        # gets the same guard as employee creation.
+        from app.text_validation import clean_display_name
+
+        return clean_display_name(v, "Name")
+
+    @field_validator("proposed_system_prompt")
     @classmethod
     def _not_empty(cls, v: str) -> str:
         if not v.strip():
@@ -397,11 +406,28 @@ async def reject_hiring_request(
         if hiring_request.status not in [HiringRequestStatus.OPEN.value, HiringRequestStatus.PROPOSED.value]:
             raise ValidationError("Can only reject open or proposed hiring requests")
 
-        hiring_request.status = HiringRequestStatus.REJECTED.value
+        # Atomically claim open/proposed -> rejected: a concurrent
+        # approve (which claims proposed -> hired and creates the
+        # employee) must not be overwritten back to rejected.
+        from sqlalchemy import update as _update
 
-        session.add(hiring_request)
+        claim = await session.execute(
+            _update(HiringRequest)
+            .where(
+                HiringRequest.id == hr_id,
+                HiringRequest.status.in_(
+                    [HiringRequestStatus.OPEN.value, HiringRequestStatus.PROPOSED.value]
+                ),
+            )
+            .values(status=HiringRequestStatus.REJECTED.value)
+        )
+        if claim.rowcount != 1:
+            await session.rollback()
+            raise ValidationError("Can only reject open or proposed hiring requests")
         await session.commit()
-        await session.refresh(hiring_request)
+        # hiring_request came from get_hiring_request_in_company's own
+        # session (detached); re-read it in this session.
+        hiring_request = await session.get(HiringRequest, hr_id)
 
     logger.info("hiring_request_rejected", hr_id=hiring_request.id, user_id=user.id)
     return HiringRequestPublic.model_validate(hiring_request)

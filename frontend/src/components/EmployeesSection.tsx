@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import './officePeople.css'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { requestCountsRefresh } from '../shared/countsRefresh'
 import {
   listEmployees,
   createEmployee,
@@ -92,6 +93,13 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
       setError(t("الاسم والدور مطلوبان"))
       return
     }
+    // Same-name employees are indistinguishable in pickers/chat —
+    // block instead of silently creating a twin.
+    if (allEmployees.some(e => e.id !== employee?.id
+      && e.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      setError(t("يوجد موظف بنفس الاسم بالفعل في هذه الشركة. اختر اسمًا مختلفًا."))
+      return
+    }
     if (providerId && !modelIdInput.trim()) { setError(t("أدخل معرف النموذج")); return }
     if (loading) return
 
@@ -104,7 +112,10 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
         role: role.trim(),
         system_prompt: systemPrompt.trim() || null,
         provider_connection_id: providerId || null,
-        provider_model_id: modelIdInput.trim() || null,
+        // A model without a provider is an orphan: the drawer showed
+        // it as connected while plan preview said "Model: Unknown"
+        // and tasks could not run (sweep 2026-12-28 18:54).
+        provider_model_id: providerId ? (modelIdInput.trim() || null) : null,
         department_id: departmentId || null,
         rank,
         manager_id: managerId || null,
@@ -193,7 +204,12 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
             <div className="form-group">
               <label htmlFor="employee-provider">{t("المزود")}</label>
               <select id="employee-provider" value={providerId}
-                onChange={(e) => setProviderId(e.target.value)}>
+                onChange={(e) => {
+                  setProviderId(e.target.value)
+                  // Clearing the provider clears its model too, so the
+                  // hidden model field cannot submit an orphan model.
+                  if (!e.target.value) setModelIdInput('')
+                }}>
                 <option value="">{t("اختر مزوداً")}</option>
                 {providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
@@ -272,7 +288,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
   const seqRef = useRef(0)
   useEffect(() => {
     seqRef.current += 1
-    setEmployees([]); setDepartments([]); setWorkingIds(new Set())
+    setEmployees([]); setProviders([]); setDepartments([]); setWorkingIds(new Set())
     loadEmployees()
     loadProviders()
     loadDepartments()
@@ -301,7 +317,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
 
   const loadProviders = async () => {
     try {
-      const data = await listProviders()
+      const data = await listProviders(companyId)
       setProviders(data)
     } catch (err) {
       // Providers are optional, don't show error
@@ -321,6 +337,10 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
     if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
     try {
       await deleteEmployee(companyId, id)
+      // A previous failed delete's banner must not survive a later
+      // successful one (sweep 2026-12-29 10:54).
+      setError(null)
+      requestCountsRefresh()
       notify('success', t("تم حذف الموظف"))
       setEmployees(prev => prev.filter(e => e.id !== id))
     } catch (err) {
@@ -389,7 +409,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
             setShowCreateForm(false)
             setEditingEmployee(null)
           }}
-          onSaved={loadEmployees}
+          onSaved={() => { loadEmployees(); requestCountsRefresh() }}
           providers={providers}
           departments={departments}
           allEmployees={employees}

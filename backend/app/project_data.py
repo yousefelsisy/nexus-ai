@@ -245,8 +245,34 @@ def instance_data_path() -> Path | None:
     cwd = Path.cwd()
     for root in (cwd, cwd.parent):
         if (root / "frontend").is_dir() and (root / "backend").is_dir():
+            # A temp/test instance launched from the checkout with its
+            # database elsewhere must not overwrite the owner's real
+            # snapshot with throwaway data. The documented source run
+            # keeps its DB inside the checkout (backend/nexus.db); a
+            # DB outside it means this process is not that instance.
+            # NEXUS_DATA_FILE (above) remains the explicit override.
+            if not _database_inside(root):
+                return None
             return root / DATA_DIR_NAME / DATA_FILE_NAME
     return None
+
+
+def _database_inside(root: Path) -> bool:
+    import re
+    from urllib.parse import unquote
+
+    from app.config import settings
+
+    m = re.match(r"sqlite(?:\+aiosqlite)?:///(.+)", settings.DATABASE_URL or "")
+    if not m or m.group(1) == ":memory:":
+        return False
+    db_file = Path(unquote(m.group(1))).expanduser()
+    if not db_file.is_absolute():
+        db_file = Path.cwd() / db_file
+    try:
+        return db_file.resolve(strict=False).is_relative_to(root.resolve(strict=False))
+    except (OSError, RuntimeError):
+        return False
 
 
 def _is_managed_folder(folder_path: str) -> bool:

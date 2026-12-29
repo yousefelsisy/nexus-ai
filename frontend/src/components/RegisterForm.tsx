@@ -21,7 +21,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
     e.preventDefault()
     setError(null)
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(t("املأ جميع الحقول المطلوبة")); return }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(t("أدخل بريدًا إلكترونيًا صحيحًا")); return }
     if (password.length < 8) { setError(t("كلمة المرور قصيرة جدًا (8 أحرف على الأقل)")); return }
     if (password !== confirmPassword) {
       setError(t("كلمتا المرور غير متطابقتان"))

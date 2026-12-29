@@ -26,13 +26,13 @@ DecorKind = Literal["plant", "sofa", "table", "rug", "lamp", "shelf", "board", "
 class RoomItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    id: str
-    name: str
+    id: str = Field(max_length=255)
+    name: str = Field(max_length=255)
     x: int
     y: int
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=32)
 
     @model_validator(mode="after")
     def validate_coords(self) -> "RoomItem":
@@ -48,26 +48,26 @@ class RoomItem(BaseModel):
 class DeskItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    id: str
-    label: str
+    id: str = Field(max_length=255)
+    label: str = Field(max_length=255)
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    room_id: str | None = None
-    employee_id: str | None = None
+    room_id: str | None = Field(default=None, max_length=255)
+    employee_id: str | None = Field(default=None, max_length=255)
 
 
 class ZoneItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    id: str
-    name: str
+    id: str = Field(max_length=255)
+    name: str = Field(max_length=255)
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=32)
 
     @model_validator(mode="after")
     def validate_coords(self) -> "ZoneItem":
@@ -80,14 +80,14 @@ class ZoneItem(BaseModel):
 
 class OfficeTheme(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-    floor_color: str = "#c8a06b"
-    wall_color: str = "#a8bdd6"
-    desk_color: str = "#b07d4f"
+    floor_color: str = Field(default="#c8a06b", max_length=32)
+    wall_color: str = Field(default="#a8bdd6", max_length=32)
+    desk_color: str = Field(default="#b07d4f", max_length=32)
 
 
 class WallItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-    id: str
+    id: str = Field(max_length=255)
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
@@ -96,7 +96,7 @@ class WallItem(BaseModel):
 
 class DoorItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-    id: str
+    id: str = Field(max_length=255)
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
@@ -107,13 +107,13 @@ class DetectedRoomMeta(BaseModel):
     """User naming/head for a room auto-detected from enclosing walls.
     Matched to a detected region by bounding box (x/y/w/h)."""
     model_config = ConfigDict(protected_namespaces=())
-    id: str
-    name: str = ""
+    id: str = Field(max_length=255)
+    name: str = Field(default="", max_length=255)
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    head_employee_id: str | None = None
+    head_employee_id: str | None = Field(default=None, max_length=255)
 
 
 class OfficeSize(BaseModel):
@@ -130,13 +130,13 @@ class DecorItem(BaseModel):
     the user from the build-mode catalog and can be moved/rotated/deleted.
     """
     model_config = ConfigDict(protected_namespaces=())
-    id: str
+    id: str = Field(max_length=255)
     kind: DecorKind
     x: int = Field(ge=0, le=ITEM_MAX_COORD)
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = None
+    color: str | None = Field(default=None, max_length=32)
 
 
 class OfficeLayoutData(BaseModel):

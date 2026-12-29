@@ -69,7 +69,7 @@ export function AdminBoardSection({ companyId }: { companyId: string }) {
             <div className="admin-board-card-head">
               <strong>{tDynamic(it.title)}</strong>
               <span className="badge">{KIND[it.kind] ? t(KIND[it.kind]) : it.kind}</span>
-              {it.from && <span className="badge">{t("من:")}{it.from}</span>}
+              {it.from && <span className="badge">{t("من:") + ' '}{it.from}</span>}
               {it.company && <span className="badge">{it.company}</span>}
             </div>
             <div className="admin-board-detail">{tDynamic(it.detail)}</div>

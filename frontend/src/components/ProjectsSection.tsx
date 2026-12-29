@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t, formatDate } from '../i18n'
 import { friendlyError } from '../shared/errors'
+import { requestCountsRefresh } from '../shared/countsRefresh'
 import { notify, undoableDelete, undoableEdit } from './Toasts'
 import {
   ProjectPublic, ProjectStatus, listProjects, createProject, updateProject, deleteProject,
@@ -70,6 +71,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
       }
       if (editing) await updateProject(editing.id, data)
       else await createProject(data)
+      requestCountsRefresh()
       notify('success', t("تم حفظ المشروع"))
       reset()
       await load()

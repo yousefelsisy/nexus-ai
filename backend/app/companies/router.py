@@ -28,6 +28,7 @@ from app.db import User
 from app.errors import NotFoundError, ValidationError
 from app.models.company import Company, CompanyStatus
 from app.models.membership import CompanyMembership, CompanyRole
+from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
 
@@ -41,14 +42,14 @@ class CompanyCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str = Field(min_length=1, max_length=255)
-    description: str | None = None
+    # Same cap as CompanyUpdate: create previously accepted unbounded
+    # descriptions (200k chars stored) that update then rejected.
+    description: str | None = Field(default=None, max_length=5000)
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip()
+        return clean_display_name(v)
 
 
 class CompanyUpdate(BaseModel):
@@ -57,14 +58,12 @@ class CompanyUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=5000)
     status: str | None = Field(default=None, max_length=32)
-    monthly_budget_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip() if v else v
+        return clean_display_name(v) if v is not None else v
 
     @field_validator("monthly_budget_usd")
     @classmethod
@@ -479,6 +478,9 @@ async def update_company(
     await refresh_instance_data_file()
 
     company_public = await get_company_with_role(company_id, user)
+    if not company_public:
+        # Deleted by a concurrent request after our commit.
+        raise NotFoundError("Company not found")
     return company_public
 
 
@@ -503,7 +505,12 @@ async def archive_company(company_id: str, user: User = Depends(get_current_user
     from app.project_data import refresh_instance_data_file
 
     await refresh_instance_data_file()
-    return await get_company_with_role(company_id, user)
+    company_public = await get_company_with_role(company_id, user)
+    if not company_public:
+        # Deleted by a concurrent request after our commit; without
+        # this guard the None response became a 500.
+        raise NotFoundError("Company not found")
+    return company_public
 
 
 @router.delete("/{company_id}", response_model=CompanyPublic)

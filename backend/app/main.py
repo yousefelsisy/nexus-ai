@@ -275,6 +275,8 @@ async def startup_event():
         added = await conn.run_sync(db.sync_missing_columns)
         if added:
             logger.info("schema_columns_added", columns=added)
+        if not await conn.run_sync(db.sync_tool_grant_unique_index):
+            logger.warning("tool_grant_unique_index_blocked_by_duplicates")
         from app.memory.fts import ensure_memory_fts
 
         await conn.run_sync(ensure_memory_fts)
@@ -533,6 +535,17 @@ async def refresh_token(body: RefreshRequest, request: Request):
             # the owner's other devices for it.
             raise UnauthenticatedError("Refresh token revoked")
         if stored_token.is_revoked:
+            # Grace window: a second tab/device refreshing with the
+            # same token moments after rotation loses the race below
+            # and lands here. That is not theft — plain 401, and the
+            # winner's fresh session must survive. Rotation stamps
+            # last_seen_at on the old row to mark when it happened.
+            _now = datetime.now(UTC).replace(tzinfo=None)
+            if (
+                stored_token.last_seen_at is not None
+                and (_now - stored_token.last_seen_at).total_seconds() <= 10
+            ):
+                raise UnauthenticatedError("Refresh token revoked")
             # Reuse of a rotated/revoked refresh token = possible theft:
             # revoke every refresh token for the user (force re-login).
             from sqlalchemy import update as _update
@@ -600,12 +613,30 @@ async def refresh_token(body: RefreshRequest, request: Request):
             remember_me=remember_me,
             device_name=getattr(stored_token, "device_name", None),
         )
+        # Claim the old token atomically: concurrent refreshes with
+        # the same token (two tabs, or a stolen copy racing the real
+        # client) used to ALL succeed — each read is_revoked=False,
+        # each minted a fresh session, and reuse detection never
+        # fired. Exactly one claim wins; losers get a plain 401
+        # (grace path above) without killing the winner's session.
+        # Rotation only: no disconnected_at stamp, so the previous
+        # access token keeps working until it expires. last_seen_at
+        # stamps the rotation moment for the grace window.
+        from sqlalchemy import update as _claim_update
+
+        claim = await session.execute(
+            _claim_update(RefreshToken)
+            .where(
+                RefreshToken.id == stored_token.id,
+                RefreshToken.is_revoked == False,
+            )
+            .values(is_revoked=True, last_seen_at=now_utc)
+        )
+        if claim.rowcount != 1:
+            await session.rollback()
+            raise UnauthenticatedError("Refresh token revoked")
+
         session.add(new_rt)
-
-        # Revoke old token (rotation only: no disconnected_at stamp, so
-        # the previous access token keeps working until it expires).
-        stored_token.is_revoked = True
-
         await session.commit()
 
     logger.info("token_refreshed", user_id=str(user.id))

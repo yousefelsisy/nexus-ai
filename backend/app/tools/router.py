@@ -4,8 +4,9 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.auth import get_current_user
@@ -20,6 +21,7 @@ from app.models.employee import Employee
 from app.models.mcp_server import McpServer
 from app.models.tool_execution import ToolExecution
 from app.models.tool_grant import ToolGrant
+from app.text_validation import clean_display_name
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
 from app.tools.registry import get_manifest, list_manifests
@@ -47,7 +49,7 @@ class GrantCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     employee_id: str
-    tool_name: str
+    tool_name: str = Field(max_length=255)
     constraints: dict | None = None
 
     @field_validator("tool_name")
@@ -63,6 +65,21 @@ class GrantCreate(BaseModel):
                 return v
             raise ValueError(f"Invalid MCP tool name: {v}")
         raise ValueError(f"Unknown tool: {v}")
+
+
+class GrantUpdate(BaseModel):
+    """Edit a grant's access/constraints only.
+
+    Employee and tool are fixed for the life of a grant; sending a
+    different value is a 422 (checked in the handler, where the
+    existing grant is known), never a silent retarget.
+    """
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    constraints: dict | None = None
+    employee_id: str | None = None
+    tool_name: str | None = None
 
 
 class GrantPublic(BaseModel):
@@ -81,9 +98,16 @@ class ExecuteRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     employee_id: str
-    tool_name: str
+    tool_name: str = Field(max_length=255)
     args: dict
     task_id: str | None = None
+
+    @field_validator("args")
+    @classmethod
+    def _args_size(cls, v):
+        if len(json.dumps(v, ensure_ascii=False, default=str)) > 200_000:
+            raise ValueError("args are too large (max 200000 characters)")
+        return v
 
 
 class ExecuteResponse(BaseModel):
@@ -112,21 +136,33 @@ class ExecutionPublic(BaseModel):
     created_at: datetime
 
 
+def _reject_nul(value, field: str):
+    if isinstance(value, list) and any(isinstance(v, str) and len(v) > 4096 for v in value):
+        raise ValueError(f"{field} entries must be at most 4096 characters")
+    """A NUL in an MCP command/arg can never execute (execve strings
+    are NUL-terminated); reject it at the boundary instead of
+    storing a server that only fails when discovered/run."""
+    values = value if isinstance(value, list) else [value]
+    if any(isinstance(v, str) and "\x00" in v for v in values):
+        raise ValueError(f"{field} cannot contain null bytes")
+    return value
+
+
 class McpServerCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str
     transport: str  # stdio | http
-    command: str | None = None
-    args: list[str] | None = None
-    url: str | None = None
-    secret_ref: str | None = None
+    command: str | None = Field(default=None, max_length=4096)
+    args: list[str] | None = Field(default=None, max_length=100)
+    url: str | None = Field(default=None, max_length=2000)
+    secret_ref: str | None = Field(default=None, max_length=255)
     employee_id: str | None = None
-    discovered_tools: str | None = None
-    health_status: str = "unknown"
+    discovered_tools: str | None = Field(default=None, max_length=100_000)
+    health_status: str = Field(default="unknown", max_length=32)
     last_checked_at: datetime | None = None
     has_secret: bool = False
-    secret_value: str | None = None
+    secret_value: str | None = Field(default=None, max_length=8192)
     employee_id: str | None = None
     enabled: bool = True
 
@@ -146,7 +182,12 @@ class McpServerCreate(BaseModel):
 
         if not _re.fullmatch(r"[^.\s][^.]{0,63}", (v or "").strip()):
             raise ValueError("MCP server name must be 1-64 chars and contain no dots")
-        return v.strip()
+        return clean_display_name(v, "Name")
+
+    @field_validator("command", "args")
+    @classmethod
+    def validate_command_no_nul(cls, v):
+        return _reject_nul(v, "Command")
 
 
 class McpServerUpdate(BaseModel):
@@ -169,12 +210,18 @@ class McpServerUpdate(BaseModel):
 
         if v is not None and not _re.fullmatch(r"[^.\s][^.]{0,63}", v.strip()):
             raise ValueError("MCP server name must be 1-64 chars and contain no dots")
-        return v.strip() if v is not None else v
-    command: str | None = None
-    args: list[str] | None = None
-    url: str | None = None
-    secret_ref: str | None = None
-    secret_value: str | None = None
+        return clean_display_name(v, "Name") if v is not None else v
+
+    @field_validator("command", "args")
+    @classmethod
+    def validate_command_no_nul(cls, v):
+        return _reject_nul(v, "Command") if v is not None else v
+
+    command: str | None = Field(default=None, max_length=4096)
+    args: list[str] | None = Field(default=None, max_length=100)
+    url: str | None = Field(default=None, max_length=2000)
+    secret_ref: str | None = Field(default=None, max_length=255)
+    secret_value: str | None = Field(default=None, max_length=8192)
     employee_id: str | None = None
     enabled: bool | None = None
 
@@ -202,7 +249,11 @@ class McpServerPublic(BaseModel):
 
 def _mcp_public(server):
     d = {c.name: getattr(server, c.name) for c in server.__table__.columns}
-    d["has_secret"] = bool(server.secret_ref)
+    # secret_ref survives export/import but the secret does not:
+    # report only a secret actually present in the local store.
+    from app.secret_store import retrieve_secret as _retrieve_secret
+
+    d["has_secret"] = bool(server.secret_ref) and _retrieve_secret(server.secret_ref) is not None
     d["secret_ref"] = None
     return McpServerPublic(**d)
 
@@ -419,6 +470,118 @@ async def discover_mcp_tools(
 # ============================================================
 
 
+async def _require_grant_tool_privilege(session, company_id: str, tool_name: str, user: User):
+    """Instance-admin-only tools stay that way for grant create AND edit."""
+    if tool_name == "code.execute" and not getattr(user, "is_admin", False):
+        raise ValidationError("code.execute grants require the instance admin")
+    if tool_name.startswith("mcp.") and not getattr(user, "is_admin", False):
+        # A grant for a stdio server is host code execution; a grant
+        # planted before the server exists would activate when the
+        # instance admin later creates a stdio server with that name.
+        _srv_name = tool_name.split(".", 2)[1]
+        _srv = (
+            await session.execute(
+                select(McpServer).where(
+                    McpServer.company_id == company_id, McpServer.name == _srv_name
+                )
+            )
+        ).scalars().first()
+        if _srv is None or _srv.transport == "stdio":
+            raise ValidationError("Grants for stdio MCP servers require the instance admin")
+
+
+def _normalize_grant_constraints(tool_name: str, constraints: dict | None) -> dict:
+    """Validate/normalize grant constraints exactly as at create time.
+
+    Shared by create and edit so an edited grant can never end up in
+    a shape creation would have rejected. Returns the dict to store
+    ({} means no constraints, stored as NULL by callers).
+    """
+    # Constraint shapes are enforced here so a malformed grant can
+    # never widen access at check time (e.g. domains as a bare string
+    # iterating into single characters).
+    _cons = constraints or {}
+    for _key in ("paths", "domains", "commands"):
+        if _key in _cons and (
+            not isinstance(_cons[_key], list)
+            or len(_cons[_key]) > 100
+            or not all(isinstance(_v, str) and _v and len(_v) <= 4096 for _v in _cons[_key])
+        ):
+            raise ValidationError(
+                f"Grant constraint '{_key}' must be a list of at most 100 non-empty strings"
+            )
+    # Filesystem/web access is the admin's explicit choice:
+    # "restricted" (default) limits the employee to the listed
+    # folders/domains; "full" is only ever stored when the admin
+    # asked for it by name, never implied by empty constraints.
+    _is_scoped_tool = tool_name.startswith(("filesystem.", "web."))
+    if "access" in _cons and not _is_scoped_tool:
+        raise ValidationError("Access mode applies only to filesystem and web tools")
+    if _is_scoped_tool:
+        _access = _cons.get("access", "restricted")
+        if _access not in ("restricted", "full"):
+            raise ValidationError("Grant access must be 'restricted' or 'full'")
+        if _access == "full":
+            # Store the choice alone so the grant list can never
+            # show stale folders/domains next to full access.
+            _cons = {"access": "full"}
+        elif tool_name.startswith("filesystem."):
+            if not _cons.get("paths"):
+                raise ValidationError(
+                    "Restricted filesystem grants need at least one allowed folder; "
+                    "choose full access explicitly for unrestricted access"
+                )
+            # A relative folder would silently resolve against the
+            # server's working directory -- never what the admin
+            # typed. Require absolute (or ~) paths up front.
+            from pathlib import Path as _P2
+
+            for _path in _cons["paths"]:
+                if "\x00" in _path:
+                    # Path.resolve() raises ValueError on an embedded
+                    # null byte; reject it as a clean 422, not a 500.
+                    raise ValidationError("Filesystem grant folder contains a null byte")
+                if not (_path.startswith("~") or _P2(_path).is_absolute()):
+                    raise ValidationError(
+                        f"Filesystem grant folder must be an absolute path: {_path!r}"
+                    )
+            _cons = {"access": "restricted", "paths": _cons["paths"]}
+        else:
+            if not _cons.get("domains"):
+                raise ValidationError(
+                    "Restricted web grants need at least one allowed domain; "
+                    "choose full access explicitly for unrestricted access"
+                )
+            # Admins paste URLs ("https://example.com/x",
+            # "*.example.com", "example.com:443"); stored raw those
+            # never match a hostname and the grant silently does
+            # nothing. Normalize to the bare domain, reject garbage.
+            import re as _re
+
+            _domains: list[str] = []
+            for _raw in _cons["domains"]:
+                _d = _raw.strip().lower()
+                _d = _re.sub(r"^[a-z][a-z0-9+.-]*://", "", _d)
+                _d = _d.split("/")[0].split("?")[0].split("#")[0]
+                _d = _d.rsplit("@", 1)[-1].split(":")[0]
+                _d = _d.removeprefix("*.").lstrip(".").rstrip(".")
+                if not _re.fullmatch(
+                    r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*", _d
+                ):
+                    raise ValidationError(f"Invalid grant domain: {_raw!r}")
+                if _d not in _domains:
+                    _domains.append(_d)
+            _cons = {"access": "restricted", "domains": _domains}
+    if tool_name.startswith("filesystem.") and _cons.get("access") != "full":
+        from pathlib import Path as _P
+
+        for _path in _cons.get("paths", []):
+            _resolved = _P(_path).expanduser().resolve()
+            if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows") or _resolved == _P(_resolved.anchor):
+                raise ValidationError("Filesystem grant path is too broad; choose a specific folder, or full access explicitly")
+    return _cons
+
+
 @router.post("/grants", response_model=GrantPublic, status_code=status.HTTP_201_CREATED)
 async def create_grant(
     grant_in: GrantCreate,
@@ -432,39 +595,10 @@ async def create_grant(
         employee = await get_employee_in_company(grant_in.employee_id, company_id)
         if not employee:
             raise NotFoundError("Employee not found")
-        if grant_in.tool_name == "code.execute" and not getattr(user, "is_admin", False):
-            raise ValidationError("code.execute grants require the instance admin")
-        # Constraint shapes are enforced here so a malformed grant can
-        # never widen access at check time (e.g. domains as a bare string
-        # iterating into single characters).
-        _cons = grant_in.constraints or {}
-        for _key in ("paths", "domains", "commands"):
-            if _key in _cons and (
-                not isinstance(_cons[_key], list)
-                or not all(isinstance(_v, str) and _v for _v in _cons[_key])
-            ):
-                raise ValidationError(f"Grant constraint '{_key}' must be a list of non-empty strings")
-        if grant_in.tool_name.startswith("mcp.") and not getattr(user, "is_admin", False):
-            # A grant for a stdio server is host code execution; a grant
-            # planted before the server exists would activate when the
-            # instance admin later creates a stdio server with that name.
-            _srv_name = grant_in.tool_name.split(".", 2)[1]
-            _srv = (
-                await session.execute(
-                    select(McpServer).where(
-                        McpServer.company_id == company_id, McpServer.name == _srv_name
-                    )
-                )
-            ).scalars().first()
-            if _srv is None or _srv.transport == "stdio":
-                raise ValidationError("Grants for stdio MCP servers require the instance admin")
-        if grant_in.tool_name.startswith("filesystem."):
-            from pathlib import Path as _P
-
-            for _path in (grant_in.constraints or {}).get("paths", []):
-                _resolved = _P(_path).expanduser().resolve()
-                if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows") or _resolved == _P(_resolved.anchor):
-                    raise ValidationError("Filesystem grant path is too broad; choose a specific folder")
+        await _require_grant_tool_privilege(session, company_id, grant_in.tool_name, user)
+        grant_in.constraints = _normalize_grant_constraints(
+            grant_in.tool_name, grant_in.constraints
+        ) or None
 
         # Check if grant already exists
         stmt = select(ToolGrant).where(
@@ -472,7 +606,7 @@ async def create_grant(
             ToolGrant.tool_name == grant_in.tool_name,
             ToolGrant.company_id == company_id,
         )
-        existing = (await session.execute(stmt)).scalar_one_or_none()
+        existing = (await session.execute(stmt)).scalars().first()
         if existing:
             raise ValidationError(f"Grant for tool '{grant_in.tool_name}' already exists for this employee")
 
@@ -484,7 +618,17 @@ async def create_grant(
             constraints=json.dumps(grant_in.constraints) if grant_in.constraints else None,
         )
         session.add(grant)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            # Concurrent duplicate creates race past the check above;
+            # the unique index turns the loser into a clean 422
+            # instead of a duplicate row (which used to 500 every
+            # later grant create/execute for that employee+tool).
+            await session.rollback()
+            raise ValidationError(
+                f"Grant for tool '{grant_in.tool_name}' already exists for this employee"
+            ) from None
         await session.refresh(grant)
 
     return GrantPublic.model_validate(grant)
@@ -514,6 +658,45 @@ async def list_grants(
         grants = result.scalars().all()
 
     return [GrantPublic.model_validate(g) for g in grants]
+
+
+@router.patch("/grants/{grant_id}", response_model=GrantPublic)
+async def update_grant(
+    grant_id: str,
+    grant_in: GrantUpdate,
+    company_id: str = Query(..., description="Company ID"),
+    user: User = Depends(get_current_user),
+):
+    """Edit a grant's access/constraints. Requires admin+.
+
+    Employee and tool stay fixed; the new constraints go through
+    exactly the create-time validation, so restricted still needs a
+    folder/domain and full is stored bare as {"access": "full"}.
+    """
+    async with db.async_session_factory() as session:
+        await require_company_role(session, company_id, user, CompanyRole.ADMIN)
+
+        stmt = select(ToolGrant).where(
+            ToolGrant.id == grant_id,
+            ToolGrant.company_id == company_id,
+        )
+        grant = (await session.execute(stmt)).scalar_one_or_none()
+        if not grant:
+            raise NotFoundError("Grant not found")
+        if grant_in.employee_id is not None and grant_in.employee_id != grant.employee_id:
+            raise ValidationError("A grant's employee cannot be changed; revoke and re-grant instead")
+        if grant_in.tool_name is not None and grant_in.tool_name != grant.tool_name:
+            raise ValidationError("A grant's tool cannot be changed; revoke and re-grant instead")
+        if "constraints" not in grant_in.model_fields_set:
+            raise ValidationError("Nothing to update: send the new constraints")
+        await _require_grant_tool_privilege(session, company_id, grant.tool_name, user)
+        _cons = _normalize_grant_constraints(grant.tool_name, grant_in.constraints)
+        grant.constraints = json.dumps(_cons) if _cons else None
+        session.add(grant)
+        await session.commit()
+        await session.refresh(grant)
+
+    return GrantPublic.model_validate(grant)
 
 
 @router.delete("/grants/{grant_id}")

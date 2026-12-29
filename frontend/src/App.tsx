@@ -31,7 +31,8 @@ import { CustomizePanel, InteractiveTour, ShortcutsHelp } from './components/UxC
 import { DailyReportPrompt } from './components/UxPanels'
 import { ADVANCED_ONLY_VIEWS, ESSENTIAL_NAV, applyOrder, useUiPrefs } from './shared/uxPrefs'
 import { requestNewTask } from './shared/newTask'
-import { startCompanySync, notificationActionLabel, notificationTitle, notificationView, stashNotificationFocus, type ActionableNotification } from './api/ux'
+import { COUNTS_REFRESH_EVENT } from './shared/countsRefresh'
+import { startCompanySync, SYNC_EVENT, notificationActionLabel, notificationTitle, notificationView, stashNotificationFocus, type ActionableNotification } from './api/ux'
 import { notifyAction } from './components/Toasts'
 import { ToastProvider } from './components/Toasts'
 import { NotificationsCenter } from './components/Round4'
@@ -50,6 +51,7 @@ import { GettingStartedWizard } from './components/GettingStartedWizard'
 import { shouldAutoOpenWizardForAccount } from './components/gettingStartedState'
 import { pickInitialCompany, readSelectedCompany, writeSelectedCompany } from './shared/selectedCompany'
 import { useViewportProfile } from './shared/viewport'
+import { trapTabInModal } from './shared/focusTrap'
 import { getDirection, getLocale, t } from './i18n'
 
 type View = 'login' | 'dashboard' | 'companies' | 'providers' | 'employees' | 'tasks' | 'approvals' | 'budgets' | 'tools' | 'memory' | 'office' | 'office2d' | 'office3d' | 'team' | 'departments' | 'boards' | 'chat' | 'skills' | 'adminboard' | 'pair' | 'features7' | 'projects' | 'updates' | 'settings'
@@ -296,6 +298,7 @@ function App() {
   const [user, setUser] = useState<UserPublic | null>(null)
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [authUnreachable, setAuthUnreachable] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [healthStatus, setHealthStatus] = useState<'connected' | 'disconnected' | 'checking'>('checking')
   const [, setLastHealthCheck] = useState<Date | null>(null)
@@ -336,6 +339,14 @@ function App() {
     checkAuth()
   }, [])
 
+  // Modal focus trap: Tab must cycle inside an open aria-modal
+  // dialog instead of escaping into the page behind it.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => { trapTabInModal(e) }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
   // Appbar slides up out of the way while scrolling down and slides
   // back down on scroll up (desktop, tablet and phone alike). It
   // always shows near the top and while focus is inside it, so
@@ -368,17 +379,43 @@ function App() {
   useEffect(() => {
     if (view === 'login') return
     if (history.state?.nexusView !== view) {
-      history.pushState({ nexusView: view }, '', `#${view}`)
+      // A manual hash edit already created a history entry for this
+      // exact hash; pushing another one makes Back land on the same
+      // section twice. Stamp the existing entry instead.
+      if (location.hash === `#${view}`) {
+        history.replaceState({ nexusView: view }, '', `#${view}`)
+      } else {
+        history.pushState({ nexusView: view }, '', `#${view}`)
+      }
     }
   }, [view])
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
-      const v = e.state?.nexusView as View | undefined
-      if (v && v !== 'login') setView(v)
+      const v = (e.state?.nexusView as View | undefined)
+        // Entries created by a manual hash edit carry no state; the
+        // hash itself names the section.
+        ?? (location.hash.replace('#', '') as View)
+      const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
+      // Sweep 2026-12-29 09:54: Back/Forward (and a hash edit after a
+      // failed sign-in) could land a signed-out visitor in the app
+      // shell with "Not authenticated" sections. No session, no shell.
+      if (user && item && v !== 'login' && (!item.requiresCompany || selectedCompany)) setView(v)
+    }
+    // Manual hash edit / pasted #section link in the same tab: pushState
+    // above does not fire hashchange, so this only catches real edits.
+    const onHash = () => {
+      if (view === 'login' || !user) return
+      const v = location.hash.replace('#', '') as View
+      const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
+      if (item && (!item.requiresCompany || selectedCompany)) setView(v)
     }
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [])
+    window.addEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      window.removeEventListener('hashchange', onHash)
+    }
+  }, [view, selectedCompany, user])
 
   // Health check polling every 15 seconds
   useEffect(() => {
@@ -485,6 +522,11 @@ function App() {
     if (!user) return
     const cid = selectedCompany || readSelectedCompany(user.id)
     let alive = true
+    // Sweep 2026-12-29 10:54: badges only refetched on view/company
+    // change, so creating/deleting an employee left the sidebar
+    // count stale on the same page. Refetch on sync events and on
+    // a slow interval (same pattern as PresenceStrip).
+    const load = () => {
     listCompanies().then(cs => {
       if (!alive) return
       const active = cs.filter(c => c.status !== 'archived')
@@ -501,19 +543,45 @@ function App() {
         setSelectedCompany(picked)
       }
     }).catch(() => { /* keep previous name/counts on refetch error */ })
-    if (cid) {
-      Promise.allSettled([listProjects(undefined, cid), listTasks(cid), listEmployees(cid)])
+    if (!cid) {
+      // No company selected (e.g. the selected one was just deleted):
+      // company-scoped badges must not keep the dead company's counts.
+      setNavCounts(prev => ({ ...prev, tasks: 0, employees: 0 }))
+    }
+    {
+      // Projects are not company-scoped in the sidebar: unlinked
+      // projects (no company) still count, so fetch them unfiltered
+      // (sweep 2026-12-28: badge read 0 with an active unlinked one).
+      const jobs: Promise<unknown>[] = [listProjects()]
+      if (cid) jobs.push(listTasks(cid), listEmployees(cid))
+      Promise.allSettled(jobs)
         .then(([pr, tk, em]) => {
           if (!alive) return
           setNavCounts(prev => ({
             ...prev,
-            ...(pr.status === 'fulfilled' && Array.isArray(pr.value) ? { projects: pr.value.filter(x => x.status === 'active' || x.status === 'unfinished').length } : {}),
-            ...(tk.status === 'fulfilled' && Array.isArray(tk.value) ? { tasks: tk.value.filter(x => ['queued', 'running'].includes(x.status)).length } : {}),
-            ...(em.status === 'fulfilled' && Array.isArray(em.value) ? { employees: em.value.filter(x => x.status === 'active').length } : {}),
+            ...(pr.status === 'fulfilled' && Array.isArray(pr.value) ? { projects: (pr.value as { status: string }[]).filter(x => x.status === 'active' || x.status === 'unfinished').length } : {}),
+            ...(tk?.status === 'fulfilled' && Array.isArray(tk.value) ? { tasks: (tk.value as { status: string }[]).filter(x => ['queued', 'running'].includes(x.status)).length } : {}),
+            ...(em?.status === 'fulfilled' && Array.isArray(em.value) ? { employees: (em.value as { status: string }[]).filter(x => x.status === 'active').length } : {}),
           }))
         })
     }
-    return () => { alive = false }
+    }
+    load()
+    let debounce: ReturnType<typeof setTimeout> | null = null
+    const onSync = () => {
+      if (debounce) clearTimeout(debounce)
+      debounce = setTimeout(load, 800)
+    }
+    window.addEventListener(SYNC_EVENT, onSync)
+    window.addEventListener(COUNTS_REFRESH_EVENT, onSync)
+    const interval = setInterval(load, 15000)
+    return () => {
+      alive = false
+      window.removeEventListener(SYNC_EVENT, onSync)
+      window.removeEventListener(COUNTS_REFRESH_EVENT, onSync)
+      clearInterval(interval)
+      if (debounce) clearTimeout(debounce)
+    }
   }, [user, selectedCompany, view])
 
   useEffect(() => {
@@ -583,6 +651,7 @@ function App() {
       // GET /companies round trip gating the first paint. A plain
       // reload goes through /auth/me, which carries the same fields.
       const userData = authData?.user ?? await getCurrentUser()
+      setAuthUnreachable(false)
       setUser(userData)
       const stored = readSelectedCompany(userData.id)
       const defaultId = userData.default_company_id ?? authData?.default_company_id ?? null
@@ -649,8 +718,22 @@ function App() {
         setWizardOpen(true)
       }
     } catch (err) {
-      clearTokens()
-      setView('login')
+      // A rejected session (401/403) ends the login; a network or
+      // server failure must not: reloading while offline used to
+      // clear a remembered session permanently. Keep the tokens and
+      // offer a retry instead of the login form.
+      const status = (err as { status?: number } | null)?.status
+      if (status !== undefined && [400, 401, 403].includes(status)) {
+        clearTokens()
+        setAuthUnreachable(false)
+        setView('login')
+      } else if (getAccessToken() || getRefreshToken()) {
+        setAuthUnreachable(true)
+        setView('login')
+      } else {
+        setAuthUnreachable(false)
+        setView('login')
+      }
     } finally {
       setLoading(false)
     }
@@ -709,7 +792,25 @@ function App() {
     )
   }
 
-  if (view === 'login') {
+  if (view === 'login' && authUnreachable) {
+    return (
+      <div lang={getLocale()} dir={getDirection()} style={{ minHeight: '100vh', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'var(--spacing-xl) var(--spacing-md)', boxSizing: 'border-box' }}>
+          <div className="card" style={{ width: 'min(480px, 100%)', padding: 'var(--spacing-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
+            <p style={{ margin: 0 }}>{t("تعذر الاتصال بالخادم. تأكد أنه يعمل ثم أعد المحاولة.")}</p>
+            <button
+              className="btn btn-primary"
+              onClick={() => { setLoading(true); void checkAuth() }}
+            >
+              {t("إعادة المحاولة")}
+            </button>
+          </div>
+      </div>
+    )
+  }
+
+  // Signed out always means the login page, whatever the hash or
+  // history entry says (sweep 2026-12-29 09:54).
+  if (view === 'login' || !user) {
     return (
       <LoginPage onLogin={checkAuth} />
     )
@@ -889,7 +990,7 @@ function App() {
             <kbd className="kbd">⌘K</kbd>
           </button>
           <ThemeToggle />
-          <NotificationsCenter companyId={currentCompanyId} onNavigate={(v) => setView(v as View)} />
+          <NotificationsCenter companyId={currentCompanyId} view={view} onNavigate={(v) => setView(v as View)} />
           <span className="user-avatar topbar-avatar" title={user?.email || userName} aria-hidden="true">{userInitials}</span>
         </div>
       </div>
@@ -931,7 +1032,7 @@ function App() {
         )}
         {view === 'companies' && (
           <div className="section">
-            <CompaniesSection onSelect={handleCompanySelect} userId={user?.id} selectedCompanyId={currentCompanyId} onSelectedRemoved={handleSelectedRemoved} />
+            <CompaniesSection onSelect={handleCompanySelect} userId={user?.id} selectedCompanyId={currentCompanyId} onSelectedRemoved={handleSelectedRemoved} onRenamed={(id, name) => { if (id === currentCompanyId) setCompanyName(name) }} />
           </div>
         )}
 

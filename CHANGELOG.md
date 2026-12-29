@@ -3,6 +3,400 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.3] - 2026-12-28
+
+Real-use sweep fixes: same-tab navigation, unclipped modals,
+keyboard dismissal, and board move buttons that no longer error.
+README screenshots refreshed with clean English-default captures.
+
+### Added
+- Filesystem and web tool permissions are now the admin's explicit
+  choice per employee: restricted (the default) to the folders or
+  domains the admin lists, or full permission when the admin selects
+  it. The grant form shows both options in plain language instead of
+  raw JSON, restricted grants must list at least one folder/domain,
+  and empty constraints never silently mean full access. Credential
+  files, sensitive directories, the app database, and
+  private-network addresses stay blocked even with full permission.
+- Existing tool grants can now be edited in place (Edit button on
+  each grant, same restricted/full access form prefilled, saved via
+  `PATCH /tools/grants/{id}` with the same validation and admin
+  checks as creating a grant) instead of revoke-and-re-grant to
+  change a folder, domain, or access level. The employee and tool
+  of a grant stay fixed.
+
+### Fixed
+- Sidebar badge counts (companies/projects/tasks/employees) now
+  refresh immediately after a create/delete in the same page, on
+  sync events, and on a slow interval; creating an employee left
+  the Employees badge stale until navigation (real-use sweep
+  2026-12-29 10:54, frontend).
+- A failed employee delete's error banner no longer survives a
+  later successful delete on the same page (real-use sweep
+  2026-12-29 10:54, frontend).
+- Known backend errors (duplicate company name, employee with
+  history cannot be deleted, private provider URL needs the
+  instance admin, over-long text) now show in the UI language
+  instead of raw English/pydantic text, and the company name and
+  description fields cap input at the API limits (255/5,000)
+  (real-use sweep 2026-12-29 10:54, frontend).
+- The tool-grant/MCP modal form labels no longer sit tight
+  against the field above; modal form groups keep their spacing
+  inside the tools section (real-use sweep 2026-12-29 10:54,
+  frontend).
+- Editing the URL hash (or Back/Forward) after a failed sign-in no
+  longer lands a signed-out visitor in the app shell with
+  "Not authenticated" sections: signed out always shows the login
+  page, whatever the hash or history entry says (real-use sweep
+  2026-12-29 09:54, frontend).
+- Board column count badges (and HR/proposal status badges) now use
+  light text on their dark backgrounds; the inherited ink made the
+  numbers unreadable (real-use sweep 2026-12-29 09:54, frontend).
+- Printing a page no longer prints the whole app chrome (sidebar,
+  search, presence strip, buttons, toasts): a print stylesheet
+  prints only the page content, full width on white (real-use
+  sweep 2026-12-29 09:54, frontend).
+- Visual memory rejects a non-image file when it is picked, with a
+  message in the UI language, instead of showing a broken preview
+  and failing only at save with a raw backend message (real-use
+  sweep 2026-12-29 09:54, frontend).
+- Unbounded create fields now carry the same caps as the rest of
+  the API: a company description is at most 5,000 characters on
+  create too (a 200,000-character description was stored, then
+  rejected by the update endpoint), provider name/base URL/secret
+  are capped at 255/2,000/8,192 characters (10,000/10,000/100,000
+  were accepted), and a task's estimated cost is bounded at
+  $1,000,000,000 like every budget and cap field (1e308 was
+  accepted) (real-use sweep 2026-12-29 09:54).
+- More unbounded fields capped the same way (real-use sweep
+  2026-12-29 10:54): MCP server command/args/url/secret (a
+  200,000-character command and 5,000 args were stored), schedule
+  task templates (a 200,000-character template prompt was stored and
+  would become a task bypassing the prompt cap), simulation options,
+  push-subscription keys, tool-grant constraint lists (5,000 folders
+  stored), agent-action payloads and decision notes, office-layout
+  item names/colors and the layout string itself, tool-execute
+  arguments, and the memory search query (the
+  GET form accepted 8,000 characters; POST already capped it at 500).
+- Concurrent identical deletes are exactly-once: deleting the same
+  provider, department, project, memory, or schedule from eight
+  simultaneous requests returned eight successes; now one succeeds
+  and the rest get "not found", like a sequential second delete
+  (real-use sweep 2026-12-29 10:54).
+- Reloading while the server is briefly unreachable (offline, 429,
+  5xx) no longer destroys a remembered login: only an actual
+  session rejection (400/401/403) clears tokens now, and the app
+  shows a "could not reach the server" retry card that recovers the
+  same session instead of the login form (real-use sweep
+  2026-12-29 08:54).
+- Keyboard focus now stays inside open modal dialogs: Tab and
+  Shift+Tab cycle within the topmost `aria-modal` dialog instead of
+  escaping into the page behind it (real-use sweep 2026-12-29
+  08:54).
+- The tool-grant form no longer shows a raw "Constraints (JSON)"
+  field before a tool is chosen; it appears only for tools that
+  actually use it, while filesystem/web tools keep the plain
+  restricted/full choice (real-use sweep 2026-12-29 08:54).
+- Long unbreakable employee/department names no longer widen whole
+  pages on phones: dashboard, tasks, departments and Meetings &
+  growth overflowed a 390px viewport (up to 1170px wide) because the
+  single-column section grid sized to the widest child's min-content
+  and activity/assignee/org-chart/meeting-participant text had no
+  wrap rule. Sections now pin to the container and long names wrap
+  in place (real-use sweep 2026-12-29 07:54).
+- The office side panel now uses singular count wording for one
+  furniture piece / one desk ("1 furniture piece in the room",
+  "1 desk") instead of the plural forms (real-use sweep
+  2026-12-29 06:54).
+- Employee model ids are now validated like other names: at most 255
+  characters and no control/bidi-override characters (a 10,000-char
+  or NUL-containing model id was previously accepted and stored).
+  Action-permission maps are capped at 32 entries and duplicate
+  memory scopes are de-duplicated (real-use sweep 2026-12-29 06:54).
+- The restricted tool-grant badge now joins its folders/domains with
+  the current language's comma; it previously used a hardcoded Arabic
+  comma, so the English UI showed "Restricted: /tmp، /tmp/other"
+  (real-use sweep 2026-12-29 04:54).
+- The dashboard no longer overflows horizontally on very narrow
+  screens (320px): the overview grid's single column now shrinks
+  below its panels' min-content instead of widening the page by 3px
+  (real-use sweep 2026-12-29 01:54).
+- Archiving or renaming a company at the same moment another
+  request permanently deletes it now returns a clean "no longer
+  exists" 404 instead of a 500 (real-use sweep 2026-12-29 02:54).
+- Sandboxed `code.execute` code can no longer open credential
+  files (`.env`, SSH keys, …), the app's secret/data directories,
+  or the application database — the same always-blocked policy
+  the filesystem tools enforce — and cannot start child processes
+  to escape that check. (Still process isolation, not a
+  container; granting `code.execute` remains instance-admin-only.)
+- Sandboxed `code.execute` code can no longer reach the internal
+  network or load native code: it previously fetched the app's own
+  loopback API over a raw socket (which `web.fetch` blocks even
+  with full permission) and read credential files through
+  `ctypes` libc calls, past the file check above. Connections to
+  loopback/private/link-local addresses, Unix sockets,
+  non-loopback binds, and `ctypes` library/symbol loading are now
+  refused; public network and ordinary Python (including local
+  loopback test servers) keep working (real-use sweep
+  2026-12-29 08:54).
+- Provider base URLs and MCP server URLs containing control
+  characters (null byte, tab, newline) are now rejected instead of
+  being stored; URL parsers silently strip some of those
+  characters, so the stored URL could be read as a different
+  address downstream. An MCP stdio command/argument containing a
+  null byte is likewise rejected instead of stored un-runnable.
+- The employee form's provider dropdown now lists only providers
+  that can actually be saved in the selected company (owned by the
+  company owner, via `GET /providers?company_id=…`, admin+ only).
+  In a company owned by someone else it previously offered the
+  caller's own providers, which then failed save with 403, while
+  the company owner's usable providers never appeared.
+- The Skills section form labels (new skill, import, and the
+  per-employee MCP link form) are now associated with their fields
+  (`htmlFor`/`id`), so screen readers announce them and clicking a
+  label focuses its field; previously they were unassociated
+  siblings (real-use sweep 2026-12-29 00:54).
+- Label/value pairs that rendered stuck together ("Created:Dec 28",
+  "Role:…", "Status:…", grant/MCP limits, command, args and URL)
+  now have a space after the colon.
+- Moving a board card at the same moment another request deletes it
+  (or any update racing a delete of the same row) now returns a
+  clean "no longer exists" 404 instead of a 500.
+- A filesystem tool-grant folder containing an embedded null byte is
+  now rejected with a clear validation error on create and edit,
+  instead of returning a 500.
+- The update-vs-delete race fix above now also covers the variant
+  where the delete lands after the update commits but before the
+  response is built (post-commit refresh of a deleted row), which
+  still returned a 500 for board cards and any other resource.
+- The tool-grant revoke button now says "Revoke grant" instead of
+  "Cancel" (the same word as the grant form's close button), so it
+  is clear the button deletes the grant after confirmation.
+- A Web Push subscribe endpoint with embedded credentials
+  (`https://user:pass@host/…`) is now rejected instead of being
+  stored and echoed back in API responses.
+- The Tools dialogs (grant tool, add MCP server, discovered MCP
+  tools) now close with the Escape key, like the other sections'
+  dialogs, instead of staying open.
+- The English department-delete confirmation reads as a proper
+  sentence ("Are you sure you want to delete the department …?
+  This action cannot be undone.").
+- Deleting an employee whose only links were configuration (a tool
+  grant, a skill assignment, a board-card assignment, or being
+  someone's manager) no longer fails with a misleading "has tasks,
+  chats or other history" conflict; those references are cleared
+  with the deletion, while real history still blocks it.
+- Editing the URL hash in the same tab now switches to that section
+  (previously only a reload or sidebar click changed sections).
+- Removed `will-change: transform` from the page-transition wrapper:
+  it permanently made the wrapper a containing block, so
+  `position: fixed` modal overlays inside sections were clipped to
+  the section box instead of covering the viewport.
+- The task plan-preview dialog now closes with the Escape key, like
+  the other modals.
+- Board move buttons now appear only on manual cards; task-generated
+  cards no longer offer moves that returned a 404.
+- Sidebar company name updates immediately after a rename, without a
+  reload.
+- The notifications panel closes when navigating to another section.
+- Meeting participant checkbox labels render inline again instead of
+  stacking.
+- Wizard completion toasts now name what was created (company /
+  provider) instead of a generic "Implemented".
+- Skills-store search no longer hangs on "Scanning GitHub…": it times
+  out after 60s with a localized error and a Retry button.
+- Provider/MCP `has_secret` is now true only when the secret is
+  actually retrievable, so an imported provider (secrets are never
+  exported) correctly reports no secret.
+- Approving a task no longer blocks the request while the resumed
+  task runs; it resumes in the background and returns immediately.
+- Approvals keyboard hints (A/R) are no longer clipped by the global
+  `.kbd` margin rule.
+- Approval cards now show the related task title.
+- Admin-board approval approve/reject actions work end to end.
+- Skills-store search survives GitHub rate limits: cached results are
+  served stale instead of erroring, and a cold rate limit returns a
+  friendly error.
+- Concurrent office-layout saves are now atomic: exactly one save wins
+  per layout version and the rest get a clean conflict instead of
+  silently overwriting each other; simultaneous desk assignments no
+  longer lose employees.
+- The presence strip refreshes after employees are created in the same
+  session instead of staying on "No employees yet" until reload.
+- Validation messages say what is actually wrong: a negative budget
+  and an invalid registration email no longer claim required fields
+  are missing.
+- The admin-board approve button reads "Approve" in English (was
+  "Adopt"), and modal headers/footers can no longer squeeze or clip
+  the modal body.
+- Concurrent approve/reject decisions now have exactly one winner:
+  approval, proposal, and hiring decisions claim the pending row
+  atomically, so a rejected task can no longer run anyway and an
+  approved action can no longer execute twice.
+
+- Duplicate names are blocked with a clear message instead of silently
+  creating indistinguishable twins: companies, departments, employees
+  and providers (create and rename).
+- Specific backend error details (e.g. "Invalid invite code") are
+  shown instead of a vague fallback; only generic "Failed to …"
+  strings are hidden.
+- Back after a manual hash edit lands on the previous section (no
+  duplicate history entry), sidebar badges clear when the selected
+  company is deleted, and a dismissed daily-report prompt cannot
+  resurrect from an in-flight fetch.
+
+- Chat no longer overflows phone screens when a thread preview is a
+  long unbreakable string.
+- Concurrent meeting runs now have exactly one winner: the run is
+  claimed atomically, so a double-click or second tab can no longer
+  call every participant's provider twice and overwrite the
+  transcript. Intervening or approving actions mid-run conflicts
+  cleanly instead of racing the run.
+- Company, department, employee and provider names reject control
+  and bidirectional-override characters (which rendered spoofed in
+  lists and exports); Arabic and emoji names remain valid.
+- A completed task's result (and error) text now wraps inside its
+  card; previously the unwrapped `<pre>` widened the whole Tasks page
+  past every viewport once a real result existed.
+- Labels scrolled to the edge of the tall employee modal are no
+  longer half-clipped under its sticky header/footer
+  (scroll-padding on the modal body).
+- The control/bidi-character name guard now covers every entry
+  point, not just companies/departments/employees/providers: the
+  retail-COD template could create a company with a spoofed name,
+  hiring approval turned a bidi proposed name into an employee, and
+  project/MCP/schedule/skill names plus task, meeting, memory,
+  hiring, simulation, board-card and directive titles accepted
+  control characters. Internal creation paths (approved actions,
+  skill imports) get the same guard; Arabic and emoji stay valid.
+- The Getting Started wizard now asks for the model ID next to the
+  provider and attaches it to the CEO it creates; previously the CEO
+  had a provider but no model, so chat and tasks answered "no
+  provider is connected" until the employee was edited by hand.
+- The add-card dialog no longer reuses one element id for its heading
+  and title input (the label pointed at the heading), and the English
+  placeholder reads "Card title" instead of "Card address".
+- A negative-budget validation error no longer offers a Retry button
+  that only reloads the page data.
+- The dashboard subtitle uses singular/plural correctly ("1 AI
+  employee across 0 departments", not "1 AI employees").
+- Refresh-token rotation is now claimed atomically: concurrent
+  refreshes with the same token previously all succeeded, each
+  minting a fresh session and defeating reuse/theft detection.
+  Exactly one wins now; a loser within a short grace window gets a
+  plain 401 without killing the winner's session, and reuse after
+  the grace window still revokes every session.
+- Provider URLs for non-admins now reject public hostnames that
+  resolve to loopback/LAN addresses (e.g. 127.0.0.1.nip.io), at
+  create, edit and probe time; previously only literal IPs were
+  checked, so the server could be pointed at a local service with
+  the stored API key. The instance admin keeps local providers.
+- Employee drawer memory scopes and the senior rank no longer show
+  Arabic in the English UI ("الشركة, Employee, المهمة"): their labels
+  were missing from every locale catalog. The i18n audit now checks
+  backend-label mappings too.
+- A toast naming something with a long unbreakable name (e.g. a
+  company) no longer spills its text outside the toast box.
+- Provider and memory validation errors no longer offer a Retry
+  button that only reloads the list and leaves the invalid form
+  untouched (same fix the budget form got).
+
+- Schedule "Run now" is claimed atomically with a short dedupe
+  window: concurrent calls (double-click, retry storm) previously
+  created one draft task each; now exactly one wins and the rest
+  get a clean conflict, while a deliberate repeat after the window
+  still works.
+- Pairing-token redemption is rate-limited per source IP after
+  repeated wrong codes; it previously accepted unlimited guesses
+  against an endpoint that issues auth tokens.
+- Budget and per-task cap fields reject absurd values (over
+  1,000,000,000 USD) instead of accepting e.g. 1e15.
+- Backup/export zips no longer contain SQLite `-wal`/`-shm`
+  sidecar files next to the database snapshot (they were recreated
+  in the staging area when the snapshot was read back for the
+  manifest, and a stale `-wal` could resurrect rows on restore).
+- A temporary instance launched from a source checkout with its
+  database elsewhere no longer overwrites the checkout's
+  `data/nexus-data.json` snapshot with throwaway data.
+- Task, chat and meeting provider calls re-check the provider URL
+  at call time for non-admin owners: a legacy provider row (or DNS
+  that changed since creation) pointing at a loopback/LAN address
+  is no longer called with the stored API key. The instance admin
+  keeps local providers.
+- Clearing the provider in the employee form now clears its model
+  too: previously the hidden model field still submitted, creating
+  an orphan model the drawer showed as connected while plan preview
+  said "Model: Unknown" and the task could not run. The drawer also
+  no longer shows a model for employees with no provider.
+- Explore models now updates the provider card's status: a
+  successful probe marks it Active (persisted), a failed one Error,
+  instead of the card saying "Not tested yet" directly above the
+  model list it just fetched.
+- When every company is archived, the Companies page now says there
+  are no active companies and points at the Show archived button,
+  instead of claiming there are no companies at all.
+- Concurrent meeting "approve actions" calls now create exactly one
+  set of tasks: the approval is claimed atomically, so a
+  double-click or second tab no longer duplicates every action
+  item as a task; losers return the winner's task ids.
+- Names made only of invisible characters (zero-width space,
+  word joiner, BOM…) are rejected instead of creating blank,
+  indistinguishable rows; Arabic and emoji names stay valid.
+- Provider responses are size-capped: a broken or hostile endpoint
+  returning megabytes of completion text no longer has it stored
+  verbatim as a task result or chat message and re-served on
+  every list call.
+- An invalid onboarding status is rejected consistently, including
+  for accounts that already finished Getting Started.
+- The Updates page no longer claims "You are on the latest version"
+  when the update check itself failed (offline, GitHub rate-limited,
+  or disabled): it now says the check could not be done. Non-admin
+  accounts, for whom the check is unavailable, see the same honest
+  wording instead of "Current version: …" forever.
+- The office employee-detail panel's icon-only close button now has
+  an accessible name, and the MCP server form's arguments field is
+  labeled "Arguments" in English (was "Transactions").
+- Double-clicking Add in the board add-card dialog no longer creates
+  two identical cards: the button disables while the request is in
+  flight (the dialog stays open until it lands).
+- Presence-strip avatar initials are no longer squeezed/clipped by
+  the avatar-stack overlap.
+- Full filesystem tool permission no longer reads credential files
+  the blocklist missed (`credentials.json`, `.npmrc`, `.netrc`,
+  `.pypirc`, `.git-credentials`, `app-secret.txt`, `passwords.json`);
+  `~/.kube` and `~/.docker` joined the sensitive directories.
+  Innocent lookalikes (`secretary-notes.txt`) stay readable.
+- Concurrent duplicate tool-grant creates no longer insert twin
+  rows and 500 every later create/execute for that employee+tool:
+  a unique index (created at startup on old databases too, alembic
+  20261228_0018) makes the race loser a clean 422, and pre-existing
+  duplicates are tolerated (earliest grant wins) instead of
+  crashing tool execution.
+- Restricted web grant domains pasted as URLs
+  (`https://example.com/x`, `*.example.com`, `example.com:443`) are
+  normalized to the bare domain instead of being stored raw and
+  silently never matching; garbage domains are rejected.
+- Restricted filesystem grant folders must be absolute paths; a
+  relative folder no longer silently resolves against the server's
+  working directory.
+
+- The sidebar Projects badge now counts unlinked projects too: it
+  previously fetched only the selected company's projects, so an
+  active project with no company showed a badge of 0.
+- The Updates page no longer says "You are on the latest version"
+  when the installed build is actually newer than the latest
+  published release; it now says so plainly.
+- Meeting cards get a wide column, so minutes and action items are
+  no longer squeezed into the shared 280px card grid.
+- Tall create/edit modals (employee form) fade at the bottom edge
+  of their scroll area instead of hard-clipping the next field's
+  label in half at the initial scroll position.
+
+- Tool-grant cards no longer overflow a phone screen: a long
+  restricted folders/domains badge wraps instead of forcing the
+  whole Tools page 512px wide on a 390px phone.
+
 ## [0.11.2] - 2026-12-28
 
 Hourly sweep fix: the instance (global) admin can no longer be

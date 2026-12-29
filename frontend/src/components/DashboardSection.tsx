@@ -166,8 +166,17 @@ export function DashboardSection({ companyId, onNavigate, userId }: { companyId:
         <div>
           <h2>{t("نظرة عامة")}</h2>
           <p className="overview-subtitle">
-            {t("{0} موظف ذكاء اصطناعي عبر {1} قسم. كل سجل وتشغيل وملف يبقى على هذا الجهاز.",
-              { 0: stats.employees.length, 1: stats.departments })}
+            {stats.employees.length === 1 && stats.departments === 1
+              ? t("{0} موظف ذكاء اصطناعي واحد عبر {1} قسم واحد. كل سجل وتشغيل وملف يبقى على هذا الجهاز.",
+                  { 0: stats.employees.length, 1: stats.departments })
+              : stats.employees.length === 1
+                ? t("{0} موظف ذكاء اصطناعي واحد عبر {1} قسم. كل سجل وتشغيل وملف يبقى على هذا الجهاز.",
+                    { 0: stats.employees.length, 1: stats.departments })
+                : stats.departments === 1
+                  ? t("{0} موظف ذكاء اصطناعي عبر {1} قسم واحد. كل سجل وتشغيل وملف يبقى على هذا الجهاز.",
+                      { 0: stats.employees.length, 1: stats.departments })
+                  : t("{0} موظف ذكاء اصطناعي عبر {1} قسم. كل سجل وتشغيل وملف يبقى على هذا الجهاز.",
+                      { 0: stats.employees.length, 1: stats.departments })}
           </p>
         </div>
         <div className="header-actions">

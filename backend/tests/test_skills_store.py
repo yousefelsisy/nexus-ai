@@ -173,7 +173,7 @@ def test_store_rate_limit_without_cache_is_friendly_error(client):
     cid = _company(client, headers)
     FakeGitHub.rate_limited = True
     r = client.get(f"/companies/{cid}/marketplace/skills-store", headers=headers)
-    assert r.status_code == 422 and "rate limit" in r.text
+    assert r.status_code == 429 and "rate limit" in r.text
 
 
 def test_store_requires_membership(client):

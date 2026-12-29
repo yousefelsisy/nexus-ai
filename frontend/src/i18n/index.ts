@@ -102,6 +102,7 @@ const BACKEND_STRINGS: Record<string, string> = {
   'Manual approval required': 'موافقة يدوية مطلوبة',
   'Task rejected by approver': 'رفضها المعتمِد',
   'untested': 'لم يُختبر بعد',
+  'error': 'خطأ',
   'healthy': 'سليم',
   'unhealthy': 'غير سليم',
   'Read the contents of a file from the filesystem': 'قراءة محتوى ملف من نظام الملفات',

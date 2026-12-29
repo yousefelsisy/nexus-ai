@@ -1,7 +1,7 @@
 """Admin board: everything needing the app user's reply/decision, one inbox."""
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app import db
@@ -21,10 +21,10 @@ router = APIRouter(prefix="/admin-board", tags=["admin-board"])
 
 class ActionIn(BaseModel):
     company_id: str
-    kind: str
+    kind: str = Field(max_length=32)
     item_id: str
-    decision: str
-    note: str | None = None
+    decision: str = Field(max_length=32)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 @router.get("")
@@ -149,7 +149,9 @@ async def admin_board(company_id: str | None = Query(None), user: User = Depends
 
 
 @router.post("/action")
-async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
+async def admin_action(
+    body: ActionIn, background_tasks: BackgroundTasks, user: User = Depends(get_current_user)
+):
     # An unknown decision must never silently become a rejection.
     _valid = {
         "approval": {"approve", "reject"},
@@ -164,19 +166,37 @@ async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
     if body.kind == "approval":
         from app.approvals.router import ApprovalAction, approve_request, reject_request
 
-        fn = approve_request if body.decision == "approve" else reject_request
-        await fn(body.item_id, ApprovalAction(reason=body.note, reviewer_note=body.note), body.company_id, user)
+        action = ApprovalAction(reason=body.note, reviewer_note=body.note)
+        if body.decision == "approve":
+            # approve_request gained a BackgroundTasks parameter (the
+            # non-blocking resume); pass ours through so the resumed
+            # task still runs after this response, and use kwargs so a
+            # future signature change cannot silently shift arguments.
+            await approve_request(
+                body.item_id,
+                action,
+                background_tasks,
+                company_id=body.company_id,
+                user=user,
+            )
+        else:
+            await reject_request(
+                body.item_id, action, company_id=body.company_id, user=user
+            )
     elif body.kind == "proposal":
         from app.actions.router import ProposalDecision, decide_proposal
 
         await decide_proposal(
-            body.item_id, ProposalDecision(decision=body.decision, note=body.note), body.company_id, user
+            body.item_id,
+            ProposalDecision(decision=body.decision, note=body.note),
+            company_id=body.company_id,
+            user=user,
         )
     elif body.kind == "hiring":
         from app.hiring.router import approve_hiring_request, reject_hiring_request
 
         fn = approve_hiring_request if body.decision == "approve" else reject_hiring_request
-        await fn(body.item_id, body.company_id, user)
+        await fn(body.item_id, company_id=body.company_id, user=user)
     elif body.kind == "task_blocked":
         # reply = append note to prompt and requeue
         async with db.async_session_factory() as session:
@@ -193,7 +213,7 @@ async def admin_action(body: ActionIn, user: User = Depends(get_current_user)):
             await session.commit()
         from app.tasks.router import run_task
 
-        await run_task(body.item_id, body.company_id, user)
+        await run_task(body.item_id, company_id=body.company_id, user=user)
     else:
         raise ValidationError(f"Unknown kind {body.kind}")
     return {"ok": True}

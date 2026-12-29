@@ -174,6 +174,24 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
     }
   }
 
+  // Chat is text-only: pasting/dropping a file used to do nothing at
+  // all, silently (real-use sweep 2026-12-29 11:54). Say so plainly
+  // instead of letting the user think the image was attached.
+  const warnAttachmentsUnsupported = () =>
+    notify('info', t("المحادثة نصية فقط: لا يمكن إرفاق صور أو ملفات هنا بعد."))
+  const handlePaste = (e: React.ClipboardEvent) => {
+    if (e.clipboardData && e.clipboardData.files.length > 0) {
+      e.preventDefault()
+      warnAttachmentsUnsupported()
+    }
+  }
+  const handleDrop = (e: React.DragEvent) => {
+    if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+      e.preventDefault()
+      warnAttachmentsUnsupported()
+    }
+  }
+
   const startNewChat = async (employeeId?: string) => {
     const targetId = employeeId || selectedEmployeeId
     if (!targetId) return
@@ -330,6 +348,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                         {lastMessage && (
                           <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: isArabicText(lastMessage.content) ? 'rtl' : 'ltr' }}>
                             {lastMessage.role === 'user' ? t("أنت:") : lastMessage.role === 'employee' ? t("{0}:", { 0: employee?.name || t("الموظف") }) : t("النظام:")}
+                            {' '}
                             {lastMessage.content.slice(0, 50)}
                           </div>
                         )}
@@ -419,6 +438,9 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                     value={newMessage}
                     onChange={e => setNewMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    onPaste={handlePaste}
+                    onDrop={handleDrop}
+                    dir="auto"
                     placeholder={t("اكتب رسالة... (Enter للإرسال، Shift+Enter لسطر جديد)")}
                     rows={1}
                     style={{
@@ -433,7 +455,6 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                       fontSize: '0.875rem',
                       resize: 'none',
                       fontFamily: 'inherit',
-                      direction: 'rtl',
                     }}
                     disabled={sending}
                   />

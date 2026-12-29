@@ -7,6 +7,10 @@ describe('round4', () => {
   it('friendlyError hides Failed to fetch', () => {
     expect(friendlyError(new Error('Failed to fetch'), 'x')).not.toContain('Failed')
   })
+  it('friendlyError keeps a specific backend detail instead of the vague fallback', () => {
+    expect(friendlyError(new Error('Invalid invite code'), 'Join failure')).toBe('Invalid invite code')
+    expect(friendlyError(new Error('Failed to join company'), 'Join failure')).toBe('Join failure')
+  })
   it('error state retries', () => {
     const fn = vi.fn()
     render(<ErrorState message="oops" onRetry={fn} />)

@@ -114,15 +114,15 @@ export function SkillsSection({ companyId }: { companyId: string }) {
 
       <h3>{t("مهارة جديدة")}</h3>
       <div className="form" style={{ display: 'grid', gap: 12 }}>
-        <div className="form-group"><label>{t("الاسم")}</label><input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-        <div className="form-group"><label>{t("الوصف")}</label><input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
-        <div className="form-group"><label>{t("التعليمات")}</label><textarea rows={5} value={form.instructions} onChange={e => setForm({ ...form, instructions: e.target.value })} /></div>
+        <div className="form-group"><label htmlFor="skill-name">{t("الاسم")}</label><input id="skill-name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
+        <div className="form-group"><label htmlFor="skill-description">{t("الوصف")}</label><input id="skill-description" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
+        <div className="form-group"><label htmlFor="skill-instructions">{t("التعليمات")}</label><textarea id="skill-instructions" rows={5} value={form.instructions} onChange={e => setForm({ ...form, instructions: e.target.value })} /></div>
         <button className="btn btn-primary" onClick={() => { if (!form.name.trim() || !form.instructions.trim()) { setMsg(t("أدخل اسم المهارة وتعليماتها")); return } act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة")) }}>{t("إنشاء")}</button>
       </div>
 
       <h3>{t("استيراد مهارة")}</h3>
       <div className="form" style={{ display: 'grid', gap: 12 }}>
-        <div className="form-group"><label>{t("محتوى SKILL.md أو رابط GitHub")}</label><textarea rows={4} value={imp} onChange={e => setImp(e.target.value)} /></div>
+        <div className="form-group"><label htmlFor="skill-import">{t("محتوى SKILL.md أو رابط GitHub")}</label><textarea id="skill-import" rows={4} value={imp} onChange={e => setImp(e.target.value)} /></div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button className="btn btn-secondary" onClick={() => act(() => api.importSkill({ company_id: companyId, kind: imp.trim().startsWith('http') ? 'github' : 'markdown', content: imp, url: imp.trim() }), t("تم الاستيراد بعد الفحص"))}>{t("استيراد نص/رابط")}</button>
           <label className="btn btn-secondary">{t("استيراد ZIP")}
@@ -142,7 +142,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
               {m.has_secret && <span className="badge">{t("سر محفوظ مشفر")}</span>}
             </div>
             <div dir="ltr" style={{ textAlign: 'left' }}>{m.command || m.url}</div>
-            {m.discovered_tools && <div>{t("الأدوات المكتشفة:")}{(() => { try { return JSON.parse(m.discovered_tools).map((t: any) => t.name).join(t("،")) } catch { return '' } })()}</div>}
+            {m.discovered_tools && <div>{t("الأدوات المكتشفة:") + ' '}{(() => { try { return JSON.parse(m.discovered_tools).map((t: any) => t.name).join(t("،")) } catch { return '' } })()}</div>}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-secondary" onClick={() => act(async () => { const r = await api.discoverMcp(companyId, m.id); if (r.error) throw new Error(r.error) }, t("تم اكتشاف الأدوات"))}>{t("اختبار واكتشاف الأدوات")}</button>
               <button className="btn btn-secondary" onClick={() => act(() => api.patchMcp(companyId, m.id, { enabled: !m.enabled }), m.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{m.enabled ? t("تعطيل") : t("تفعيل")}</button>
@@ -155,16 +155,16 @@ export function SkillsSection({ companyId }: { companyId: string }) {
 
       <h3>{t("ربط MCP جديد بهذا الموظف")}</h3>
       <div className="form" style={{ display: 'grid', gap: 12 }}>
-        <div className="form-group"><label>{t("الاسم")}</label><input value={mcpForm.name} onChange={e => setMcpForm({ ...mcpForm, name: e.target.value })} /></div>
-        <div className="form-group"><label>{t("النوع")}</label>
-          <select value={mcpForm.transport} onChange={e => setMcpForm({ ...mcpForm, transport: e.target.value })}>
+        <div className="form-group"><label htmlFor="skill-mcp-name">{t("الاسم")}</label><input id="skill-mcp-name" value={mcpForm.name} onChange={e => setMcpForm({ ...mcpForm, name: e.target.value })} /></div>
+        <div className="form-group"><label htmlFor="skill-mcp-transport">{t("النوع")}</label>
+          <select id="skill-mcp-transport" value={mcpForm.transport} onChange={e => setMcpForm({ ...mcpForm, transport: e.target.value })}>
             <option value="stdio">{t("stdio (أمر محلي)")}</option><option value="http">HTTP</option>
           </select></div>
         {mcpForm.transport === 'stdio' ? <>
-          <div className="form-group"><label>{t("الأمر")}</label><input dir="ltr" value={mcpForm.command} onChange={e => setMcpForm({ ...mcpForm, command: e.target.value })} /></div>
-          <div className="form-group"><label>{t("الوسائط (مفصولة بمسافات)")}</label><input dir="ltr" value={mcpForm.args} onChange={e => setMcpForm({ ...mcpForm, args: e.target.value })} /></div>
-        </> : <div className="form-group"><label>{t("الرابط")}</label><input dir="ltr" value={mcpForm.url} onChange={e => setMcpForm({ ...mcpForm, url: e.target.value })} /></div>}
-        <div className="form-group"><label>{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><PasswordInput autoComplete="off" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
+          <div className="form-group"><label htmlFor="skill-mcp-command">{t("الأمر")}</label><input id="skill-mcp-command" dir="ltr" value={mcpForm.command} onChange={e => setMcpForm({ ...mcpForm, command: e.target.value })} /></div>
+          <div className="form-group"><label htmlFor="skill-mcp-args">{t("الوسائط (مفصولة بمسافات)")}</label><input id="skill-mcp-args" dir="ltr" value={mcpForm.args} onChange={e => setMcpForm({ ...mcpForm, args: e.target.value })} /></div>
+        </> : <div className="form-group"><label htmlFor="skill-mcp-url">{t("الرابط")}</label><input id="skill-mcp-url" dir="ltr" value={mcpForm.url} onChange={e => setMcpForm({ ...mcpForm, url: e.target.value })} /></div>}
+        <div className="form-group"><label htmlFor="skill-mcp-secret">{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><PasswordInput id="skill-mcp-secret" autoComplete="off" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
         <button className="btn btn-primary" disabled={!empId} onClick={() => act(() => api.createMcp(companyId, { name: mcpForm.name, transport: mcpForm.transport, command: mcpForm.command || undefined, args: mcpForm.args ? mcpForm.args.split(/\s+/) : undefined, url: mcpForm.url || undefined, secret_value: mcpForm.secret_value || undefined, employee_id: empId }), t("تم ربط MCP بالموظف"))}>{t("ربط بالموظف")}</button>
       </div>
     </div>

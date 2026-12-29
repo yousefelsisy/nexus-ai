@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from app.errors import ValidationError
+from app.errors import ProviderUnavailableError, RateLimitedError
 from app.netenv import proxy_kwargs
 from app.skills.service import parse_skill_md
 from app.skills.vetting import vet_skill
@@ -93,7 +93,7 @@ async def _get_json(client: httpx.AsyncClient, url: str, params: dict | None = N
     ):
         raise _GitHubRateLimited(response)
     if response.status_code != 200:
-        raise ValidationError(f"GitHub scan failed ({response.status_code}); try again shortly")
+        raise ProviderUnavailableError(f"GitHub scan failed ({response.status_code}); try again shortly")
     return response.json(), response
 
 
@@ -313,14 +313,14 @@ async def search_skills_store(
                     "rate_limit": _rate_info(exc.response),
                 }
             reset = _rate_info(exc.response)["reset_at"]
-            raise ValidationError(
+            raise RateLimitedError(
                 "GitHub rate limit reached (no token is used). "
                 + (f"Try again after {reset}." if reset else "Try again shortly.")
             ) from None
         except httpx.HTTPError:
             if cached and now - cached[0] < STALE_TTL_SECONDS:
                 return {**cached[1], "cached": True, "stale": True}
-            raise ValidationError(
+            raise ProviderUnavailableError(
                 "Could not reach GitHub. Check the internet connection and try again."
             ) from None
         _cache[key] = (time.monotonic(), payload)

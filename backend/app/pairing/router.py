@@ -26,6 +26,21 @@ router = APIRouter(prefix="/pairing", tags=["pairing"])
 
 TTL_SECONDS = 300
 _tokens: dict[str, tuple[str, float]] = {}
+# Failed-redeem rate limit per source IP: the token is long, but an
+# unauthenticated LAN endpoint that issues auth tokens should not
+# accept unlimited guesses. A success clears the counter.
+MAX_FAILED_REDEEMS = 10
+FAILED_WINDOW_SECONDS = 300
+_failed: dict[str, list[float]] = {}
+
+
+def _failed_recent(ip: str, now: float) -> list[float]:
+    recent = [t for t in _failed.get(ip, []) if now - t < FAILED_WINDOW_SECONDS]
+    if recent:
+        _failed[ip] = recent
+    else:
+        _failed.pop(ip, None)
+    return recent
 
 
 def _port(request: Request) -> int:
@@ -75,9 +90,15 @@ async def create_pairing_token(request: Request, user: User = Depends(get_curren
 @router.post("/redeem")
 async def redeem_pairing_token(body: RedeemRequest, request: Request):
     # Loopback is explicitly allowed: USB pairing via `adb reverse`.
+    ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    if len(_failed_recent(ip, now)) >= MAX_FAILED_REDEEMS:
+        raise HTTPException(status_code=429, detail="Too many pairing attempts; try again later")
     entry = _tokens.pop(hashlib.sha256(body.token.encode()).hexdigest(), None)
-    if not entry or entry[1] < time.time():
+    if not entry or entry[1] < now:
+        _failed.setdefault(ip, []).append(now)
         raise HTTPException(status_code=401, detail="Invalid or expired pairing token")
+    _failed.pop(ip, None)
     user = await get_user_by_id(entry[0])
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid or expired pairing token")

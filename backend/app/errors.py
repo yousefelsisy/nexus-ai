@@ -3,7 +3,8 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
+from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.logging import get_correlation_id
@@ -200,6 +201,50 @@ async def integrity_exception_handler(request: Request, exc: IntegrityError) -> 
     )
 
 
+async def stale_data_exception_handler(request: Request, exc: StaleDataError) -> JSONResponse:
+    # An update raced a delete of the same row (e.g. moving a board
+    # card while another request deletes it): the row is gone, so
+    # this is a 404, not a 500.
+    return JSONResponse(
+        status_code=404,
+        content=error_response(
+            status_code=404,
+            code=ErrorCodes.NOT_FOUND,
+            message="This item no longer exists; it may have just been deleted.",
+        ),
+    )
+
+
+async def deleted_row_exception_handler(
+    request: Request, exc: InvalidRequestError
+) -> JSONResponse:
+    # Same race as StaleDataError, one step later: the update committed,
+    # a concurrent request deleted the row, and the post-commit
+    # session.refresh() (or reading an expired attribute) then fails
+    # with "Could not refresh instance ..." / ObjectDeletedError.
+    # The row is gone, so this is a 404, not a 500. Any other
+    # InvalidRequestError is a real bug and stays a 500.
+    if isinstance(exc, ObjectDeletedError) or str(exc).startswith(
+        "Could not refresh instance"
+    ):
+        return JSONResponse(
+            status_code=404,
+            content=error_response(
+                status_code=404,
+                code=ErrorCodes.NOT_FOUND,
+                message="This item no longer exists; it may have just been deleted.",
+            ),
+        )
+    return JSONResponse(
+        status_code=500,
+        content=error_response(
+            status_code=500,
+            code=ErrorCodes.INTERNAL_ERROR,
+            message="Internal server error",
+        ),
+    )
+
+
 def add_exception_handlers(app):
     app.add_exception_handler(NexusException, nexus_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
@@ -208,3 +253,5 @@ def add_exception_handlers(app):
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(IntegrityError, integrity_exception_handler)
+    app.add_exception_handler(StaleDataError, stale_data_exception_handler)
+    app.add_exception_handler(InvalidRequestError, deleted_row_exception_handler)

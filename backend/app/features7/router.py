@@ -27,6 +27,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
+from sqlalchemy import update as sql_update
 
 from app import db
 from app.auth import get_current_user
@@ -52,6 +53,7 @@ from app.netenv import proxy_kwargs
 from app.skills.service import github_raw_candidates, parse_skill_md, slugify
 from app.skills.store import search_skills_store
 from app.skills.vetting import vet_skill
+from app.text_validation import clean_display_name, clean_optional_display_name
 
 logger = structlog.get_logger()
 
@@ -186,9 +188,7 @@ class MeetingCreate(BaseModel):
     @field_validator("title")
     @classmethod
     def _title_not_blank(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Title")
 
 
 class InterveneIn(BaseModel):
@@ -267,6 +267,11 @@ async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: l
         provider = await session.get(ProviderConnection, employee.provider_connection_id)
         if not provider:
             return None
+        # Call-time SSRF re-check (legacy row / DNS changed since create).
+        from app.netenv import provider_call_blocked_reason
+
+        if await provider_call_blocked_reason(provider.owner_user_id, provider.base_url):
+            return None
         secret = retrieve_secret(provider.secret_ref) if provider.secret_ref else None
         adapter = OpenAIAdapter(OpenAIConfig(base_url=provider.base_url, secret_ref=None, timeout=30.0))
         context = "\n".join(f"{t.get('speaker_name', '?')}: {t.get('content', '')}" for t in prior[-6:])
@@ -341,6 +346,38 @@ async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get
         meeting = await _get_meeting(session, company_id, meeting_id)
         if meeting.status == "actions_approved":
             raise ConflictError("Meeting actions already approved; create a new meeting to re-run")
+        # Claim the run atomically: two concurrent runs would each call
+        # every participant's provider (double spend) and the later
+        # transcript would silently overwrite the earlier one. A stale
+        # "running" claim (>15 min: 20 participants x 35s provider cap,
+        # or a crashed process) may be reclaimed; a fresh one conflicts.
+        # Sequential re-runs of a completed meeting stay allowed.
+        prev_status = meeting.status
+        if prev_status == "running" and meeting.updated_at > _now() - timedelta(minutes=15):
+            raise ConflictError("Meeting is already running")
+        claim = await session.execute(
+            sql_update(Meeting)
+            .where(Meeting.id == meeting_id, Meeting.status == prev_status)
+            .values(status="running", updated_at=_now())
+        )
+        if claim.rowcount != 1:
+            raise ConflictError("Meeting is already running")
+        await session.commit()
+        await session.refresh(meeting)
+        try:
+            return await _run_meeting_claimed(session, company_id, meeting)
+        except Exception:
+            await session.rollback()
+            await session.execute(
+                sql_update(Meeting)
+                .where(Meeting.id == meeting_id, Meeting.status == "running")
+                .values(status=prev_status if prev_status != "running" else "draft", updated_at=_now())
+            )
+            await session.commit()
+            raise
+
+
+async def _run_meeting_claimed(session, company_id: str, meeting: Meeting):
         participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
         transcript: list[dict] = []
         for employee in participants:
@@ -389,6 +426,8 @@ async def intervene_meeting(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         meeting = await _get_meeting(session, company_id, meeting_id)
+        if meeting.status == "running":
+            raise ConflictError("Meeting is running; wait for it to finish before intervening")
         participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
         transcript = _loads(meeting.transcript, [])
         transcript.append(
@@ -438,6 +477,8 @@ async def approve_meeting_actions(company_id: str, meeting_id: str, user: User =
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
         meeting = await _get_meeting(session, company_id, meeting_id)
+        if meeting.status == "running":
+            raise ConflictError("Meeting is running; wait for it to finish before approving actions")
         action_items = _loads(meeting.action_items, [])
         if meeting.status == "actions_approved":
             return {
@@ -454,6 +495,28 @@ async def approve_meeting_actions(company_id: str, meeting_id: str, user: User =
             for a in action_items
         ):
             raise ConflictError("Meeting action items are corrupt; re-run the meeting")
+        # Claim the approval atomically: concurrent approve-actions
+        # calls (double-click, second tab) each saw a not-yet-approved
+        # meeting and each created a full set of duplicate tasks.
+        # Exactly one caller flips the status; losers re-read and
+        # return the winner's task ids (the documented idempotency).
+        prev_status = meeting.status
+        claim = await session.execute(
+            sql_update(Meeting)
+            .where(Meeting.id == meeting_id, Meeting.status == prev_status)
+            .values(status="actions_approved", updated_at=_now())
+        )
+        if claim.rowcount != 1:
+            await session.rollback()
+            meeting = await _get_meeting(session, company_id, meeting_id)
+            if meeting.status == "actions_approved":
+                items = _loads(meeting.action_items, [])
+                return {
+                    "meeting": _meeting_public(meeting),
+                    "task_ids": [a["task_id"] for a in items if isinstance(a, dict) and a.get("task_id")],
+                    "already_approved": True,
+                }
+            raise ConflictError("Meeting is running; wait for it to finish before approving actions")
         task_ids = []
         for item in action_items:
             employee = await session.get(Employee, item.get("employee_id") or "")
@@ -481,6 +544,25 @@ async def approve_meeting_actions(company_id: str, meeting_id: str, user: User =
 # ------------------------------------------------------- workday / schedules
 
 
+def _validate_task_template(v):
+    """Same caps _template_dict stores (title 255 / prompt 10,000):
+    reject absurd templates instead of storing a 200k prompt that
+    later becomes a task bypassing the task prompt cap."""
+    if v is None:
+        return v
+    if isinstance(v, str):
+        if len(v) > 10_000:
+            raise ValueError("task_template must be at most 10000 characters")
+        return v
+    if isinstance(v, dict):
+        if len(json.dumps(v, ensure_ascii=False, default=str)) > 20_000:
+            raise ValueError("task_template is too large")
+        for _k, _cap in (("title", 255), ("prompt", 10_000)):
+            if isinstance(v.get(_k), str) and len(v[_k]) > _cap:
+                raise ValueError(f"task_template.{_k} must be at most {_cap} characters")
+    return v
+
+
 class ScheduleCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     name: str = Field(min_length=1, max_length=255)
@@ -489,18 +571,33 @@ class ScheduleCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def _name_not_blank(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Name")
     task_template: dict | str = Field(default_factory=dict)
+
+    @field_validator("task_template")
+    @classmethod
+    def _template(cls, v):
+        return _validate_task_template(v)
+
     employee_id: str
     enabled: bool = True
 
 
 class SchedulePatch(BaseModel):
     name: str | None = Field(default=None, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        return clean_optional_display_name(v, "Name")
     cron_or_time: str | None = Field(default=None, max_length=100)
     task_template: dict | str | None = None
+
+    @field_validator("task_template")
+    @classmethod
+    def _template(cls, v):
+        return _validate_task_template(v)
+
     employee_id: str | None = None
     enabled: bool | None = None
 
@@ -660,9 +757,41 @@ async def delete_schedule(company_id: str, schedule_id: str, user: User = Depend
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
         schedule = await _get_schedule(session, company_id, schedule_id)
-        await session.delete(schedule)
+        result = await session.execute(
+            sql_delete(WorkSchedule).where(WorkSchedule.id == schedule.id)
+        )
+        if result.rowcount != 1:
+            raise NotFoundError("Schedule not found")
         await session.commit()
         return {"message": "deleted"}
+
+
+# A second run-now inside this window is a double-click / retry of
+# the same intent, not a new one: exactly one draft is created.
+RUN_NOW_DEDUPE_SECONDS = 2
+
+
+async def _claim_schedule_run(session, schedule: WorkSchedule) -> bool:
+    """Atomic claim for one run-now: conditional UPDATE that only
+    lands when the previous run is older than the dedupe window.
+    Concurrent calls (double-click, retry storm) therefore create
+    exactly one draft even when they stagger past each other's
+    commits; a deliberate repeat after the window claims normally."""
+    now = _now()
+    cutoff = now - timedelta(seconds=RUN_NOW_DEDUPE_SECONDS)
+    result = await session.execute(
+        sql_update(WorkSchedule)
+        .where(
+            WorkSchedule.id == schedule.id,
+            (WorkSchedule.last_run_at.is_(None)) | (WorkSchedule.last_run_at < cutoff),
+        )
+        .values(last_run_at=now, last_run_date=now.date().isoformat())
+    )
+    if result.rowcount != 1:
+        return False
+    schedule.last_run_at = now
+    schedule.last_run_date = now.date().isoformat()
+    return True
 
 
 @router.post("/companies/{company_id}/schedules/{schedule_id}/run-now")
@@ -671,6 +800,9 @@ async def run_schedule_now(company_id: str, schedule_id: str, user: User = Depen
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
         schedule = await _get_schedule(session, company_id, schedule_id)
+        if not await _claim_schedule_run(session, schedule):
+            await session.rollback()
+            raise ConflictError("Schedule is already being run; try again in a moment")
         task = await _create_task_from_schedule(session, schedule)
         await session.commit()
         return {
@@ -1244,6 +1376,15 @@ RETAIL_COD_EMPLOYEES = [
 class RetailCodTemplateIn(BaseModel):
     name: str | None = Field(default=None, max_length=255)
 
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        # Template creation bypasses CompanyCreate, so the company
+        # name guard must live here too. Blank keeps the default.
+        if v is None or not v.strip():
+            return None
+        return clean_display_name(v, "Name")
+
 
 @router.post("/companies/from-template/retail-cod", status_code=status.HTTP_201_CREATED)
 async def create_retail_cod_company(
@@ -1322,6 +1463,14 @@ async def create_retail_cod_company(
 class SubscribeIn(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4000)
     keys: dict = Field(default_factory=dict)
+
+    @field_validator("keys")
+    @classmethod
+    def _keys_size(cls, v):
+        # Push keys (p256dh/auth) are ~100 chars; anything huge is bloat.
+        if len(json.dumps(v, ensure_ascii=False, default=str)) > 4096:
+            raise ValueError("keys are too large")
+        return v
 
 
 def notification_public(n: Notification) -> dict:
@@ -1462,7 +1611,12 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
         raise ValidationError("Push endpoint must be an https URL")
     from urllib.parse import urlparse as _up
 
-    _host = (_up(endpoint).hostname or "").lower()
+    _parsed = _up(endpoint)
+    if _parsed.username or _parsed.password:
+        # Credentials embedded in the endpoint would be stored and echoed
+        # back in API responses; real push endpoints never carry them.
+        raise ValidationError("Push endpoint must not contain credentials")
+    _host = (_parsed.hostname or "").lower()
     if _host in ("localhost",) or _host.endswith((".local", ".internal")):
         raise ValidationError("Push endpoint host not allowed")
     # literal_ip also catches inet_aton forms (2130706433, 0x7f000001,
@@ -1535,10 +1689,15 @@ class SimulationCreate(BaseModel):
     @field_validator("title")
     @classmethod
     def _title_not_blank(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Title")
     options: list[Any] = Field(min_length=1, max_length=20)
+
+    @field_validator("options")
+    @classmethod
+    def _options_size(cls, v):
+        if len(json.dumps(v, ensure_ascii=False, default=str)) > 50_000:
+            raise ValueError("options are too large (max 50000 characters total)")
+        return v
 
 
 def _score_option(option: Any) -> dict:

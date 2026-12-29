@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { requestCountsRefresh } from '../shared/countsRefresh'
 import {
   listCompanies,
   createCompany,
@@ -34,6 +35,8 @@ interface CompaniesSectionProps {
    * from this page.
    */
   onSelectedRemoved?: (nextId: string | null) => void
+  /** A company was renamed: App refreshes the sidebar name at once. */
+  onRenamed?: (id: string, name: string) => void
 }
 
 export function CompaniesSection({
@@ -41,10 +44,11 @@ export function CompaniesSection({
   userId,
   selectedCompanyId,
   onSelectedRemoved,
+  onRenamed,
 }: CompaniesSectionProps = {}) {
   const [companies, setCompanies] = useState<CompanyPublic[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -79,7 +83,7 @@ export function CompaniesSection({
       // Keep the previous list on a failed refetch; only the banner
       // changes. Clearing here made companies vanish on any blip.
       if (seqRef.current === seq) {
-        setError(friendlyError(err, t("فشل تحميل الشركات")))
+        setError({ msg: friendlyError(err, t("فشل تحميل الشركات")), retry: true })
         setHasLoaded(true)
       }
     } finally {
@@ -92,10 +96,17 @@ export function CompaniesSection({
 
   const handleCreateCompany = async () => {
     if (submitting) return
-    if (!newCompanyName.trim()) { setError(t("أدخل اسم الشركة")); return }
+    if (!newCompanyName.trim()) { setError({ msg: t("أدخل اسم الشركة"), retry: false }); return }
+    // Two companies with the same name are indistinguishable in the
+    // sidebar/switcher — block instead of silently creating a twin.
+    if (companies.some(c => c.name.trim().toLowerCase() === newCompanyName.trim().toLowerCase())) {
+      setError({ msg: t("توجد شركة بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      return
+    }
     setSubmitting(true)
     try {
       const company = await createCompany(newCompanyName, newCompanyDesc)
+      requestCountsRefresh()
       notify('success', t("تم إنشاء الشركة"))
       setError(null)
       setCompanies(prev => prev.some(c => c.id === company.id) ? prev : [...prev, company])
@@ -105,20 +116,25 @@ export function CompaniesSection({
       // item stays disabled and the next step is not obvious.
       onSelect?.(company.id)
     } catch (err) {
-      setError(friendlyError(err, t("فشل إنشاء الشركة")))
+      setError({ msg: friendlyError(err, t("فشل إنشاء الشركة")), retry: true })
     } finally { setSubmitting(false) }
   }
 
   const handleUpdateCompany = async (id: string) => {
     if (!editName.trim() || busyId) return
+    if (companies.some(c => c.id !== id && c.name.trim().toLowerCase() === editName.trim().toLowerCase())) {
+      setError({ msg: t("توجد شركة بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      return
+    }
     setBusyId(id)
     try {
       const company = await updateCompany(id, { name: editName, description: editDesc })
       setCompanies(prev => prev.map(c => c.id === id ? company : c))
       setEditingId(null)
-      notify('success', t("تم التنفيذ"))
+      onRenamed?.(company.id, company.name)
+      notify('success', `${t("شركة")}: ${company.name}`)
     } catch (err) {
-      setError(friendlyError(err, t("فشل تحديث الشركة")))
+      setError({ msg: friendlyError(err, t("فشل تحديث الشركة")), retry: true })
     } finally { setBusyId(null) }
   }
 
@@ -142,7 +158,7 @@ export function CompaniesSection({
       setCompanies(next)
       afterRemoval(company.id, next)
     } catch (err) {
-      setError(friendlyError(err, t("فشل التنفيذ")))
+      setError({ msg: friendlyError(err, t("فشل التنفيذ")), retry: true })
     } finally { setBusyId(null) }
   }
 
@@ -159,13 +175,14 @@ export function CompaniesSection({
     setBusyId(company.id)
     try {
       await deleteCompany(company.id)
+      requestCountsRefresh()
       notify('success', t("تم حذف الشركة نهائيًا"))
       setError(null)
       const next = companies.filter(c => c.id !== company.id)
       setCompanies(next)
       afterRemoval(company.id, next)
     } catch (err) {
-      setError(friendlyError(err, t("فشل التنفيذ")))
+      setError({ msg: friendlyError(err, t("فشل التنفيذ")), retry: true })
     } finally { setBusyId(null) }
   }
 
@@ -174,11 +191,11 @@ export function CompaniesSection({
     setBusyId(company.id)
     try {
       const restored = await restoreCompany(company.id)
-      notify('success', t("تم التنفيذ"))
+      notify('success', `${t("شركة")}: ${restored.name}`)
       setError(null)
       setCompanies(prev => prev.map(c => c.id === company.id ? restored : c))
     } catch (err) {
-      setError(friendlyError(err, t("فشل التنفيذ")))
+      setError({ msg: friendlyError(err, t("فشل التنفيذ")), retry: true })
     } finally { setBusyId(null) }
   }
 
@@ -188,13 +205,13 @@ export function CompaniesSection({
     setBusyId(company.id)
     try {
       await leaveCompany(company.id)
-      notify('success', t("تم التنفيذ"))
+      notify('success', `${t("شركة")}: ${company.name}`)
       setError(null)
       const next = companies.filter(c => c.id !== company.id)
       setCompanies(next)
       afterRemoval(company.id, next)
     } catch (err) {
-      setError(friendlyError(err, t("فشل مغادرة الشركة")))
+      setError({ msg: friendlyError(err, t("فشل مغادرة الشركة")), retry: true })
     } finally { setBusyId(null) }
   }
 
@@ -345,8 +362,8 @@ export function CompaniesSection({
 
       {error && (
         <div className="error-message error-state" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={loadCompanies}>{t("إعادة المحاولة")}</button>
+          <span>{error.msg}</span>
+          {error.retry && <button type="button" className="btn btn-secondary btn-sm" onClick={loadCompanies}>{t("إعادة المحاولة")}</button>}
         </div>
       )}
 
@@ -359,6 +376,7 @@ export function CompaniesSection({
               id="company-name"
               type="text"
               value={newCompanyName}
+              maxLength={255}
               onChange={(e) => setNewCompanyName(e.target.value)}
               placeholder={t("اسم الشركة")}
             />
@@ -368,6 +386,7 @@ export function CompaniesSection({
             <textarea
               id="company-desc"
               value={newCompanyDesc}
+              maxLength={5000}
               onChange={(e) => setNewCompanyDesc(e.target.value)}
               placeholder={t("وصف اختياري")}
               rows={3}
@@ -391,7 +410,11 @@ export function CompaniesSection({
 
       {hasLoaded && !loading && !error && active.length === 0 && (
         <div className="empty-state">
-          <p>{t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
+          {/* Archived-only is not "no companies": say so, and point
+              at the Show archived toggle above (sweep 2026-12-28). */}
+          <p>{archived.length > 0
+            ? t("لا توجد شركات نشطة. كل شركاتك مؤرشفة — أظهرها من الزر أعلاه لإلغاء أرشفتها أو حذفها.")
+            : t("لا توجد شركات. أنشئ شركة جديدة أولاً.")}</p>
         </div>
       )}
 

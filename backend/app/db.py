@@ -95,6 +95,30 @@ def sync_missing_columns(sync_conn) -> list:
     return added
 
 
+def sync_tool_grant_unique_index(sync_conn) -> bool:
+    """Add the tool-grant unique index to pre-existing databases.
+
+    create_all() only builds it for fresh databases. On an old one,
+    concurrent duplicate grant creates could insert twin rows, after
+    which every later create/execute for that employee+tool 500'd.
+    Returns False (leaving the table as-is; check_grant tolerates
+    duplicates) when existing duplicate rows block the index.
+    """
+    from sqlalchemy import text
+
+    try:
+        sync_conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "uq_tool_grants_employee_tool_company "
+                "ON tool_grants (employee_id, tool_name, company_id)"
+            )
+        )
+    except Exception:
+        return False
+    return True
+
+
 class User(Base):
     __tablename__ = "users"
 

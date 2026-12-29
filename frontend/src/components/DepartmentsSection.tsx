@@ -58,6 +58,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
 
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [createName, setCreateName] = useState('')
   const [createDescription, setCreateDescription] = useState('')
   const [createColor, setCreateColor] = useState('#22d3ee')
@@ -117,7 +118,13 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
   }, [anyModalOpen])
 
   const handleCreateDepartment = async () => {
+    if (creating) return
     if (!createName.trim()) { setCreateError(t("املأ جميع الحقول المطلوبة")); return }
+    if (departments.some(d => d.name.trim().toLowerCase() === createName.trim().toLowerCase())) {
+      setCreateError(t("يوجد قسم بنفس الاسم بالفعل في هذه الشركة. اختر اسمًا مختلفًا."))
+      return
+    }
+    setCreating(true)
     try {
       setCreateError(null)
       const data: DepartmentCreate = {
@@ -139,11 +146,16 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
       setCreateHeadEmployeeId(null)
     } catch (err) {
       setCreateError(friendlyError(err, t("فشل إنشاء القسم")))
-    }
+    } finally { setCreating(false) }
   }
 
   const handleEditDepartment = async () => {
     if (!editingDept) return
+    if (editName.trim() && departments.some(d => d.id !== editingDept.id
+      && d.name.trim().toLowerCase() === editName.trim().toLowerCase())) {
+      setEditError(t("يوجد قسم بنفس الاسم بالفعل في هذه الشركة. اختر اسمًا مختلفًا."))
+      return
+    }
     try {
       setEditError(null)
       const data: DepartmentUpdate = {
@@ -337,7 +349,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
             </div>
             <div className="nx-modal-foot">
               <button type="button" className="btn btn-secondary" onClick={() => setShowCreateForm(false)}>{t("إلغاء")}</button>
-              <button type="button" className="btn btn-primary" onClick={handleCreateDepartment}>{t("إنشاء")}</button>
+              <button type="button" className="btn btn-primary" onClick={handleCreateDepartment} disabled={creating}>{t("إنشاء")}</button>
             </div>
           </div>
         </div>, document.body)}

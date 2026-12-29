@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
-import { DEFAULT_LOCALE, detectLocale, initI18n, t } from './index'
+import { DEFAULT_LOCALE, detectLocale, initI18n, t, tDynamic } from './index'
 import { LANGUAGES, RTL_CODES } from './languages'
 import ar from './locales/ar.json'
 
@@ -78,5 +78,17 @@ describe('English-first default', () => {
     for (const key of ['الشركات', 'المكتب', 'تبديل اللغة', 'اللغة الحالية']) {
       expect(t(key)).not.toMatch(/[\u0600-\u06FF]/)
     }
+  })
+
+  // Regression (sweep 2026-12-28 17:54): BACKEND_STRINGS mapped
+  // company/task/senior to Arabic labels missing from every locale
+  // catalog, so the English employee drawer showed "الشركة, Employee,
+  // المهمة" for memory scopes.
+  it('translates backend scope/rank codes in English', async () => {
+    await initI18n()
+    expect(tDynamic('company')).toBe('Company')
+    expect(tDynamic('task')).toBe('Task')
+    expect(tDynamic('employee')).toBe('Employee')
+    expect(tDynamic('senior')).toBe('Senior')
   })
 })

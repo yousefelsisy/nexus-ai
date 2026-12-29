@@ -18,6 +18,7 @@ from app.memory.service import MemoryService
 from app.models.employee import Employee
 from app.models.memory import MemoryScope, MemorySource
 from app.models.task import Task
+from app.text_validation import clean_display_name, clean_optional_display_name
 
 logger = structlog.get_logger()
 
@@ -40,9 +41,7 @@ class MemoryCreate(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Title")
 
     @field_validator("content")
     @classmethod
@@ -79,7 +78,12 @@ class MemoryUpdate(BaseModel):
     archived: bool | None = None
     expires_at: datetime | None = None
 
-    @field_validator("title", "content")
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str | None) -> str | None:
+        return clean_optional_display_name(v, "Title")
+
+    @field_validator("content")
     @classmethod
     def _not_blank(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
@@ -246,7 +250,7 @@ async def list_memories(
 
 @router.get("/search", response_model=MemorySearchResponse)
 async def search_memories(
-    q: str = Query(..., description="Search query", min_length=1),
+    q: str = Query(..., description="Search query", min_length=1, max_length=500),
     scope: str | None = Query(None, description="Filter by scope"),
     company_id: str | None = Query(None, description="Filter by company ID"),
     employee_id: str | None = Query(None, description="Filter by employee ID"),

@@ -86,6 +86,18 @@ describe('actionable notifications (3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
     expect(container.querySelector('.notif-panel')?.className).toContain('is-closing')
   })
+
+  it('closes the panel when the app view changes (hash/shortcut navigation)', async () => {
+    mockNotifs.mockResolvedValue({ notifications: [approvalNotif], unread_count: 1 })
+    const { rerender } = render(
+      <NotificationsCenter companyId="c1" view="dashboard" onNavigate={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /الإشعارات/ }))
+    expect(await screen.findByRole('dialog', { name: 'الإشعارات' })).toBeTruthy()
+    rerender(<NotificationsCenter companyId="c1" view="tasks" onNavigate={vi.fn()} />)
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'الإشعارات' })).toBeNull())
+  })
 })
 
 describe('autosave drafts (6)', () => {
@@ -212,6 +224,19 @@ describe('daily report prompt (10)', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy()
     first.unmount()
     render(<DailyReportPrompt companyId="c1" userId="u1" />)
+    await act(async () => {})
+    expect(screen.queryByText('يوجد تقرير عن اليوم الماضي. هل تريد عرضه؟')).toBeNull()
+  })
+
+  // Regression (sweep 2026-12-29 11:54): answering for one company
+  // re-asked for every other company the same day.
+  it('does not re-ask for a different company the same day', async () => {
+    mockDaily.mockResolvedValue(dailyReport)
+    const first = render(<DailyReportPrompt companyId="c1" userId="u1" />)
+    expect(await screen.findByText('يوجد تقرير عن اليوم الماضي. هل تريد عرضه؟')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'لاحقًا' }))
+    first.unmount()
+    render(<DailyReportPrompt companyId="c2" userId="u1" />)
     await act(async () => {})
     expect(screen.queryByText('يوجد تقرير عن اليوم الماضي. هل تريد عرضه؟')).toBeNull()
   })

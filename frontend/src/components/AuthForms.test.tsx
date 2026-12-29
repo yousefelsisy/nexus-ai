@@ -78,3 +78,21 @@ describe('Remember me checkbox', () => {
     expect(sessionStorage.getItem('refresh_token')).toBeNull()
   })
 })
+
+describe('Register validation messages', () => {
+  it('names the email problem instead of a generic required-fields error', async () => {
+    render(<RegisterForm onRegisterSuccess={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'not-an-email' },
+    })
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'password123' },
+    })
+    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+      target: { value: 'password123' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})

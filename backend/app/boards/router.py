@@ -22,6 +22,7 @@ from app.models.company import Company
 from app.models.employee import Employee
 from app.models.memory import Memory, MemoryScope
 from app.models.task import Task, TaskStatus
+from app.text_validation import clean_display_name, clean_optional_display_name
 
 logger = structlog.get_logger()
 
@@ -46,9 +47,7 @@ class BoardCardCreate(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Title")
 
     @field_validator("board")
     @classmethod
@@ -69,9 +68,7 @@ class BoardCardUpdate(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip() if v is not None else v
+        return clean_optional_display_name(v, "Title")
 
 
 class BoardCardPublic(BaseModel):

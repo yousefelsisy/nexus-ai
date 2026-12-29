@@ -45,15 +45,43 @@ def test_email_case_insensitive(client):
     assert r.status_code == 200, r.text
 
 
-def test_refresh_reuse_revokes_family(client):
+def test_refresh_reuse_revokes_family(client, test_session_factory):
     r = _register(client)
     refresh = r.json()["refresh_token"]
     r2 = client.post("/auth/refresh", json={"refresh_token": refresh})
     assert r2.status_code == 200, r2.text
     new_refresh = r2.json()["refresh_token"]
-    # Reusing the rotated token revokes everything, incl. the new one.
+    # Immediate reuse is the concurrent-tab race loser (rotation is
+    # claimed atomically, exactly one winner): plain 401, winner's
+    # session survives. See test_sweep_20261228_1754.
     assert client.post("/auth/refresh", json={"refresh_token": refresh}).status_code == 401
-    assert client.post("/auth/refresh", json={"refresh_token": new_refresh}).status_code == 401
+    r3 = client.post("/auth/refresh", json={"refresh_token": new_refresh})
+    assert r3.status_code == 200, r3.text
+    newest_refresh = r3.json()["refresh_token"]
+    # Reuse after the grace window revokes everything, incl. the new one.
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    async def _backdate():
+        from sqlalchemy import update
+
+        from app.auth import hash_token
+        from app.db import RefreshToken
+
+        async with test_session_factory() as session:
+            await session.execute(
+                update(RefreshToken)
+                .where(RefreshToken.token_hash == hash_token(refresh))
+                .values(
+                    last_seen_at=datetime.now(UTC).replace(tzinfo=None)
+                    - timedelta(minutes=5)
+                )
+            )
+            await session.commit()
+
+    asyncio.run(_backdate())
+    assert client.post("/auth/refresh", json={"refresh_token": refresh}).status_code == 401
+    assert client.post("/auth/refresh", json={"refresh_token": newest_refresh}).status_code == 401
 
 
 def test_provider_url_rules(client):

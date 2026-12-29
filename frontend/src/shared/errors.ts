@@ -5,6 +5,25 @@ export function friendlyError(err: unknown, fallback: string): string {
   if (!msg || /failed to fetch|networkerror|load failed/i.test(msg)) {
     return t("تعذر الاتصال بالخادم. تأكد أنه يعمل ثم أعد المحاولة.")
   }
-  if (/^failed to /i.test(msg) || /^[A-Z][a-z]+( [a-z]+)+$/.test(msg)) return fallback
+  // Only the API layer's own generic "Failed to …" strings are hidden.
+  // A plain-English backend detail ("Invalid invite code") is the
+  // useful part — hiding it left vague fallbacks like "Join failure".
+  if (/^failed to /i.test(msg)) return fallback
+  // Known backend details are plain English; show them in the UI
+  // language instead of leaking the raw server string (sweep
+  // 2026-12-29 10:54: duplicate-company, employee-delete and
+  // private-provider errors rendered in English inside Arabic UI,
+  // and a long paste showed raw pydantic "name: String should...").
+  if (/company with this name already exists/i.test(msg)) {
+    return t("توجد شركة بهذا الاسم بالفعل. اختر اسمًا مختلفًا.")
+  }
+  if (/employee has tasks, chats or other history/i.test(msg)) {
+    return t("لدى الموظف مهام أو محادثات أو سجل آخر ولا يمكن حذفه. غيّر حالته إلى غير نشط/مؤرشف بدلاً من ذلك.")
+  }
+  if (/local\/private .* urls require the instance admin/i.test(msg)) {
+    return t("روابط المزود المحلية/الخاصة تتطلب مسؤول النسخة.")
+  }
+  const tooLong = /string should have at most (\d+) characters/i.exec(msg)
+  if (tooLong) return t("النص طويل جدًا: الحد الأقصى {max} حرفًا.", { max: tooLong[1] })
   return msg
 }

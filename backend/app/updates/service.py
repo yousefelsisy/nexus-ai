@@ -192,6 +192,7 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
                 if (
                     p.is_file()
                     and not p.is_symlink()
+                    and not p.name.endswith(("-wal", "-shm"))
                     and not _is_secret(p)
                     and p.resolve().is_relative_to(pr.resolve())
                 ):
@@ -213,6 +214,7 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
                     if (
                         p.is_file()
                         and not p.is_symlink()
+                        and not p.name.endswith(("-wal", "-shm"))
                         and not _is_secret(p)
                         and p.resolve().is_relative_to(legacy_vm.resolve())
                     ):
@@ -255,7 +257,7 @@ def create_backup(dest: Path, *, include_secrets: bool, kind: str) -> dict:
         tmp = dest.with_suffix(".tmp.zip")
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for p in sorted(stage.rglob("*")):
-                if p.is_file():
+                if p.is_file() and not p.name.endswith(("-wal", "-shm")):
                     z.write(p, p.relative_to(stage).as_posix())
         os.replace(tmp, dest)
     with contextlib.suppress(OSError):

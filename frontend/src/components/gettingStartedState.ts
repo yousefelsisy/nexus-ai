@@ -22,6 +22,9 @@ export interface WizardProgress {
   providerId: string | null
   providerName: string
   providerBaseUrl: string
+  /** Model the CEO employee runs on; without it the employee cannot
+   *  chat or execute tasks even though a provider is connected. */
+  providerModel: string
   employeeId: string | null
   employeeName: string
   employeeRole: string
@@ -47,6 +50,7 @@ export function defaultWizardProgress(language = 'en', theme: 'light' | 'dark' =
     providerId: null,
     providerName: '',
     providerBaseUrl: '',
+    providerModel: '',
     employeeId: null,
     employeeName: '',
     employeeRole: '',

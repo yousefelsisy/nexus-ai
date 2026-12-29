@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import structlog
 from fastapi import HTTPException
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -362,7 +363,9 @@ class MemoryService:
         if not can_delete:
             raise HTTPException(403, "Not authorized to delete this memory")
 
-        await session.delete(memory)
+        result = await session.execute(sql_delete(Memory).where(Memory.id == memory.id))
+        if result.rowcount != 1:
+            raise HTTPException(404, "Memory not found")
         await session.flush()
         return True
 

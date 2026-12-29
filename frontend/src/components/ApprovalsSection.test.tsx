@@ -2,6 +2,11 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { ApprovalsSection } from './ApprovalsSection'
 import * as approvalsApi from '../api/approvals'
+import * as tasksApi from '../api/tasks'
+
+vi.mock('../api/tasks', () => ({
+  listTasks: vi.fn().mockResolvedValue([{ id: 't1', title: 'Quarterly report' }]),
+}))
 
 vi.mock('../api/approvals', () => ({
   listApprovals: vi.fn(),
@@ -11,6 +16,7 @@ vi.mock('../api/approvals', () => ({
 
 const mockList = vi.mocked(approvalsApi.listApprovals)
 const mockApprove = vi.mocked(approvalsApi.approveRequest)
+const mockTasks = vi.mocked(tasksApi.listTasks)
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -34,6 +40,13 @@ describe('ApprovalsSection keyboard', () => {
 
     fireEvent.keyDown(window, { key: 'a' })
     expect(mockApprove).toHaveBeenCalledWith('c1', 'a1')
+  })
+
+  it('shows which task is waiting for the decision', async () => {
+    mockList.mockResolvedValue(pending)
+    render(<ApprovalsSection companyId="c1" />)
+    expect(await screen.findByText(/Quarterly report/)).toBeTruthy()
+    expect(mockTasks).toHaveBeenCalledWith('c1')
   })
 
   it('clears the previous company requests on switch', async () => {

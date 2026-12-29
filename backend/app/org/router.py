@@ -16,6 +16,7 @@ from app.errors import (
 from app.models.company import Company
 from app.models.department import Department
 from app.models.employee import Employee
+from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
 
@@ -36,9 +37,7 @@ class DepartmentCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip()
+        return clean_display_name(v)
 
     @field_validator("color")
     @classmethod
@@ -67,9 +66,7 @@ class DepartmentUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip() if v else v
+        return clean_display_name(v) if v is not None else v
 
     @field_validator("color")
     @classmethod
@@ -270,7 +267,9 @@ async def delete_department(
             update(HiringRequest).where(HiringRequest.department_id == department_id).values(department_id=None)
         )
         stmt = delete(Department).where(Department.id == department_id)
-        await session.execute(stmt)
+        result = await session.execute(stmt)
+        if result.rowcount != 1:
+            raise NotFoundError("Department not found")
         await session.commit()
 
     logger.info("department_deleted", department_id=department_id, user_id=user.id)

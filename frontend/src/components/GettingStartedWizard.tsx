@@ -248,8 +248,10 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
       if (step === 4 && !progress.providerId) {
         const name = progress.providerName.trim()
         const baseUrl = progress.providerBaseUrl.trim()
-        if (name || baseUrl || providerSecret) {
-          if (!name || !baseUrl) {
+        if (name || baseUrl || providerSecret || progress.providerModel.trim()) {
+          // The model is required with a provider: the CEO created on
+          // the next step cannot chat or run tasks without one.
+          if (!name || !baseUrl || !progress.providerModel.trim()) {
             setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
             return
           }
@@ -275,7 +277,9 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
           role: progress.employeeRole.trim() || t("الرئيس التنفيذي"),
           system_prompt: null,
           provider_connection_id: progress.providerId,
-          provider_model_id: null,
+          provider_model_id: progress.providerId
+            ? progress.providerModel.trim() || null
+            : null,
           department_id: null,
           rank: 'ceo',
           manager_id: null,
@@ -637,6 +641,18 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
                       onChange={(e) => patch({ providerBaseUrl: e.target.value })}
                       disabled={busy}
                       placeholder="https://api.openai.com/v1"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="wizard-provider-model">{t("معرف النموذج")}</label>
+                    <input
+                      id="wizard-provider-model"
+                      type="text"
+                      dir="ltr"
+                      value={progress.providerModel}
+                      onChange={(e) => patch({ providerModel: e.target.value })}
+                      disabled={busy}
+                      placeholder="gpt-4o-mini"
                     />
                   </div>
                   <div className="form-group">

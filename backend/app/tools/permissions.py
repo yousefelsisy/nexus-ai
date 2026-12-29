@@ -27,8 +27,12 @@ async def check_grant(
         ToolGrant.employee_id == employee_id,
         ToolGrant.tool_name == tool_name,
     )
-    result = await session.execute(stmt)
-    grant = result.scalar_one_or_none()
+    result = await session.execute(stmt.order_by(ToolGrant.created_at))
+    # first(), not scalar_one_or_none(): a legacy database may hold
+    # duplicate grants (created before the unique index existed);
+    # executing a tool must never 500 on that broken state. The
+    # earliest grant wins deterministically.
+    grant = result.scalars().first()
 
     if not grant:
         return False, f"No grant found for tool '{tool_name}'", None
@@ -57,13 +61,29 @@ async def check_grant(
     return True, "Grant allows execution", grant
 
 
+def _access_mode(constraints: dict) -> str | None:
+    """Admin-chosen access: "restricted" (default) or "full"; None if invalid."""
+    access = constraints.get("access", "restricted")
+    return access if access in ("restricted", "full") else None
+
+
 def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
-    """Check filesystem path constraints."""
+    """Check filesystem path constraints.
+
+    Restricted grants (the default) only allow the listed folders.
+    A full grant is an explicit admin choice and allows any path --
+    except credential files, sensitive directories, and the app
+    database, which stay blocked either way.
+    """
+    access = _access_mode(constraints)
+    if access is None:
+        return False, "Grant access mode is malformed", grant
     allowed_paths = constraints.get("paths", [])
-    if not isinstance(allowed_paths, list) or not all(isinstance(p, str) for p in allowed_paths):
-        return False, "Grant paths constraint is malformed", grant
-    if not allowed_paths:
-        return False, "Grant has no allowed paths configured", grant
+    if access == "restricted":
+        if not isinstance(allowed_paths, list) or not all(isinstance(p, str) for p in allowed_paths):
+            return False, "Grant paths constraint is malformed", grant
+        if not allowed_paths:
+            return False, "Grant has no allowed paths configured", grant
 
     path = args.get("path")
     if not path or not isinstance(path, str):
@@ -84,16 +104,26 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
     # Credential files are blocked wherever they live: reading
     # jwt.secret forges instance-admin tokens, and writing it plants a
     # known secret for the next restart. Same for the app database.
+    import re as _re
+
     _name = requested_path.name.lower()
     if (
-        _name in ("jwt.secret", "secrets.json", "secret.key", ".env")
-        or _name.startswith(".env.")
+        _name in (
+            "jwt.secret", "secrets.json", "secret.key", ".env",
+            ".npmrc", ".netrc", ".pypirc", ".git-credentials",
+            ".dockercfg", "credentials",
+        )
+        or _name.startswith((".env.", "credentials"))
+        # secret/password as a name component (app-secret.txt,
+        # passwords.json) -- not a substring, so secretary-notes.txt
+        # stays readable.
+        or _re.search(r"(^|[._-])secrets?([._-]|$)", _name)
+        or _re.search(r"(^|[._-])passwords?([._-]|$)", _name)
         or _name.endswith((".pem", ".key", ".keystore", ".pfx", ".p12"))
         or _name.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
     ):
         return False, "Path is a credential file", grant
     import os as _os
-    import re as _re
 
     from app.config import settings as _settings
 
@@ -105,7 +135,7 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
         if requested_path in (_db_path, Path(str(_db_path) + "-wal"), Path(str(_db_path) + "-shm")):
             return False, "Path is the application database", grant
 
-    _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg"]
+    _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg", Path.home() / ".kube", Path.home() / ".docker"]
     # The packaged desktop app keeps jwt.secret/secrets.json/nexus.db
     # under its userData data dir (NEXUS_SECRET_DIR/NEXUS_DATA_DIR),
     # not ~/.nexus-ai; those locations are just as sensitive.
@@ -125,6 +155,8 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
             return False, "Path is in a sensitive directory", grant
         except ValueError:
             continue
+    if access == "full":
+        return True, "Full filesystem access granted by admin", grant
     # Check if requested path is within any allowed path
     for allowed in allowed_paths:
         try:
@@ -140,17 +172,29 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
 
 
 def _check_web_constraints(grant: ToolGrant, constraints: dict, args: dict) -> tuple[bool, str, ToolGrant]:
-    """Check web domain constraints."""
+    """Check web domain constraints.
+
+    Restricted grants (the default) only allow the listed domains.
+    A full grant is an explicit admin choice and allows any public
+    site; the SSRF guard in the fetcher still blocks private,
+    loopback, and reserved addresses either way.
+    """
+    access = _access_mode(constraints)
+    if access is None:
+        return False, "Grant access mode is malformed", grant
     allowed_domains = constraints.get("domains", [])
-    if not isinstance(allowed_domains, list) or not all(isinstance(d, str) for d in allowed_domains):
-        return False, "Grant domains constraint is malformed", grant
-    allowed_domains = [d.lower().lstrip(".") for d in allowed_domains]
-    if not allowed_domains:
-        return False, "Grant has no allowed domains configured", grant
+    if access == "restricted":
+        if not isinstance(allowed_domains, list) or not all(isinstance(d, str) for d in allowed_domains):
+            return False, "Grant domains constraint is malformed", grant
+        allowed_domains = [d.lower().lstrip(".") for d in allowed_domains]
+        if not allowed_domains:
+            return False, "Grant has no allowed domains configured", grant
 
     url = args.get("url") or args.get("query")
     if not url or not isinstance(url, str):
         return False, "Missing 'url' or 'query' argument", grant
+    if access == "full":
+        return True, "Full web access granted by admin", grant
 
     # For web.search, we need to extract domain from search results
     # For now, we allow search if any domain is allowed

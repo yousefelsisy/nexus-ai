@@ -20,6 +20,7 @@ export interface ProviderCreate {
   name: string
   base_url: string
   secret: string
+  status?: string
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
@@ -33,8 +34,12 @@ function getHeaders(): Record<string, string> {
   }
 }
 
-export async function listProviders(): Promise<ProviderPublic[]> {
-  const response = await fetch(`${API_BASE}/providers`, {
+export async function listProviders(companyId?: string): Promise<ProviderPublic[]> {
+  // With a company, the backend returns only providers that can
+  // actually be saved on that company's employees (owned by the
+  // company owner); without one, the caller's own providers.
+  const query = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
+  const response = await fetch(`${API_BASE}/providers${query}`, {
     headers: getHeaders(),
   })
 

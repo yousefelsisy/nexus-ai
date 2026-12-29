@@ -9,7 +9,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
   const [budget, setBudget] = useState<BudgetInfo | null>(null)
   const [value, setValue] = useState('')
   const [taskCosts, setTaskCosts] = useState<{ title: string; cost: number }[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [loading, setLoading] = useState(true)
 
   const seqRef = useRef(0)
@@ -27,7 +27,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
     if (tasks.status === 'fulfilled') {
       setTaskCosts(tasks.value.filter((t) => t.cost_usd != null).map((t) => ({ title: t.title, cost: t.cost_usd as number })))
     }
-    setError(b.status === 'rejected' || tasks.status === 'rejected' ? t("تعذر تحميل الميزانية") : null)
+    setError(b.status === 'rejected' || tasks.status === 'rejected' ? { msg: t("تعذر تحميل الميزانية"), retry: true } : null)
     setLoading(false)
   }
   useEffect(() => {
@@ -42,7 +42,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
 
   const save = async () => {
     const v = parseFloat(value)
-    if (isNaN(v) || v < 0) { setError(t("املأ جميع الحقول المطلوبة")); return }
+    if (isNaN(v) || v < 0) { setError({ msg: t("أدخل ميزانية صفرًا أو أكثر"), retry: false }); return }
     const previous = budget?.monthly_budget_usd
     const savedCompanyId = companyId
     try {
@@ -65,7 +65,7 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
         notify('success', t("تم حفظ الميزانية"))
       }
     }
-    catch { setError(t("تعذر حفظ الميزانية")) }
+    catch { setError({ msg: t("تعذر حفظ الميزانية"), retry: false }) }
   }
 
   const pct = budget ? Math.min(100, budget.budget_percent_used || 0) : 0
@@ -74,8 +74,10 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
       <div className="section-header"><h2>{t("الميزانية والتكاليف")}</h2></div>
       {error && (
         <div className="error-message error-state" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+          <span>{error.msg}</span>
+          {error.retry && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t("إعادة المحاولة")}</button>
+          )}
         </div>
       )}
       {loading && !budget && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}

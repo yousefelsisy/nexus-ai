@@ -444,6 +444,40 @@ describe('OfficeSection', () => {
     expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
   })
 
+  // Regression (sweep 2026-12-29 06:54): one decor piece / one desk
+  // rendered the plural count strings ("1 furniture pieces", "1 desks").
+  it('uses singular count strings for one desk and one decor piece', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence({}, {
+        desks: [{ id: 'desk_1', label: 'مكتب 1', x: 2, y: 2, w: 4, h: 3, room_id: 'room_main', employee_id: 'emp_1' }],
+        decor: [{ id: 'decor_1', kind: 'plant', x: 10, y: 10, w: 2, h: 2, color: '#4caf50' }],
+      }),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    expect(screen.getByText('قطعة أثاث واحدة في الغرفة')).toBeInTheDocument()
+    expect(screen.queryByText('1 قطعة أثاث في الغرفة')).not.toBeInTheDocument()
+    expect(screen.getByText('مكتب واحد')).toBeInTheDocument()
+    expect(screen.queryByText('1 مكاتب')).not.toBeInTheDocument()
+  })
+
+  // Regression (sweep 2026-12-28 19:54): the employee detail panel's
+  // icon-only close button had no aria-label.
+  it('employee detail close button has an accessible name', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('office-canvas'), iso(3, 3))
+    const close = await screen.findByRole('button', { name: /إغلاق|Close/ })
+    fireEvent.click(close)
+    await waitFor(() => expect(
+      screen.queryByRole('button', { name: /إغلاق|Close/ })).not.toBeInTheDocument())
+  })
+
   it('office size presets and custom size persist; shrinking is exact, huge sizes allowed', async () => {
     routeFetch({
       'GET /office/company-1/with-presence': layoutWithPresence(),

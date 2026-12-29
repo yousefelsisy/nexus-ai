@@ -5,7 +5,7 @@ from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select
 
 from app import db
@@ -18,6 +18,7 @@ from app.models.skill import EmployeeSkill, Skill, SkillUsage
 from app.netenv import proxy_kwargs
 from app.skills.service import extract_zip_skill, github_raw_candidates, parse_skill_md, seed_builtins, slugify
 from app.skills.vetting import vet_skill
+from app.text_validation import clean_display_name, clean_optional_display_name
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -48,6 +49,16 @@ class SkillCreate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     instructions: str = Field(min_length=1, max_length=200_000)
 
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return clean_display_name(v, "Name")
+
+    @field_validator("display_name")
+    @classmethod
+    def _display_name(cls, v: str | None) -> str | None:
+        return clean_optional_display_name(v, "Name")
+
 
 class SkillImport(BaseModel):
     company_id: str
@@ -59,6 +70,11 @@ class SkillImport(BaseModel):
 class SkillPatch(BaseModel):
     enabled: bool | None = None
     display_name: str | None = Field(default=None, max_length=255)
+
+    @field_validator("display_name")
+    @classmethod
+    def _display_name(cls, v: str | None) -> str | None:
+        return clean_optional_display_name(v, "Name")
     description: str | None = Field(default=None, max_length=2000)
     instructions: str | None = Field(default=None, max_length=200_000)
 
@@ -77,6 +93,12 @@ class EmployeeSkillPublic(BaseModel):
 
 
 async def _make(session, user, company_id, name, display, desc, instr, source, url=None, extra_text=""):
+    # Import paths (markdown/zip/GitHub) reach here without the API
+    # schema validators; the stored display name gets the same guard.
+    try:
+        display = clean_display_name(display or name, "Name")
+    except ValueError as e:
+        raise ValidationError(str(e)) from None
     report = vet_skill(" ".join([name or "", display or "", desc or "", instr or "", extra_text]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")

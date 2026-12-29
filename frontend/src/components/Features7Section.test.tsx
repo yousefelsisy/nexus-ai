@@ -96,6 +96,21 @@ describe('Features7Section', () => {
     expect(screen.getByText('مبيعات أقل')).toBeTruthy()
   })
 
+  // Sweep 2026-12-29 09:54: a non-image file in visual memory got a
+  // broken preview and failed only at save. Reject on pick.
+  it('rejects a non-image file in visual memory on pick', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    fireEvent.click(screen.getByRole('tab', { name: 'الذاكرة البصرية' }))
+    expect(await screen.findByText('لا توجد ذكريات بصرية بعد')).toBeTruthy()
+    const input = document.getElementById('f7-v-file') as HTMLInputElement
+    const txt = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    fireEvent.change(input, { target: { files: [txt] } })
+    expect(await screen.findByText('اختر صورة أولًا')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'حفظ الذاكرة البصرية' })).toBeDisabled()
+  })
+
   it('creates the retail COD template company and offers to open it', async () => {
     routeFetch(base)
     const onCreated = vi.fn()
@@ -118,6 +133,54 @@ describe('Features7Section', () => {
     await waitFor(() => expect(mockFetch.mock.calls.some(
       ([url, opts]) => String(url).includes('/notifications/n1/read') && opts?.method === 'POST',
     )).toBe(true))
+  })
+
+  it('meeting participant label is not block-stacked over its checkbox', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    const name = await screen.findByText('سارة')
+    // Inline display:block overrode the flex checkbox-label rule and
+    // stacked the name under the box.
+    expect((name as HTMLElement).style.display).not.toBe('block')
+    expect(name.querySelector('input[type="checkbox"]')).toBeTruthy()
+  })
+
+  it('skills store timeout shows an error with retry instead of scanning forever', async () => {
+    let storeCalls = 0
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/marketplace/skills-store')) {
+        storeCalls += 1
+        if (storeCalls === 1) throw new DOMException('timed out', 'TimeoutError')
+        return {
+          ok: true, status: 200, blob: async () => new Blob(),
+          json: async () => ({
+            items: [], total_repositories: 0, repositories_scanned: 0,
+            cached: false, stale: false, fetched_at: '', token_required: false,
+            rate_limit: { remaining: null, reset_at: null },
+          }),
+        }
+      }
+      if (url.includes('/employees')) {
+        return { ok: true, status: 200, json: async () => [], blob: async () => new Blob() }
+      }
+      if (url.includes('/meetings')) {
+        return { ok: true, status: 200, json: async () => [], blob: async () => new Blob() }
+      }
+      if (url.includes('/marketplace')) {
+        return {
+          ok: true, status: 200, blob: async () => new Blob(),
+          json: async () => ({ employee_templates: [], skills: [] }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => [], blob: async () => new Blob() }
+    })
+    render(<Features7Section companyId="c1" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'السوق' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('انتهت المهلة')
+    fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))
+    await waitFor(() => expect(storeCalls).toBe(2))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
   it('shows an error state when the backend rejects', async () => {

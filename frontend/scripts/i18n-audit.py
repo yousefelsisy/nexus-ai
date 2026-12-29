@@ -40,6 +40,15 @@ for f in sorted(glob.glob('src/**/*.ts*', recursive=True)):
 for key, value in english.items():
     if AR.search(value):
         problems.append(f'en.json: Arabic value for {key}: {value}')
+# BACKEND_STRINGS in i18n/index.ts maps backend codes (company/task/
+# senior/…) to Arabic labels that tDynamic then passes through t().
+# Those labels must exist in the catalog too, or the English UI shows
+# Arabic (sweep 2026-12-28 17:54: memory scopes الشركة/المهمة).
+index_ts = open('src/i18n/index.ts', encoding='utf8').read()
+block = index_ts[index_ts.index('BACKEND_STRINGS'):index_ts.index('export function tDynamic')]
+for label in re.findall(r":\s*'([^']*[\u0600-\u06FF][^']*)'", block):
+    if label not in catalog:
+        problems.append(f'BACKEND_STRINGS label missing from catalog: {label}')
 for path in sorted(glob.glob('src/i18n/locales/*.json')):
     dict_ = json.load(open(path, encoding='utf8'))
     missing = [k for k in catalog if k not in dict_]

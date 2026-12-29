@@ -53,6 +53,25 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'تسجيل الدخول' })).toBeInTheDocument()
   })
 
+  // Sweep 2026-12-29 09:54: editing the hash to #companies after a
+  // failed sign-in landed a signed-out visitor in the app shell
+  // ("Not authenticated" sections, Create-company button).
+  it('signed-out hash edit stays on the login page', async () => {
+    mockFetch.mockRejectedValue(new Error('Not authenticated'))
+    render(<App />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    })
+    window.location.hash = '#companies'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    fireEvent(window, new PopStateEvent('popstate'))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Not authenticated')).toBeNull()
+    window.location.hash = ''
+  })
+
   it('should display app title in login page', async () => {
     mockFetch.mockRejectedValueOnce(new Error('Not authenticated'))
 
@@ -248,6 +267,43 @@ describe('Companies List', () => {
     expect(localStorageStore['selectedCompany:user-9']).toBe('"company-9"')
     // Logout control present in the sidebar footer.
     expect(screen.getByRole('button', { name: 'تسجيل الخروج' })).toBeInTheDocument()
+  })
+
+  it('manual hash edit switches section in the same tab', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-11', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-11',
+          default_company: { id: 'company-11', name: 'Hash Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{
+          id: 'company-11', name: 'Hash Co', description: null,
+          status: 'active', created_at: '', updated_at: '', my_role: 'owner',
+        }]) }
+      }
+      if (/\/(projects|tasks|employees)(\?|$)/.test(String(url))) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    window.location.hash = ''
+    render(<App />)
+    await waitFor(() => {
+      expect(screen.getAllByText('Hash Co').length).toBeGreaterThan(0)
+    })
+    window.location.hash = '#settings'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => {
+      expect(document.getElementById('settings-language')).toBeTruthy()
+    })
+    window.location.hash = ''
   })
 
   it('default_company unlocks immediately even when the company list fails', async () => {

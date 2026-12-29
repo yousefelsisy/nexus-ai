@@ -138,7 +138,11 @@ export function refreshSession(): Promise<boolean> {
         signal: AbortSignal.timeout(15000),
       })
       if (!response.ok) {
-        clearTokens()
+        // Only an actual rejection of the refresh token ends the
+        // session. A transient failure (offline, 429, 5xx) must not
+        // destroy a remembered login: reloading while the server is
+        // briefly unreachable used to log the owner out for good.
+        if ([400, 401, 403].includes(response.status)) clearTokens()
         return false
       }
       const data: AuthResponse = await response.json()
@@ -223,7 +227,9 @@ export async function getCurrentUser(): Promise<UserPublic> {
   // owner back to the login screen on every reopen.
   if (!getAccessToken() && getRefreshToken()) await refreshSession()
   let token = getAccessToken()
-  if (!token) throw new Error('Not authenticated')
+  if (!token) {
+    throw Object.assign(new Error('Not authenticated'), { status: 401 })
+  }
 
   let response = await fetch(`${API_BASE}/auth/me`, {
     headers: {
@@ -243,7 +249,11 @@ export async function getCurrentUser(): Promise<UserPublic> {
   }
 
   if (!response.ok) {
-    throw new Error('Failed to get current user')
+    // Carry the status so callers can tell "session rejected" (401,
+    // clear tokens) from "server unreachable / busy" (keep tokens).
+    throw Object.assign(new Error('Failed to get current user'), {
+      status: response.status,
+    })
   }
 
   return response.json()

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { requestCountsRefresh } from '../shared/countsRefresh'
 import {
   listTasks,
   createTask,
@@ -46,6 +47,14 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
   const [previewBusy, setPreviewBusy] = useState(false)
   const [expectedTokens, setExpectedTokens] = useState(2000)
   const [runPreview, setRunPreview] = useState<{ task: TaskPublic; preview: PlanPreview } | null>(null)
+  // Escape closes the plan-preview dialog, like the other modals
+  // (sweep 2026-12-28: it was the one dialog Esc did nothing on).
+  useEffect(() => {
+    if (!runPreview) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRunPreview(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [runPreview])
   const [detail, setDetail] = useState<TaskPublic | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -120,6 +129,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
     setSubmitting(true)
     try {
       const task = await createTask(companyId, newTitle, newPrompt, selectedEmployeeId, requiresApproval)
+      requestCountsRefresh()
       notify('success', t("تم إنشاء المهمة"))
       setTasks(prev => [...prev, task])
       draftMeta.discard()

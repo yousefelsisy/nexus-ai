@@ -31,6 +31,7 @@ from typing import Literal
 import structlog
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -182,10 +183,9 @@ def _resolve_folder_path(raw: str | None, name: str) -> str:
 
 
 def _clean_name(v: str) -> str:
-    v = v.strip()
-    if not v:
-        raise ValueError("Name cannot be empty")
-    return v
+    from app.text_validation import clean_display_name
+
+    return clean_display_name(v, "Name")
 
 
 def _clean_optional_id(v: str | None) -> str | None:
@@ -426,7 +426,9 @@ async def delete_project(project_id: str, user: User = Depends(get_current_user)
     async with db.async_session_factory() as session:
         project, role = await _get_project_for(session, project_id, user, CompanyRole.ADMIN)
         snapshot = _public(project, role)
-        await session.delete(project)
+        result = await session.execute(sql_delete(Project).where(Project.id == project.id))
+        if result.rowcount != 1:
+            raise NotFoundError("Project not found")
         await session.commit()
     logger.info("project_deleted", project_id=project_id, user_id=user.id)
     return snapshot

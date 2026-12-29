@@ -43,3 +43,38 @@ describe('PresenceStrip', () => {
     expect(await screen.findByText(/لا موظفين بعد/)).toBeTruthy()
   })
 })
+
+describe('PresenceStrip refresh', () => {
+  it('re-polls even while sync is live so a first employee appears', async () => {
+    const { act } = await import('@testing-library/react')
+    vi.useFakeTimers()
+    try {
+      const base = {
+        company_id: 'c1', generated_at: '', active_tasks: [], pending_approvals: [],
+        live: { poll_url: '', events_url: '', recommended_poll_seconds: 5 },
+        summary: { employees_total: 0, employees_active: 0, working: 0, waiting_approval: 0, waiting_input: 0, blocked: 0, idle: 0, tasks_by_status: {}, active_tasks: 0, pending_approvals: 0, unread_notifications: 0 },
+        employees: [] as never[],
+      }
+      mockPresence
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({
+          ...base,
+          summary: { ...base.summary, employees_total: 1, employees_active: 1, idle: 1 },
+          employees: [
+            { employee_id: 'e1', name: 'Alice', title: 'CEO', status: 'idle', status_text: 'Available', current_task: null },
+          ] as never[],
+        })
+      render(<PresenceStrip companyId="c1" onNavigate={vi.fn()} />)
+      await act(async () => { await Promise.resolve() })
+      expect(screen.getByText(/لا موظفين بعد/)).toBeTruthy()
+      // getSyncStatus mock returns 'polling' here; the 15s live-path
+      // refresh shares this interval, so advancing past it must reload.
+      await act(async () => { vi.advanceTimersByTime(15000) })
+      await act(async () => { await Promise.resolve() })
+      expect(mockPresence.mock.calls.length).toBeGreaterThan(1)
+      expect(screen.queryByText(/لا موظفين بعد/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

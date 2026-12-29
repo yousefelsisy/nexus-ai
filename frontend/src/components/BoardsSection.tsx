@@ -68,6 +68,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const [addCardTitle, setAddCardTitle] = useState('')
   const [addCardBody, setAddCardBody] = useState('')
   const [addCardError, setAddCardError] = useState<string | null>(null)
+  const [creatingCard, setCreatingCard] = useState(false)
 
   // Employee options for memory board filter
   useEffect(() => {
@@ -183,7 +184,12 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   }
 
   const handleCreateCard = async () => {
+    // Guard against double-clicks: the modal stays open until the
+    // request lands, so a second click used to create a twin card
+    // (sweep 2026-12-28 20:54, reproduced live).
+    if (creatingCard) return
     if (!addCardTitle.trim()) { setAddCardError(t("أدخل عنوان البطاقة")); return }
+    setCreatingCard(true)
     try {
       setAddCardError(null)
       const data: BoardCardCreate = {
@@ -212,6 +218,8 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
       setAddCardColumn('planned')
     } catch (err) {
       setAddCardError(friendlyError(err, t("فشل إنشاء البطاقة")))
+    } finally {
+      setCreatingCard(false)
     }
   }
 
@@ -344,6 +352,10 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   <span className="status-badge" style={{
                     backgroundColor: columnKey === 'planned' ? '#96600a' :
                                    columnKey === 'in_progress' ? '#0e7490' : '#146c43',
+                    // Dark badge backgrounds need light text: the
+                    // inherited ink made the count unreadable
+                    // (sweep 2026-12-29 09:54).
+                    color: '#fff',
                     fontSize: '0.82rem',
                     padding: '2px 8px',
                   }}>{column.cards.length}</span>
@@ -406,7 +418,12 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                       }}>
                         {card.employee_id && <span>{employees.find(e => e.id === card.employee_id)?.name || t("الموظف")}</span>}
                         <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
-                          {getColumnOrder().filter(c => c !== card.column).map(col => (
+                          {/* Task-generated cards follow the task's status;
+                              the backend rejects moving them (sweep
+                              2026-12-28: move PATCH 404'd on task_<id>).
+                              Only manual cards get move buttons, like
+                              delete below. */}
+                          {!card.task_id && getColumnOrder().filter(c => c !== card.column).map(col => (
                             <button
                               key={col}
                               className="btn btn-secondary"
@@ -582,9 +599,9 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-sm)' }}>
                   <div>
                     <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{hr.title}</h4>
-                    <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("الدور:")}{hr.role_needed}</p>
+                    <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("الدور:") + ' '}{hr.role_needed}</p>
                   </div>
-                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[hr.status] || '#64748b', fontSize: '0.82rem' }}>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[hr.status] || '#64748b', color: '#fff', fontSize: '0.82rem' }}>
                     {STATUS_LABELS[hr.status] || hr.status}
                   </span>
                 </div>
@@ -593,7 +610,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                 )}
                 {hr.proposed_name && (
                   <div style={{ backgroundColor: 'var(--color-bg-secondary)', padding: 'var(--spacing-sm)', borderRadius: 'var(--border-radius)', marginBottom: 'var(--spacing-sm)', fontSize: '0.875rem' }}>
-                    <strong>{t("المقترح:")}</strong> {hr.proposed_name}{t("— الرتبة:")}{hr.proposed_rank}
+                    <strong>{t("المقترح:")}</strong> {hr.proposed_name} {t("— الرتبة:") + ' '}{hr.proposed_rank}
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 'var(--spacing-sm)', flexWrap: 'wrap' }}>
@@ -652,10 +669,10 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--spacing-sm)' }}>
                   <div>
-                    <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{t("إجراء:")}{prop.action}</h4>
+                    <h4 style={{ margin: '0 0 var(--spacing-xs)' }}>{t("إجراء:") + ' '}{prop.action}</h4>
                     <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{t("من موظف:")} {employees.find(e => e.id === prop.from_employee_id)?.name || t("الموظف")}</p>
                   </div>
-                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[prop.status] || '#64748b', fontSize: '0.82rem' }}>
+                  <span className="status-badge" style={{ backgroundColor: STATUS_COLORS[prop.status] || '#64748b', color: '#fff', fontSize: '0.82rem' }}>
                     {STATUS_LABELS[prop.status] || prop.status}
                   </span>
                 </div>
@@ -772,8 +789,8 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
               </select>
             </div>
             <div className="form-group">
-              <label htmlFor="add-card-title">{t("العنوان *")}</label>
-              <input id="add-card-title" type="text" value={addCardTitle} onChange={e => setAddCardTitle(e.target.value)} placeholder={t("عنوان البطاقة")} autoFocus />
+              <label htmlFor="add-card-title-input">{t("العنوان *")}</label>
+              <input id="add-card-title-input" type="text" value={addCardTitle} onChange={e => setAddCardTitle(e.target.value)} placeholder={t("عنوان البطاقة")} autoFocus />
             </div>
             <div className="form-group">
               <label htmlFor="add-card-body">{t("الوصف")}</label>
@@ -781,7 +798,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
             </div>
             <div className="modal-actions">
               <button className="btn btn-secondary" onClick={() => setShowAddCard(false)}>{t("إلغاء")}</button>
-              <button className="btn btn-primary" onClick={handleCreateCard}>{t("إضافة")}</button>
+              <button className="btn btn-primary" onClick={handleCreateCard} disabled={creatingCard}>{t("إضافة")}</button>
             </div>
           </div>
         </div>

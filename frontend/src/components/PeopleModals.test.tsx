@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { EmployeesSection } from './EmployeesSection'
 import { DepartmentsSection } from './DepartmentsSection'
 import * as employeesApi from '../api/employees'
+import * as providersApi from '../api/providers'
 import * as orgApi from '../api/org'
 
 vi.mock('../api/employees', () => ({
@@ -16,7 +17,12 @@ vi.mock('../api/employees', () => ({
   MEMORY_SCOPES: [{ value: 'company', label: 'شركة' }],
   ACTION_PERMISSIONS: [{ key: 'can_hire', label: 'توظيف' }],
 }))
-vi.mock('../api/providers', () => ({ listProviders: vi.fn(async () => []) }))
+vi.mock('../api/providers', () => ({
+  listProviders: vi.fn(async () => [{
+    id: 'p1', name: 'Mock', base_url: 'http://127.0.0.1:9/v1', status: 'active',
+    created_at: '', updated_at: '', has_secret: false,
+  }]),
+}))
 vi.mock('../api/tasks', () => ({ listTasks: vi.fn(async () => []) }))
 vi.mock('../api/companies', () => ({ listCompanies: vi.fn(async () => []) }))
 vi.mock('../api/org', () => ({
@@ -69,6 +75,31 @@ describe('employee create modal', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'حفظ' }))
     await waitFor(() => expect(employeesApi.createEmployee).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  // Regression (sweep 2026-12-28 18:54): select provider, type a model,
+  // clear the provider, save — the hidden model was submitted as an
+  // orphan, so the drawer showed a model while plan preview said
+  // "Model: Unknown". Clearing the provider must clear the model.
+  it('does not submit an orphan model when the provider is cleared', async () => {
+    render(<EmployeesSection companyId="company-1" />)
+    fireEvent.click((await screen.findAllByRole('button', { name: 'إنشاء موظف' }))[0])
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('الاسم'), { target: { value: 'عمر' } })
+    fireEvent.change(within(dialog).getByLabelText('الدور'), { target: { value: 'كاتب' } })
+    // The dropdown must ask for providers usable in this company,
+    // not the caller's own (those 403 on save in another's company).
+    expect(providersApi.listProviders).toHaveBeenCalledWith('company-1')
+    const providerSelect = within(dialog).getByLabelText('المزود')
+    await waitFor(() => expect(within(dialog).getByRole('option', { name: 'Mock' })).toBeInTheDocument())
+    fireEvent.change(providerSelect, { target: { value: 'p1' } })
+    fireEvent.change(within(dialog).getByLabelText('معرف النموذج'), { target: { value: 'gpt-4' } })
+    fireEvent.change(providerSelect, { target: { value: '' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'حفظ' }))
+    await waitFor(() => expect(employeesApi.createEmployee).toHaveBeenCalledWith(
+      'company-1',
+      expect.objectContaining({ provider_connection_id: null, provider_model_id: null }),
+    ))
   })
 })
 

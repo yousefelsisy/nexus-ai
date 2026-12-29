@@ -20,10 +20,34 @@ from app.errors import (
     ValidationError,
 )
 from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
+from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/employees", tags=["employees"])
+
+
+def _clean_model_id(v: str | None) -> str | None:
+    # Model ids land in a String(255) column and are sent verbatim to
+    # the provider; unbounded/control-char values (10k chars, NUL, bidi
+    # overrides) were accepted and stored. Same rules as display names.
+    if v is None:
+        return v
+    return clean_display_name(v, "Model")
+
+
+def _clean_action_permissions(v: dict | None) -> dict | None:
+    # Only seven permission keys are ever consulted; an unbounded dict
+    # is pure storage bloat. Cap entries/key length, keep unknown keys
+    # (forward compatibility) but reject control characters in keys.
+    if v is None:
+        return v
+    if len(v) > 32:
+        raise ValueError("action_permissions may contain at most 32 entries")
+    for key in v:
+        if len(key) > 64 or any(ord(ch) < 32 for ch in key):
+            raise ValueError(f"Invalid action permission key: {key!r}")
+    return v
 
 
 # --- Pydantic Models ---
@@ -36,8 +60,8 @@ class EmployeeCreate(BaseModel):
     role: str = Field(min_length=1, max_length=255)
     system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
-    provider_model_id: str | None = None
-    per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    provider_model_id: str | None = Field(default=None, max_length=255)
+    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
     # New fields
     department_id: str | None = None
     rank: str = EmployeeRank.MEMBER.value
@@ -50,16 +74,22 @@ class EmployeeCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip()
+        return clean_display_name(v)
 
     @field_validator("role")
     @classmethod
     def validate_role(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Role cannot be empty")
-        return v.strip()
+        return clean_display_name(v, "Role")
+
+    @field_validator("provider_model_id")
+    @classmethod
+    def validate_model_id(cls, v: str | None) -> str | None:
+        return _clean_model_id(v)
+
+    @field_validator("action_permissions")
+    @classmethod
+    def validate_action_permissions(cls, v: dict | None) -> dict | None:
+        return _clean_action_permissions(v)
 
     @field_validator("rank")
     @classmethod
@@ -85,6 +115,7 @@ class EmployeeCreate(BaseModel):
             for scope in v:
                 if scope not in valid_scopes:
                     raise ValueError(f"Invalid memory scope: {scope}. Must be one of: {', '.join(valid_scopes)}")
+            return list(dict.fromkeys(v))
         return v
     @field_validator(
         "provider_connection_id", "provider_model_id", "department_id",
@@ -105,8 +136,8 @@ class EmployeeUpdate(BaseModel):
     role: str | None = Field(default=None, max_length=255)
     system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
-    provider_model_id: str | None = None
-    per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    provider_model_id: str | None = Field(default=None, max_length=255)
+    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
     status: str | None = Field(default=None, max_length=32)
     # New fields
     department_id: str | None = None
@@ -120,16 +151,22 @@ class EmployeeUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Name cannot be empty")
-        return v.strip() if v else v
+        return clean_display_name(v) if v is not None else v
 
     @field_validator("role")
     @classmethod
     def validate_role(cls, v: str | None) -> str | None:
-        if v is not None and not v.strip():
-            raise ValueError("Role cannot be empty")
-        return v.strip() if v else v
+        return clean_display_name(v, "Role") if v is not None else v
+
+    @field_validator("provider_model_id")
+    @classmethod
+    def validate_model_id(cls, v: str | None) -> str | None:
+        return _clean_model_id(v)
+
+    @field_validator("action_permissions")
+    @classmethod
+    def validate_action_permissions(cls, v: dict | None) -> dict | None:
+        return _clean_action_permissions(v)
 
     @field_validator("rank")
     @classmethod
@@ -157,6 +194,7 @@ class EmployeeUpdate(BaseModel):
             for scope in v:
                 if scope not in valid_scopes:
                     raise ValueError(f"Invalid memory scope: {scope}. Must be one of: {', '.join(valid_scopes)}")
+            return list(dict.fromkeys(v))
         return v
     @field_validator(
         "provider_connection_id", "provider_model_id", "department_id",
@@ -540,10 +578,50 @@ async def delete_employee(
         if not employee:
             raise NotFoundError("Employee not found")
 
-        from sqlalchemy import delete
+        from sqlalchemy import delete, update
         from sqlalchemy.exc import IntegrityError
 
         from app.errors import ConflictError
+        from app.features7.models import VisualMemory
+        from app.models.board_card import BoardCard
+        from app.models.department import Department
+        from app.models.mcp_server import McpServer
+        from app.models.memory import Memory
+        from app.models.skill import EmployeeSkill
+        from app.models.tool_grant import ToolGrant
+
+        # Configuration references are not history: an employee whose
+        # only links are tool grants, skill assignments, a board-card
+        # assignment, or being someone's manager/head must be
+        # deletable without first hunting down and revoking each one
+        # (the old code reported a misleading "has tasks, chats or
+        # other history" conflict). Clear/null them in the same
+        # transaction; real history (tasks, chats, tool executions,
+        # skill usage) still blocks via the FK check below.
+        await session.execute(delete(ToolGrant).where(ToolGrant.employee_id == employee_id))
+        await session.execute(
+            delete(EmployeeSkill).where(EmployeeSkill.employee_id == employee_id)
+        )
+        await session.execute(
+            update(EmployeeSkill)
+            .where(EmployeeSkill.assigned_by == employee_id)
+            .values(assigned_by=None)
+        )
+        for model in (BoardCard, McpServer, Memory, VisualMemory):
+            await session.execute(
+                update(model).where(model.employee_id == employee_id).values(employee_id=None)
+            )
+        await session.execute(
+            update(Employee).where(Employee.manager_id == employee_id).values(manager_id=None)
+        )
+        await session.execute(
+            update(Employee).where(Employee.assigner_id == employee_id).values(assigner_id=None)
+        )
+        await session.execute(
+            update(Department)
+            .where(Department.head_employee_id == employee_id)
+            .values(head_employee_id=None)
+        )
 
         stmt = delete(Employee).where(Employee.id == employee_id)
         try:

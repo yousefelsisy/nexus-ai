@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { notify } from './Toasts'
 import { listApprovals, approveRequest, rejectRequest, ApprovalRequest } from '../api/approvals'
+import { listTasks } from '../api/tasks'
 import {t, tDynamic } from '../i18n'
 import { EmptyState } from './uiStates'
 import { FOCUS_EVENT, SYNC_EVENT } from '../api/ux'
@@ -11,6 +12,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [focusId, setFocusId] = useState<string | null>(null)
+  const [taskTitles, setTaskTitles] = useState<Record<string, string>>({})
 
   const seqRef = useRef(0)
   const load = async () => {
@@ -19,6 +21,18 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
     try {
       const r = await listApprovals(companyId)
       if (seqRef.current === seq) { setItems(r); setError(null) }
+      // Cards must say WHICH task is waiting: the approvals payload
+      // only carries task_id, so resolve titles best-effort (a failed
+      // lookup keeps the cards, just without the title line).
+      if (r.some(a => a.task_id)) {
+        listTasks(companyId)
+          .then(tasks => {
+            if (seqRef.current === seq) {
+              setTaskTitles(Object.fromEntries(tasks.map(tk => [tk.id, tk.title])))
+            }
+          })
+          .catch(() => { /* titles are decoration, decisions still work */ })
+      }
     } catch {
       // Keep previous requests visible on a failed refetch.
       if (seqRef.current === seq) setError(t("تعذر تحميل طلبات الموافقة"))
@@ -32,6 +46,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
     seqRef.current += 1
     setLoading(true)
     setItems([])
+    setTaskTitles({})
     setFocusId(null)
     setError(null)
     load()
@@ -91,7 +106,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
   return (
     <div>
       <div className="section-header"><h2>{t("طلبات الموافقة")}</h2></div>
-      {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("موافقة")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
+      {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("اعتماد")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
       {error && (
         <div className="error-message error-state" role="alert">
           <span>{error}</span>
@@ -106,6 +121,9 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
             <div style={{ marginBottom: 8 }}>
               <strong>{a.approval_type === 'budget' ? t("موافقة ميزانية") : t("موافقة يدوية")}</strong>
             </div>
+            {a.task_id && taskTitles[a.task_id] && (
+              <p className="muted" style={{ marginBottom: 8 }}>{t("مهمة")}: {taskTitles[a.task_id]}</p>
+            )}
             {a.reason && <p style={{ marginBottom: 12 }}>{tDynamic(a.reason)}</p>}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               <button className="btn" disabled={busy === a.id} onClick={() => act(a.id, 'approve')}>{t("موافقة وتشغيل")}</button>

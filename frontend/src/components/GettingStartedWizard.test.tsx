@@ -195,6 +195,7 @@ describe('GettingStartedWizard', () => {
     fireEvent.change(screen.getByLabelText('Base URL'), {
       target: { value: 'http://127.0.0.1:11434/v1' },
     })
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'llama3' } })
     fireEvent.change(screen.getByLabelText(/Secret\/Key/), {
       target: { value: 'super-secret-value' },
     })
@@ -205,6 +206,36 @@ describe('GettingStartedWizard', () => {
     expect(localStorage.getItem('nexus-getting-started-v1:u1')).not.toContain(
       'super-secret-value',
     )
+  })
+
+  it('requires a model with a provider and passes it to the CEO', async () => {
+    saveWizardProgress(
+      { ...defaultWizardProgress('en'), usedBefore: false, step: 4, companyId: 'company-1' },
+      'u1',
+    )
+    render(<GettingStartedWizard userId="u1" initialStep={4} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Provider name'), { target: { value: 'Local' } })
+    fireEvent.change(screen.getByLabelText('Base URL'), {
+      target: { value: 'http://127.0.0.1:11434/v1' },
+    })
+    // No model yet: a CEO created from this provider could not chat
+    // or run tasks, so the step must not advance.
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'AI provider (optional)' })).toBeInTheDocument(),
+    )
+    expect(createProvider).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'llama3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'CEO or first employee' })).toBeInTheDocument(),
+    )
+    fireEvent.change(screen.getByLabelText('Employee name'), { target: { value: 'Ada' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(createEmployee).toHaveBeenCalled())
+    const employeeData = vi.mocked(createEmployee).mock.calls[0][1]
+    expect(employeeData.provider_connection_id).toBe('provider-1')
+    expect(employeeData.provider_model_id).toBe('llama3')
   })
 
   it('skipping a step advances without creating anything', async () => {

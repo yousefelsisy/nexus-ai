@@ -310,6 +310,7 @@ async def post_message(
     # Get provider connection for employee reply
     provider_secret_value = None
     provider_base_url = None
+    provider_owner_id = None
     model_id = emp_model_id
 
     if emp_provider_id and emp_model_id:
@@ -322,6 +323,7 @@ async def post_message(
             provider = (await session.execute(prov_stmt)).scalar_one_or_none()
             if provider:
                 provider_base_url = provider.base_url
+                provider_owner_id = provider.owner_user_id
                 provider_secret_value = retrieve_secret(provider.secret_ref) if provider.secret_ref else None
 
     # Prepare the prompt with memory injection
@@ -375,6 +377,12 @@ async def post_message(
                 messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": updated_prompt}]
 
                 try:
+                    # Call-time SSRF re-check (legacy row / DNS changed).
+                    from app.netenv import provider_call_blocked_reason
+
+                    _blocked = await provider_call_blocked_reason(provider_owner_id, provider_base_url)
+                    if _blocked:
+                        raise ValueError(_blocked)
                     completion = await adapter.chat_completion_messages(
                         messages=messages,
                         tools=[],
@@ -387,6 +395,13 @@ async def post_message(
                     if not reply_content and getattr(completion, "choices", None):
                         choice = completion.choices[0]
                         reply_content = choice.get("message", {}).get("content", "") if isinstance(choice, dict) else ""
+                    if not isinstance(reply_content, str):
+                        reply_content = ""
+                    # Provider payload is untrusted: cap what gets stored
+                    # and re-served as a chat message (see adapter caps).
+                    from app.adapters.openai import MAX_COMPLETION_TEXT_CHARS
+
+                    reply_content = reply_content[:MAX_COMPLETION_TEXT_CHARS]
 
                     # Create employee message
                     emp_msg = ChatMessage(
@@ -438,9 +453,9 @@ class DirectiveCreate(BaseModel):
     @field_validator("title")
     @classmethod
     def _title_not_blank(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        from app.text_validation import clean_display_name
+
+        return clean_display_name(v, "Title")
 
     @field_validator("department_id", mode="before")
     @classmethod

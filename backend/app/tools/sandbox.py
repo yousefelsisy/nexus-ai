@@ -1,12 +1,18 @@
 """Sandboxed Python execution with resource limits.
 
 Process-level isolation using rlimits and subprocess.
-NOTE: This provides process-level isolation only. Network access is not
-guaranteed to be blocked at the process level on all platforms.
-For stronger isolation, consider container-based sandboxing (future phase).
+NOTE: This provides process-level isolation only. The child's audit
+hook blocks credential files, child processes, ctypes native calls,
+and connections to loopback/private/link-local addresses (public
+network stays reachable, matching the web tools' SSRF policy), but
+it is not a container: a prebuilt native extension smuggled in as
+bytes could still bypass it, which is why granting code.execute
+stays instance-admin-only.
 """
 
+import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -20,6 +26,186 @@ try:
     HAS_RESOURCE = True
 except ImportError:
     HAS_RESOURCE = False
+
+
+def _blocked_paths() -> dict:
+    """Paths sandboxed code must never open, mirroring the
+    filesystem-tool policy in app.tools.permissions: credential
+    files anywhere, sensitive directories (~/.ssh, ~/.aws, the
+    app's secret/data dirs), and the application database.
+    Managed project folders stay usable. Computed in the parent
+    because the child's HOME is the sandbox workdir."""
+    home = Path.home()
+    dirs = [
+        home / ".ssh", home / ".nexus-ai", home / ".aws",
+        home / ".gnupg", home / ".kube", home / ".docker",
+    ]
+    for env in ("NEXUS_SECRET_DIR", "NEXUS_DATA_DIR"):
+        if os.environ.get(env):
+            dirs.append(Path(os.environ[env]).expanduser())
+    files: list[Path] = []
+    try:
+        from urllib.parse import unquote
+
+        from app.config import settings
+
+        m = re.match(r"sqlite(?:\+aiosqlite)?:///(.+)", settings.DATABASE_URL or "")
+        if m and m.group(1) != ":memory:":
+            db = Path(unquote(m.group(1))).expanduser().resolve()
+            files = [db, Path(str(db) + "-wal"), Path(str(db) + "-shm")]
+    except Exception:
+        pass
+    projects = Path(
+        os.environ.get("NEXUS_PROJECTS_DIR") or home / ".nexus-ai" / "projects"
+    ).expanduser().resolve()
+    return {
+        "dirs": [str(d.resolve()) for d in dirs],
+        "files": [str(f) for f in files],
+        "projects": str(projects),
+    }
+
+
+# Child-side wrapper: installs an audit hook (which user code
+# cannot remove) before executing the submitted code, so
+# code.execute cannot simply open() the credential files and
+# secret directories that every other tool keeps blocked even
+# under a full grant. Child processes are refused for the same
+# reason (a fresh interpreter would not carry the hook), ctypes
+# native calls are refused (libc fopen read straight past the
+# open() check -- verified live 2026-12-29), and socket
+# connections to loopback/private/link-local addresses are refused
+# (sandboxed code reached the app's own loopback API even though
+# web.fetch blocks it; public addresses stay reachable, same
+# policy as app.netenv). This is defence in depth on top of
+# process isolation, not a container: a prebuilt native extension
+# smuggled in as bytes can still bypass it, which is why granting
+# code.execute stays instance-admin-only.
+_WRAPPER = r"""
+import ipaddress, json, os, re, socket, sys
+from pathlib import Path
+
+_cfg = json.loads(sys.argv[2])
+_blocked_dirs = [Path(d) for d in _cfg["dirs"]]
+_blocked_files = {Path(f) for f in _cfg["files"]}
+_projects = Path(_cfg["projects"])
+
+def _is_credential(name):
+    return (
+        name in ("jwt.secret", "secrets.json", "secret.key", ".env",
+                 ".npmrc", ".netrc", ".pypirc", ".git-credentials",
+                 ".dockercfg", "credentials")
+        or name.startswith((".env.", "credentials"))
+        or re.search(r"(^|[._-])secrets?([._-]|$)", name)
+        or re.search(r"(^|[._-])passwords?([._-]|$)", name)
+        or name.endswith((".pem", ".key", ".keystore", ".pfx", ".p12"))
+        or name.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
+    )
+
+# Same nonpublic ranges as app.netenv (deliberately not
+# "not ip.is_global": 198.18.0.0/15 fake-IP proxies must keep
+# working for public names).
+_NONPUBLIC = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7",
+    "fe80::/10")]
+
+def _ip_nonpublic(ip):
+    return any(ip.version == net.version and ip in net for net in _NONPUBLIC)
+
+def _literal_ip(host):
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    # inet_aton forms (2130706433, 0x7f000001, 0177.0.0.1, 127.1)
+    if host and all(c in "0123456789abcdefx." for c in host.lower()):
+        try:
+            return ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            return None
+    return None
+
+def _host_nonpublic(host):
+    host = (host or "").lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith((".local", ".internal")):
+        return True
+    ip = _literal_ip(host)
+    if ip is not None:
+        return _ip_nonpublic(ip)
+    # Hostname: block if any answer is nonpublic (DNS-based SSRF).
+    # Resolution failure lets the real connect fail on its own.
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            if _ip_nonpublic(ipaddress.ip_address(info[4][0])):
+                return True
+        except ValueError:
+            continue
+    return False
+
+def _check_socket_address(address):
+    # AF_UNIX paths (docker.sock & friends) are never legitimate here.
+    if isinstance(address, (str, bytes)):
+        raise PermissionError("Sandboxed code cannot use Unix sockets")
+    if isinstance(address, tuple) and address:
+        host = address[0]
+        if isinstance(host, bytes):
+            host = os.fsdecode(host)
+        if isinstance(host, str) and _host_nonpublic(host):
+            raise PermissionError(
+                "Sandboxed code cannot connect to private/loopback addresses")
+
+def _hook(event, args):
+    if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn"):
+        raise PermissionError("Sandboxed code cannot start child processes")
+    if event == "ctypes.dlopen" and args and args[0]:
+        raise PermissionError("Sandboxed code cannot load native libraries")
+    if event == "ctypes.dlsym":
+        raise PermissionError("Sandboxed code cannot call native functions")
+    if event in ("socket.connect", "socket.sendto", "socket.sendmsg") and len(args) > 1:
+        _check_socket_address(args[1])
+        return
+    if event == "socket.bind" and len(args) > 1:
+        # Listening is fine on loopback only; binding all interfaces
+        # would expose a service on the LAN for the run's lifetime.
+        address = args[1]
+        if isinstance(address, (str, bytes)):
+            raise PermissionError("Sandboxed code cannot use Unix sockets")
+        host = address[0] if isinstance(address, tuple) and address else ""
+        if isinstance(host, bytes):
+            host = os.fsdecode(host)
+        ip = _literal_ip(host) if isinstance(host, str) and host else None
+        if not (ip is not None and ip.is_loopback):
+            raise PermissionError("Sandboxed code can only bind loopback")
+        return
+    if event != "open" or not args:
+        return
+    raw = args[0]
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    if not isinstance(raw, str) or not raw:
+        return
+    try:
+        path = Path(raw).expanduser().resolve()
+    except Exception:
+        return
+    if _is_credential(path.name.lower()) or path in _blocked_files:
+        raise PermissionError(f"Sandboxed code cannot open credential file: {path.name}")
+    in_projects = path == _projects or _projects in path.parents
+    for d in _blocked_dirs:
+        if path == d or d in path.parents:
+            if in_projects and d in (_projects, *_projects.parents):
+                continue
+            raise PermissionError("Sandboxed code cannot open files in a sensitive directory")
+
+with open(sys.argv[1], encoding="utf-8") as _f:
+    _code = _f.read()
+sys.addaudithook(_hook)
+exec(compile(_code, "<code.execute>", "exec"), {"__name__": "__main__", "__file__": sys.argv[1]})
+"""
 
 
 def run_python_sandboxed(
@@ -90,7 +276,10 @@ def run_python_sandboxed(
 
     try:
         proc = subprocess.Popen(
-            [sys.executable, "-I", "-c", code],
+            [
+                sys.executable, "-I", "-c", _WRAPPER,
+                str(code_file), json.dumps(_blocked_paths()),
+            ],
             cwd=workdir,
             env=env,
             stdout=subprocess.PIPE,

@@ -133,3 +133,21 @@ describe('MemorySection', () => {
     vi.useRealTimers()
   })
 })
+
+// Regression (sweep 2026-12-28 17:54): the empty-title validation banner
+// offered "Retry", which only reloads memories. No Retry for validation.
+describe('MemorySection validation error', () => {
+  beforeEach(() => {
+    localStorage.setItem('access_token', 'mock-token')
+    mockFetch.mockReset()
+  })
+  afterEach(() => cleanup())
+
+  it('shows no Retry button when title/content are empty', async () => {
+    routeFetch({ 'GET /memory?company_id': [], 'GET /employees': [] })
+    render(<MemorySection companyId="company-1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'إضافة' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('املأ جميع الحقول المطلوبة')
+    expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
+  })
+})

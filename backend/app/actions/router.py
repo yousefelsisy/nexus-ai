@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
@@ -37,6 +37,7 @@ from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
 from app.models.proposal import Proposal, ProposalStatus
 from app.models.task import Task, TaskStatus
+from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
 
@@ -50,8 +51,15 @@ class AgentActionPayload(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     employee_id: str
-    action: str
+    action: str = Field(max_length=64)
     payload: dict = {}
+
+    @field_validator("payload")
+    @classmethod
+    def _payload_size(cls, v):
+        if len(json.dumps(v, ensure_ascii=False, default=str)) > 50_000:
+            raise ValueError("payload is too large (max 50000 characters)")
+        return v
 
     @field_validator("action")
     @classmethod
@@ -82,9 +90,16 @@ class AgentActionResult(BaseModel):
 class ProposalDecision(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    decision: str  # "approve", "reject", "forward"
-    note: str | None = None
+    decision: str = Field(max_length=32)  # "approve", "reject", "forward"
+    note: str | None = Field(default=None, max_length=2000)
     action_payload: dict | None = None
+
+    @field_validator("action_payload")
+    @classmethod
+    def _action_payload_size(cls, v):
+        if v is not None and len(json.dumps(v, ensure_ascii=False, default=str)) > 50_000:
+            raise ValueError("action_payload is too large (max 50000 characters)")
+        return v
 
 
 class ProposalPublic(BaseModel):
@@ -212,9 +227,13 @@ async def execute_action(
             _head = await session.get(Employee, dept_data["head_employee_id"])
             if not _head or _head.company_id != company_id:
                 raise ValidationError("Head employee not in this company")
+        try:
+            _dept_name = clean_display_name(dept_data.get("name") or "New Department", "Name")[:255]
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
         dept = Department(
             company_id=company_id,
-            name=(dept_data.get("name") or "New Department").strip()[:255],
+            name=_dept_name,
             description=dept_data.get("description"),
             color=dept_data.get("color"),
             head_employee_id=dept_data.get("head_employee_id") or None,
@@ -258,6 +277,10 @@ async def execute_action(
         _name = hr.proposed_name or hire_data.get("name")
         if not _name or not str(_name).strip():
             raise ValidationError("Employee name is required to hire")
+        try:
+            _name = clean_display_name(str(_name), "Name")
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
         # Create employee from proposal
         new_emp = Employee(
             company_id=company_id,
@@ -314,6 +337,10 @@ async def execute_action(
         _prompt = task_data.get("prompt", "")
         if not isinstance(_title, str) or not _title.strip():
             raise ValidationError("task_data.title must be a non-empty string")
+        try:
+            _title = clean_display_name(_title, "Title")
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
         if not isinstance(_prompt, str) or not _prompt.strip():
             raise ValidationError("task_data.prompt must be a non-empty string")
         task = Task(
@@ -523,6 +550,21 @@ async def decide_proposal(
             )
 
         if decision.decision == "approve":
+            # Atomically claim pending -> approved before executing:
+            # concurrent approve/reject both winning executed the
+            # action (possibly twice) under a rejected proposal.
+            claim = await session.execute(
+                update(Proposal)
+                .where(
+                    Proposal.id == proposal_id,
+                    Proposal.company_id == company_id,
+                    Proposal.status == ProposalStatus.PENDING,
+                )
+                .values(status=ProposalStatus.APPROVED)
+            )
+            if claim.rowcount != 1:
+                await session.rollback()
+                raise NotFoundError("Proposal not found or not pending")
             # Execute the action
             try:
                 payload = json.loads(proposal.payload) if isinstance(proposal.payload, str) else proposal.payload
@@ -541,6 +583,21 @@ async def decide_proposal(
                 proposal.executed_at = datetime.now(UTC).replace(tzinfo=None)
 
         elif decision.decision == "reject":
+            claim = await session.execute(
+                update(Proposal)
+                .where(
+                    Proposal.id == proposal_id,
+                    Proposal.company_id == company_id,
+                    Proposal.status == ProposalStatus.PENDING,
+                )
+                .values(
+                    status=ProposalStatus.REJECTED,
+                    result=decision.note or "Rejected by reviewer",
+                )
+            )
+            if claim.rowcount != 1:
+                await session.rollback()
+                raise NotFoundError("Proposal not found or not pending")
             proposal.status = ProposalStatus.REJECTED
             proposal.result = decision.note or "Rejected by reviewer"
 
@@ -565,10 +622,10 @@ async def decide_proposal(
                 )
                 if ceo and (not reviewer or ceo.id != reviewer.id):
                     next_manager = ceo
-            proposal.status = ProposalStatus.PENDING
-            proposal.current_reviewer_employee_id = next_manager.id if next_manager else None
+            old_reviewer = proposal.current_reviewer_employee_id
+            old_history = proposal.history
             try:
-                history = json.loads(proposal.history) if proposal.history else []
+                history = json.loads(old_history) if old_history else []
             except (json.JSONDecodeError, TypeError):
                 history = []
             if not isinstance(history, list):
@@ -581,6 +638,31 @@ async def decide_proposal(
                     "at": datetime.now(UTC).isoformat(),
                 }
             )
+            # Conditional forward: only if still pending with the
+            # reviewer/history we read (a concurrent decision wins).
+            claim = await session.execute(
+                update(Proposal)
+                .where(
+                    Proposal.id == proposal_id,
+                    Proposal.company_id == company_id,
+                    Proposal.status == ProposalStatus.PENDING,
+                    Proposal.current_reviewer_employee_id.is_(old_reviewer)
+                    if old_reviewer is None
+                    else Proposal.current_reviewer_employee_id == old_reviewer,
+                    Proposal.history.is_(old_history)
+                    if old_history is None
+                    else Proposal.history == old_history,
+                )
+                .values(
+                    status=ProposalStatus.PENDING,
+                    current_reviewer_employee_id=next_manager.id if next_manager else None,
+                    history=json.dumps(history),
+                )
+            )
+            if claim.rowcount != 1:
+                await session.rollback()
+                raise NotFoundError("Proposal not found or not pending")
+            proposal.current_reviewer_employee_id = next_manager.id if next_manager else None
             proposal.history = json.dumps(history)
         else:
             raise ValidationError(f"Invalid decision: {decision.decision}")

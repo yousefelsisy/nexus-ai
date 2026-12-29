@@ -5,6 +5,7 @@ import {
   listTools,
   listGrants,
   createGrant,
+  updateGrant,
   deleteGrant,
   listExecutions,
   listMcpServers,
@@ -62,7 +63,13 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   const [grantEmployeeId, setGrantEmployeeId] = useState('')
   const [grantToolName, setGrantToolName] = useState('')
   const [grantConstraints, setGrantConstraints] = useState('')
+  // Filesystem/web access is the admin's explicit choice: restricted
+  // (default, listed folders/domains only) or full permission.
+  const [grantAccess, setGrantAccess] = useState<'restricted' | 'full'>('restricted')
+  const [grantScope, setGrantScope] = useState('')
   const [grantError, setGrantError] = useState<string | null>(null)
+  // Grant being edited (same form, prefilled); null = creating.
+  const [editingGrant, setEditingGrant] = useState<GrantPublic | null>(null)
 
   // MCP server form state
   const [showMcpForm, setShowMcpForm] = useState(false)
@@ -103,6 +110,21 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
     setLoading(false)
   }
 
+  // Escape closes whichever Tools modal is open, like the other
+  // sections' dialogs (grant / MCP server / discovered tools).
+  useEffect(() => {
+    if (!showGrantForm && !showMcpForm && !discoveredTools) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setShowGrantForm(false)
+      setEditingGrant(null)
+      setShowMcpForm(false)
+      setDiscoveredTools(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showGrantForm, showMcpForm, discoveredTools])
+
   useEffect(() => {
     seqRef.current += 1
     setHasLoaded(false)
@@ -117,25 +139,75 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
       return
     }
 
+    const isFilesystem = grantToolName.startsWith('filesystem.')
+    const isWeb = grantToolName.startsWith('web.')
+    const scopeItems = grantScope.split(/[\n,]/).map(v => v.trim()).filter(Boolean)
+    if ((isFilesystem || isWeb) && grantAccess === 'restricted' && scopeItems.length === 0) {
+      setGrantError(isFilesystem
+        ? t("اكتب مجلداً واحداً على الأقل، أو اختر الصلاحية الكاملة")
+        : t("اكتب نطاقاً واحداً على الأقل، أو اختر الصلاحية الكاملة"))
+      return
+    }
+
     try {
       setGrantError(null)
-      const constraints = grantConstraints.trim()
-        ? JSON.parse(grantConstraints)
-        : undefined
-      const grant = await createGrant(companyId, {
-        employee_id: grantEmployeeId,
-        tool_name: grantToolName,
-        constraints,
-      })
-      setGrants(prev => [grant, ...prev.filter(g => g.id !== grant.id)])
-      notify('success', t("تم منح الصلاحية"))
+      const constraints = isFilesystem || isWeb
+        ? (grantAccess === 'full'
+          ? { access: 'full' }
+          : { access: 'restricted', [isFilesystem ? 'paths' : 'domains']: scopeItems })
+        : (grantConstraints.trim() ? JSON.parse(grantConstraints) : undefined)
+      if (editingGrant) {
+        const grant = await updateGrant(companyId, editingGrant.id, { constraints: constraints ?? null })
+        setGrants(prev => prev.map(g => g.id === grant.id ? grant : g))
+        notify('success', t("تم تحديث الصلاحية"))
+      } else {
+        const grant = await createGrant(companyId, {
+          employee_id: grantEmployeeId,
+          tool_name: grantToolName,
+          constraints,
+        })
+        setGrants(prev => [grant, ...prev.filter(g => g.id !== grant.id)])
+        notify('success', t("تم منح الصلاحية"))
+      }
       setShowGrantForm(false)
+      setEditingGrant(null)
       setGrantEmployeeId('')
       setGrantToolName('')
       setGrantConstraints('')
+      setGrantAccess('restricted')
+      setGrantScope('')
     } catch (err) {
-      setGrantError(friendlyError(err, t("فشل إنشاء المنح")))
+      setGrantError(friendlyError(err, editingGrant ? t("فشل تحديث المنح") : t("فشل إنشاء المنح")))
     }
+  }
+
+  const closeGrantForm = () => {
+    setShowGrantForm(false)
+    setEditingGrant(null)
+    setGrantError(null)
+  }
+
+  // Prefill the same access-choice form from the grant's stored
+  // constraints (legacy grants without an access key are restricted
+  // to their listed folders/domains).
+  const openEditGrant = (grant: GrantPublic) => {
+    let parsed: any = {}
+    try { parsed = grant.constraints ? JSON.parse(grant.constraints) : {} } catch { parsed = {} }
+    setEditingGrant(grant)
+    setGrantEmployeeId(grant.employee_id)
+    setGrantToolName(grant.tool_name)
+    setGrantError(null)
+    if (grant.tool_name.startsWith('filesystem.') || grant.tool_name.startsWith('web.')) {
+      const items = grant.tool_name.startsWith('filesystem.') ? parsed.paths : parsed.domains
+      setGrantAccess(parsed.access === 'full' ? 'full' : 'restricted')
+      setGrantScope(Array.isArray(items) ? items.join('\n') : '')
+      setGrantConstraints('')
+    } else {
+      setGrantAccess('restricted')
+      setGrantScope('')
+      setGrantConstraints(grant.constraints || '')
+    }
+    setShowGrantForm(true)
   }
 
   const handleDeleteGrant = async (grantId: string) => {
@@ -215,6 +287,17 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   const statusClass = (status: string) => STATUS_CLASSES[status] || 'status-unknown'
   const statusLabel = (status: string) => STATUS_LABELS[status] ? t(STATUS_LABELS[status]) : status
 
+  const grantScopeLabel = (grant: GrantPublic): string | null => {
+    if (!grant.tool_name.startsWith('filesystem.') && !grant.tool_name.startsWith('web.')) return null
+    let parsed: any = {}
+    try { parsed = grant.constraints ? JSON.parse(grant.constraints) : {} } catch { return null }
+    if (parsed.access === 'full') return t("صلاحية كاملة")
+    const items = grant.tool_name.startsWith('filesystem.') ? parsed.paths : parsed.domains
+    return Array.isArray(items) && items.length
+      ? `${t("مقيّدة:")} ${items.join(`${t("،")} `)}`
+      : t("مقيّدة")
+  }
+
   const builtInTools = useMemo(() => tools.filter(t => t.source === 'builtin'), [tools])
   const mcpTools = useMemo(() => tools.filter(t => t.source === 'mcp'), [tools])
 
@@ -289,20 +372,25 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
       <div className="card" style={{ marginBottom: 'var(--spacing-lg)', padding: 'var(--spacing-lg)' }}>
         <div className="section-header">
           <h3>{t("منح الأدوات")}</h3>
-          <button className="btn btn-primary" onClick={() => setShowGrantForm(true)}>
+          <button className="btn btn-primary" onClick={() => {
+            setEditingGrant(null); setGrantEmployeeId(''); setGrantToolName('')
+            setGrantAccess('restricted'); setGrantScope(''); setGrantConstraints('')
+            setGrantError(null); setShowGrantForm(true)
+          }}>
             {t("منح أداة")}
           </button>
         </div>
 
         {showGrantForm && (
-          <div className="modal-overlay" onClick={() => setShowGrantForm(false)}>
+          <div className="modal-overlay" onClick={closeGrantForm}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
-              <h3>{t("منح أداة لموظف")}</h3>
+              <h3>{editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}</h3>
               {grantError && <div className="error-message small">{grantError}</div>}
               <div className="form-group">
                 <label htmlFor="grant-employee">{t("الموظف")}</label>
                 <select
                   id="grant-employee"
+                  disabled={!!editingGrant}
                   value={grantEmployeeId}
                   onChange={e => setGrantEmployeeId(e.target.value)}
                   style={{ width: '100%' }}
@@ -317,6 +405,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                 <label htmlFor="grant-tool">{t("الأداة")}</label>
                 <select
                   id="grant-tool"
+                  disabled={!!editingGrant}
                   value={grantToolName}
                   onChange={e => setGrantToolName(e.target.value)}
                   style={{ width: '100%' }}
@@ -327,19 +416,61 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   ))}
                 </select>
               </div>
-              <div className="form-group">
-                <label>{t("القيود (JSON) - اختياري")}</label>
-                <textarea
-                  value={grantConstraints}
-                  onChange={e => setGrantConstraints(e.target.value)}
-                  placeholder={t("مثال: {\"paths\": [\"/home/user/docs\"], \"domains\": [\"example.com\"]}")}
-                  rows={3}
-                  style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}
-                />
-              </div>
+              {(grantToolName.startsWith('filesystem.') || grantToolName.startsWith('web.')) ? (
+                <div className="form-group">
+                  <label>{t("مستوى الصلاحية")}</label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
+                    <label style={{ display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'flex-start', cursor: 'pointer' }}>
+                      <input type="radio" name="grant-access" checked={grantAccess === 'restricted'} onChange={() => setGrantAccess('restricted')} />
+                      <span>
+                        <strong>{t("مقيّدة (الافتراضي)")}</strong>
+                        <span style={{ display: 'block', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
+                          {grantToolName.startsWith('filesystem.')
+                            ? t("الموظف يصل فقط إلى المجلدات التي تحددها.")
+                            : t("الموظف يصل فقط إلى النطاقات التي تحددها.")}
+                        </span>
+                      </span>
+                    </label>
+                    <label style={{ display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'flex-start', cursor: 'pointer' }}>
+                      <input type="radio" name="grant-access" checked={grantAccess === 'full'} onChange={() => setGrantAccess('full')} />
+                      <span>
+                        <strong>{t("صلاحية كاملة")}</strong>
+                        <span style={{ display: 'block', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
+                          {grantToolName.startsWith('filesystem.')
+                            ? t("الموظف يصل إلى أي مجلد على الجهاز. ملفات الأسرار وكلمات المرور تظل محظورة دائماً.")
+                            : t("الموظف يصل إلى أي موقع عام. عناوين الشبكة الداخلية تظل محظورة دائماً.")}
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                  {grantAccess === 'restricted' && (
+                    <textarea
+                      aria-label={grantToolName.startsWith('filesystem.') ? t("المجلدات المسموحة") : t("النطاقات المسموحة")}
+                      value={grantScope}
+                      onChange={e => setGrantScope(e.target.value)}
+                      placeholder={grantToolName.startsWith('filesystem.')
+                        ? t("مجلد في كل سطر، مثال: /home/user/docs")
+                        : t("نطاق في كل سطر، مثال: example.com")}
+                      rows={3}
+                      style={{ marginTop: 'var(--spacing-sm)', fontFamily: 'monospace', fontSize: '0.85rem', width: '100%' }}
+                    />
+                  )}
+                </div>
+              ) : grantToolName ? (
+                <div className="form-group">
+                  <label>{t("القيود (JSON) - اختياري")}</label>
+                  <textarea
+                    value={grantConstraints}
+                    onChange={e => setGrantConstraints(e.target.value)}
+                    placeholder={t("مثال: {\"paths\": [\"/home/user/docs\"], \"domains\": [\"example.com\"]}")}
+                    rows={3}
+                    style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}
+                  />
+                </div>
+              ) : null}
               <div className="modal-actions">
-                <button className="btn btn-secondary" onClick={() => setShowGrantForm(false)}>{t("إلغاء")}</button>
-                <button className="btn btn-primary" onClick={handleCreateGrant}>{t("منح")}</button>
+                <button className="btn btn-secondary" onClick={closeGrantForm}>{t("إلغاء")}</button>
+                <button className="btn btn-primary" onClick={handleCreateGrant}>{editingGrant ? t("حفظ") : t("منح")}</button>
               </div>
             </div>
           </div>
@@ -355,19 +486,24 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
               const employee = employees.find(e => e.id === grant.employee_id)
               const tool = tools.find(t => t.name === grant.tool_name)
               return (
-                <div key={grant.id} className="grant-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
-                  <div>
+                <div key={grant.id} className="grant-card" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--spacing-sm)', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--spacing-md)', border: '1px solid var(--color-border)', borderRadius: 'var(--border-radius)', background: 'var(--color-bg-primary)' }}>
+                  <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-xs)' }}>
                       <strong>{employee?.name || grant.employee_id}</strong>
                       <span className="status-badge" style={{ fontSize: '0.82rem' }}>{tool?.source || 'builtin'}</span>
                     </div>
                     <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
                       {tool?.name || grant.tool_name}
-                      {grant.constraints && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| القيود:")}{grant.constraints}</span>}
+                      {grantScopeLabel(grant)
+                        ? <span className="status-badge" style={{ marginInlineStart: 'var(--spacing-sm)', fontSize: '0.82rem', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{grantScopeLabel(grant)}</span>
+                        : grant.constraints && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| القيود:") + ' '}{grant.constraints}</span>}
                     </div>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>{t("تم الإنشاء:")}{formatDateTime(grant.created_at)}</div>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>{t("تم الإنشاء:") + ' '}{formatDateTime(grant.created_at)}</div>
                   </div>
-                  <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("إلغاء")}</button>
+                  <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexShrink: 0 }}>
+                    <button className="btn btn-secondary" onClick={() => openEditGrant(grant)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("تعديل")}</button>
+                    <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("سحب المنح")}</button>
+                  </div>
                 </div>
               )
             })}
@@ -465,10 +601,10 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                     </span>
                   </div>
                   <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
-                    {t("النقل:")}{server.transport}
-                    {server.command && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الأمر:")}{server.command}</span>}
-                    {server.args && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| المعاملات:")}{server.args}</span>}
-                    {server.url && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الرابط:")}{server.url}</span>}
+                    {t("النقل:") + ' '}{server.transport}
+                    {server.command && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الأمر:") + ' '}{server.command}</span>}
+                    {server.args && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| المعاملات:") + ' '}{server.args}</span>}
+                    {server.url && <span style={{ marginRight: 'var(--spacing-sm)' }}>{t("| الرابط:") + ' '}{server.url}</span>}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>

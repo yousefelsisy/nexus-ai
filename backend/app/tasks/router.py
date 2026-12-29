@@ -136,15 +136,15 @@ class TaskCreate(BaseModel):
     employee_id: str
     priority: int = Field(default=0, ge=-100, le=100)
     requires_approval: bool = False
-    estimated_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    estimated_cost_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
     max_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Title cannot be empty")
-        return v.strip()
+        from app.text_validation import clean_display_name
+
+        return clean_display_name(v, "Title")
 
     @field_validator("prompt")
     @classmethod
@@ -161,7 +161,14 @@ class TaskUpdate(BaseModel):
     prompt: str | None = Field(default=None, min_length=1, max_length=100_000)
     status: str | None = Field(default=None, max_length=32)
 
-    @field_validator("title", "prompt")
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str | None) -> str | None:
+        from app.text_validation import clean_optional_display_name
+
+        return clean_optional_display_name(v, "Title")
+
+    @field_validator("prompt")
     @classmethod
     def _not_blank(cls, v: str | None) -> str | None:
         if v is not None and not v.strip():
@@ -596,6 +603,13 @@ async def run_task(
         provider = (await session.execute(prov_stmt)).scalar_one_or_none()
         if not provider:
             return await _fail_task_at_gate(session, task, company_id, user.id, "Provider connection not found")
+
+        # Call-time SSRF re-check (legacy row / DNS changed since create).
+        from app.netenv import provider_call_blocked_reason
+
+        _blocked = await provider_call_blocked_reason(provider.owner_user_id, provider.base_url)
+        if _blocked:
+            return await _fail_task_at_gate(session, task, company_id, user.id, _blocked)
 
         # Manual approval gate
         if task.requires_approval and task.approved_at is None:

@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { UpdatesSection } from './UpdatesSection'
+import { checkForUpdate } from '../api/updates'
 
 vi.mock('../api/updates', () => ({
   checkForUpdate: vi.fn(async () => ({
@@ -31,5 +32,57 @@ describe('UpdatesSection', () => {
       screen.getByText(/nexus-backup-pre-update-20261226\.zip/)).toBeTruthy())
     expect(screen.getAllByRole('button', { name: /استعادة/ }).length)
       .toBeGreaterThanOrEqual(2)
+  })
+
+  // Regression (sweep 2026-12-28 19:54): when the GitHub check fails
+  // (offline / rate-limited) the backend returns checked:false with
+  // update_available:false, and the page claimed "You are on the
+  // latest version" for a check that never happened.
+  it('does not claim latest version when the update check failed', async () => {
+    vi.mocked(checkForUpdate).mockResolvedValueOnce({
+      current_version: '0.11.3', update_available: false, latest_version: null,
+      release_url: null, notes: null, windows: null, linux_deb: null,
+      linux_appimage: null, checked: false,
+    })
+    render(<UpdatesSection />)
+    await waitFor(() => expect(
+      screen.getByText(/Could not check for updates|تعذر التحقق من التحديثات/)).toBeTruthy())
+    expect(screen.queryByText(/latest version|أحدث إصدار\. لا يوجد/)).toBeNull()
+  })
+
+  it('non-admin (403) sees could-not-check, not an endless ellipsis', async () => {
+    vi.mocked(checkForUpdate).mockRejectedValueOnce(
+      Object.assign(new Error('forbidden'), { status: 403 }))
+    render(<UpdatesSection />)
+    await waitFor(() => expect(
+      screen.getByText(/Could not check for updates|تعذر التحقق من التحديثات/)).toBeTruthy())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('claims latest version only after a successful check', async () => {
+    vi.mocked(checkForUpdate).mockResolvedValueOnce({
+      current_version: '0.11.3', update_available: false, latest_version: '0.11.3',
+      release_url: null, notes: null, windows: null, linux_deb: null,
+      linux_appimage: null, checked: true,
+    })
+    render(<UpdatesSection />)
+    await waitFor(() => expect(
+      screen.getByText(/You are on the latest version|أنت على أحدث إصدار/)).toBeTruthy())
+  })
+})
+
+// Regression (sweep 2026-12-28 21:54): local 0.11.3 ahead of the
+// published 0.11.2 must not read "You are on the latest version".
+describe('UpdatesSection local-ahead wording', () => {
+  it('says newer than latest published when current > latest', async () => {
+    vi.mocked(checkForUpdate).mockResolvedValueOnce({
+      current_version: '0.11.3', update_available: false, latest_version: '0.11.2',
+      release_url: null, notes: null, windows: null, linux_deb: null,
+      linux_appimage: null, checked: true,
+    })
+    render(<UpdatesSection />)
+    await waitFor(() => expect(
+      screen.getByText(/newer than the latest published|أحدث من أحدث إصدار منشور/)).toBeTruthy())
+    expect(screen.queryByText(/You are on the latest version/)).toBeNull()
   })
 })

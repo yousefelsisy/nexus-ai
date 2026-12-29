@@ -226,6 +226,10 @@ async def update_onboarding(
     honoured on the first-ever account's returning_choice path;
     later accounts are coerced to the guided new path.
     """
+    if status is not None and status not in ONBOARDING_STATUSES:
+        from app.errors import ValidationError
+
+        raise ValidationError("Invalid onboarding status")
     async with db.async_session_factory() as session:
         fresh = await session.get(User, str(user.id))
         if fresh is None:  # account deleted mid-session; report done

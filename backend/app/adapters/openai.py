@@ -50,6 +50,20 @@ class CompletionUsage:
     total_cost_usd: float = 0.0
 
 
+# Provider payloads are untrusted: a broken/hostile endpoint can
+# return megabytes of "completion" that then get stored verbatim as
+# a task result / chat message and re-served on every list call.
+# max_tokens is 4000, so a legitimate reply is far below these caps.
+MAX_PROVIDER_RESPONSE_BYTES = 5 * 1024 * 1024
+MAX_COMPLETION_TEXT_CHARS = 200_000
+MAX_PROBE_MODELS = 1000
+
+
+def _check_response_size(response: httpx.Response, action: str) -> None:
+    if len(response.content) > MAX_PROVIDER_RESPONSE_BYTES:
+        raise ProviderError(f"{action} failed: provider response too large")
+
+
 class OpenAIConfig(BaseModel):
     base_url: str
     secret_ref: str | None = None
@@ -103,13 +117,14 @@ class OpenAIAdapter:
         try:
             response = await client.get("/models")
             response.raise_for_status()
+            _check_response_size(response, "Probe models")
             data = response.json()
 
             items = data.get("data", []) if isinstance(data, dict) else None
             if not isinstance(items, list):
                 raise ProviderError("Provider returned an unexpected /models payload")
             models = []
-            for item in items:
+            for item in items[:MAX_PROBE_MODELS]:
                 if not isinstance(item, dict):
                     continue
                 model_id = item.get("id", "")
@@ -185,6 +200,7 @@ class OpenAIAdapter:
                 },
             )
             response.raise_for_status()
+            _check_response_size(response, "Chat completion")
 
             data = response.json()
             if not isinstance(data, dict):
@@ -232,6 +248,7 @@ class OpenAIAdapter:
                 json=request_body,
             )
             response.raise_for_status()
+            _check_response_size(response, "Chat completion")
 
             data = response.json()
             if not isinstance(data, dict):
@@ -268,13 +285,13 @@ class OpenAIAdapter:
         elif "text" in choice:
             content = choice["text"]
         if isinstance(content, str):
-            return content
+            return content[:MAX_COMPLETION_TEXT_CHARS]
         if isinstance(content, list):  # content-parts shape
             return "".join(
                 part.get("text", "")
                 for part in content
                 if isinstance(part, dict) and isinstance(part.get("text"), str)
-            )
+            )[:MAX_COMPLETION_TEXT_CHARS]
         return ""
 
 

@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { CompaniesSection } from './CompaniesSection'
 import {
-  archiveCompany, listCompanies, deleteCompany, restoreCompany, type CompanyPublic,
+  archiveCompany, createCompany, listCompanies, deleteCompany, restoreCompany, updateCompany,
+  type CompanyPublic,
 } from '../api/companies'
 import { leaveCompany } from '../api/collab'
 
@@ -93,6 +94,13 @@ describe('CompaniesSection owner controls', () => {
     expect(window.confirm).toHaveBeenCalledWith(
       expect.stringContaining('حذف الشركة نهائيًا'),
     )
+    // The confirmation names the company and says permanent /
+    // cannot be restored, pointing at archive as the reversible
+    // alternative — a single click must never delete outright.
+    const message = vi.mocked(window.confirm).mock.calls[0][0] as string
+    expect(message).toContain('Mine')
+    expect(message).toContain('نهائيًا ولا يمكن استعادتها')
+    expect(message).toContain('الأرشفة')
     expect(deleteCompany).not.toHaveBeenCalled()
     expect(screen.getByText('Mine')).toBeInTheDocument()
   })
@@ -118,6 +126,32 @@ describe('CompaniesSection owner controls', () => {
     expect(screen.queryByText('Mine')).toBeNull()
   })
 
+  it('renaming reports the new name so the sidebar updates without reload', async () => {
+    vi.mocked(updateCompany).mockResolvedValue(
+      company({ id: 'own', name: 'Renamed Co', my_role: 'owner' }),
+    )
+    const onRenamed = vi.fn()
+    render(
+      <CompaniesSection userId="u1" selectedCompanyId="own" onRenamed={onRenamed} />,
+    )
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getAllByRole('button', { name: 'تعديل' })[0])
+    fireEvent.change(screen.getByLabelText('اسم الشركة'), { target: { value: 'Renamed Co' } })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith('own', 'Renamed Co'))
+    expect(await screen.findByText('Renamed Co')).toBeInTheDocument()
+  })
+
+  it('archived-only companies get archived wording, not "no companies"', async () => {
+    vi.mocked(listCompanies).mockResolvedValue([
+      company({ id: 'old', name: 'OldCo', status: 'archived', my_role: 'owner' }),
+    ])
+    render(<CompaniesSection userId="u1" selectedCompanyId={null} />)
+    expect(await screen.findByText(/لا توجد شركات نشطة/)).toBeInTheDocument()
+    expect(screen.queryByText('لا توجد شركات. أنشئ شركة جديدة أولاً.')).toBeNull()
+    expect(screen.getByRole('button', { name: /إظهار المؤرشفة/ })).toBeInTheDocument()
+  })
+
   it('restore and leave call their APIs', async () => {
     vi.mocked(restoreCompany).mockResolvedValue(
       company({ id: 'old', name: 'OldCo', status: 'active', my_role: 'owner' }),
@@ -131,5 +165,17 @@ describe('CompaniesSection owner controls', () => {
     const leaveButtons = screen.getAllByRole('button', { name: 'مغادرة الشركة' })
     fireEvent.click(leaveButtons[leaveButtons.length - 1])
     await waitFor(() => expect(leaveCompany).toHaveBeenCalledWith('mem'))
+  })
+
+  it('validation error offers no useless Retry button (sweep 2026-12-29 01:54)', async () => {
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء شركة جديدة' }))
+    const nameInput = await screen.findByLabelText('اسم الشركة')
+    fireEvent.change(nameInput, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء' }))
+    expect(await screen.findByText('أدخل اسم الشركة')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
+    expect(createCompany).not.toHaveBeenCalled()
   })
 })

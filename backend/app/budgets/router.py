@@ -29,13 +29,13 @@ router = APIRouter(prefix="/budgets", tags=["budgets"])
 class BudgetUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    monthly_budget_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
 
 
 class EmployeeBudgetUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    per_task_cap_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
 
 
 class BudgetInfo(BaseModel):

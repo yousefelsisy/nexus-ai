@@ -2174,7 +2174,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
           </div>
 
           <div className="sidebar-section room-panel">
-            <h3>{t("في الغرفة")} <small>{roomCounts.desks} {t("مكاتب")}</small></h3>
+            <h3>{t("في الغرفة")} <small>{roomCounts.desks === 1 ? t("مكتب واحد") : `${roomCounts.desks} ${t("مكاتب")}`}</small></h3>
             <dl className="camera-rows">
               <div><dt>{t("يعمل")}</dt><dd>{roomCounts.working}</dd></div>
               <div><dt>{t("قيد الانتظار")}</dt><dd>{roomCounts.waiting}</dd></div>
@@ -2192,7 +2192,9 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             ) : (
               <>
                 <h3>{t("ديكور وأثاث")}</h3>
-                <p>{t("{0} قطعة أثاث في الغرفة", { 0: roomCounts.decor })}</p>
+                <p>{roomCounts.decor === 1
+                  ? t("قطعة أثاث واحدة في الغرفة")
+                  : t("{0} قطعة أثاث في الغرفة", { 0: roomCounts.decor })}</p>
               </>
             )}
             <button type="button" className="btn btn-primary" onClick={addFurniture}>
@@ -2472,7 +2474,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
             <div className="sidebar-section detail-panel">
               <div className="detail-header">
                 <h3>{t("تفاصيل الموظف")}</h3>
-                <button className="btn-close" onClick={closeDetailPanel}>×</button>
+                <button type="button" className="btn-close" onClick={closeDetailPanel} aria-label={t("إغلاق")} title={t("إغلاق")}>×</button>
               </div>
               <div className="detail-content">
                 <div className="detail-avatar">
@@ -2494,7 +2496,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                     <div className="detail-task">
                       <strong>{t("المهمة الحالية:")}</strong> {showDetailPanel.employee.current_task.title}
                       <br />
-                      <small>{t("الحالة:")}{showDetailPanel.employee.current_task.status}</small>
+                      <small>{t("الحالة:") + ' '}{showDetailPanel.employee.current_task.status}</small>
                     </div>
                   )}
                   {showDetailPanel.employee.model_name && (

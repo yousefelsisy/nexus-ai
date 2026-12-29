@@ -55,6 +55,13 @@ def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> st
     (provider base URLs, HTTP MCP servers). Local/private targets are
     instance-admin only; public targets must be https so any bearer
     secret is never sent in plaintext. Returns an error or None."""
+    # urlparse silently strips tab/CR/LF anywhere in the URL, so a
+    # stored "https://exa\tmple.com" or ".../v1\nInjected: 1" would
+    # parse as a different URL than the one displayed/stored, and
+    # other HTTP stacks normalise it differently again. Reject
+    # control characters and spaces outright.
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in (url or "").strip()):
+        return f"{label} must not contain control characters or spaces"
     parsed = urlparse((url or "").strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return f"{label} must be an http(s) URL with a host"
@@ -68,8 +75,36 @@ def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> st
     return None
 
 
+# Networks that must never be reached via a public hostname:
+# loopback, RFC1918 LAN, link-local (incl. cloud metadata
+# 169.254.169.254), unspecified/software scope, IPv6 ULA/link-local.
+# Deliberately NOT "not ip.is_global": that also flags 198.18.0.0/15
+# (benchmark range, used as fake-IP by common proxy setups — public
+# names legitimately resolve there and route via the proxy) and
+# documentation ranges, which broke every public provider on such
+# networks.
+_NONPUBLIC_NETS = [
+    ipaddress.ip_network(n)
+    for n in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+]
+
+
+def _ip_is_nonpublic(ip) -> bool:
+    return any(ip.version == net.version and ip in net for net in _NONPUBLIC_NETS)
+
+
 async def resolved_host_is_nonpublic(url: str) -> bool:
-    """True when the URL hostname resolves to any non-global address.
+    """True when the URL hostname resolves to a loopback/LAN address.
 
     Catches public names pointing at loopback/LAN (DNS-based SSRF) at
     call time. Resolution failure returns False: the real request will
@@ -80,15 +115,48 @@ async def resolved_host_is_nonpublic(url: str) -> bool:
     host = (urlparse(url or "").hostname or "").lower().rstrip(".")
     if not host or literal_ip(host) is not None:
         return False
+    # Embedded-IP hostnames (127.0.0.1.nip.io, 192-168-1-1.sslip.io)
+    # name their target in the hostname itself; catch them even
+    # where local DNS is a fake-IP proxy that masks the real answer.
+    import re
+
+    for m in re.finditer(r"(?:^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})(?:[.-]|$)", host):
+        with contextlib.suppress(ValueError):
+            if _ip_is_nonpublic(ipaddress.ip_address(".".join(m.groups()))):
+                return True
     try:
         infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
     except OSError:
         return False
     for info in infos:
         with contextlib.suppress(ValueError):
-            if not ipaddress.ip_address(info[4][0]).is_global:
+            if _ip_is_nonpublic(ipaddress.ip_address(info[4][0])):
                 return True
     return False
+
+
+async def provider_call_blocked_reason(owner_user_id: str, base_url: str) -> str | None:
+    """Call-time SSRF re-check for a stored provider connection.
+
+    Create/patch/probe validate the URL, but a row created before the
+    resolved-host check existed (or whose DNS has since changed to a
+    loopback/LAN answer) must not be called from task/chat/meeting
+    execution either: that would send the owner's stored key to a
+    local service. Admin-owned local providers (Ollama) stay allowed.
+    A TOCTOU window remains (httpx re-resolves); this narrows it to a
+    race instead of a standing hole.
+    """
+    from app.auth import get_user_by_id
+
+    owner = await get_user_by_id(owner_user_id)
+    if owner and getattr(owner, "is_admin", False):
+        return None
+    err = outbound_url_error(base_url, allow_local=False, label="provider")
+    if err:
+        return err
+    if await resolved_host_is_nonpublic(base_url):
+        return "Local/private provider URLs require the instance admin"
+    return None
 
 
 def _no_proxy_match(host: str) -> bool:

@@ -122,6 +122,26 @@ describe('refreshSession', () => {
     expect(getRefreshToken()).toBeNull()
   })
 
+  it('keeps tokens when refresh fails transiently (offline/5xx/429)', async () => {
+    // Real-use sweep 2026-12-29 08:54: reloading while offline used
+    // to clear a remembered session permanently.
+    storeTokens({ access_token: 'a1', refresh_token: 'r1', token_type: 'bearer' }, true)
+    mockFetch.mockResolvedValueOnce(jsonResponse({ detail: 'busy' }, false, 503))
+    await expect(refreshSession()).resolves.toBe(false)
+    expect(getAccessToken()).toBe('a1')
+    expect(getRefreshToken()).toBe('r1')
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(refreshSession()).resolves.toBe(false)
+    expect(getRefreshToken()).toBe('r1')
+  })
+
+  it('getCurrentUser carries the HTTP status so callers keep tokens on 5xx', async () => {
+    storeTokens({ access_token: 'a1', refresh_token: 'r1', token_type: 'bearer' }, true)
+    mockFetch.mockResolvedValueOnce(jsonResponse({ detail: 'busy' }, false, 503))
+    await expect(getCurrentUser()).rejects.toMatchObject({ status: 503 })
+    expect(getRefreshToken()).toBe('r1')
+  })
+
   it('getCurrentUser refreshes first when only a refresh token remains', async () => {
     localStorage.setItem('refresh_token', 'r1')
     mockFetch

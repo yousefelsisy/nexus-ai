@@ -92,11 +92,23 @@ export interface SkillsStore {
   cached: boolean; stale: boolean; fetched_at: string; token_required: boolean
   rate_limit: { remaining: number | null; reset_at: string | null }
 }
-export const getSkillsStore = (cid: string, q = '', sort = 'stars', refresh = false) =>
-  req<SkillsStore>(
-    `${c(cid)}/marketplace/skills-store?q=${encodeURIComponent(q)}` +
-    `&sort=${encodeURIComponent(sort)}&refresh=${refresh}`,
-  )
+export const getSkillsStore = async (cid: string, q = '', sort = 'stars', refresh = false) => {
+  try {
+    // The backend scans GitHub live (many upstream calls), so this
+    // can legitimately take a while — but never forever: without a
+    // cap the button sat on "Scanning..." with no error or way out.
+    return await req<SkillsStore>(
+      `${c(cid)}/marketplace/skills-store?q=${encodeURIComponent(q)}` +
+      `&sort=${encodeURIComponent(sort)}&refresh=${refresh}`,
+      { signal: AbortSignal.timeout(60_000) },
+    )
+  } catch (e) {
+    if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      throw new Error(t("انتهت المهلة"))
+    }
+    throw e
+  }
+}
 export const installSkillFromUrl = (cid: string, url: string) =>
   post<Rec>(`${c(cid)}/marketplace/install-skill`, { url })
 export const installEmployeeTemplate = (cid: string, templateId: string) =>
