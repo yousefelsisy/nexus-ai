@@ -1,0 +1,39 @@
+name: Temporary publish v0.11.4
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download, verify and publish v0.11.4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/nexus-ai-v0114.zip "https://muse.ai/files/1464093793458536/3056194178091650/pu7izrqp4il24j22iqa6zjq6/nexus-ai-v0114.zip"
+          echo "51e6416de16b36fa66b053cd389222c6b62c1b803c8fa81f77bf8842fc436ad4  /tmp/nexus-ai-v0114.zip" | sha256sum -c -
+          rm -rf /tmp/nexus-src
+          mkdir -p /tmp/nexus-src
+          unzip -q /tmp/nexus-ai-v0114.zip -d /tmp/nexus-src
+          SRC=/tmp/nexus-src
+          entries=$(find "$SRC" -mindepth 1 -maxdepth 1 ! -name '__MACOSX' | wc -l)
+          if [ "$entries" -eq 1 ]; then
+            only=$(find "$SRC" -mindepth 1 -maxdepth 1 ! -name '__MACOSX')
+            if [ -d "$only" ]; then SRC="$only"; fi
+          fi
+          echo "Source root: $SRC"
+          ls -la "$SRC"
+          test -f "$SRC/README.md"
+          rsync -a --delete --exclude '/.git/' --exclude '/__MACOSX/' --exclude '/.github/workflows/temp-publish-v0114.yml' "$SRC"/ ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to publish"; exit 1; fi
+          git commit -m "Release v0.11.4"
+          git push origin HEAD:main
