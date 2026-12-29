@@ -9,6 +9,7 @@ import {
   refreshSession,
   register,
   storeTokens,
+  apiFetch,
   updateOnboarding,
 } from './auth'
 
@@ -199,5 +200,25 @@ describe('account-state contract', () => {
     expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/me/onboarding')
     expect(mockFetch.mock.calls[0][1].method).toBe('PATCH')
     expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({ step: 3, used_before: false })
+  })
+})
+
+describe('apiFetch FormData (backup import)', () => {
+  it('does not force a JSON Content-Type on multipart bodies', async () => {
+    localStorage.setItem('access_token', 'a1')
+    mockFetch.mockResolvedValueOnce(jsonResponse({ restart_required: true }))
+    const form = new FormData()
+    form.append('file', new Blob(['zip-bytes']), 'backup.zip')
+    await apiFetch('/updates/import', { method: 'POST', body: form })
+    const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>
+    expect(headers['Content-Type']).toBeUndefined()
+    expect(headers.Authorization).toBe('Bearer a1')
+  })
+
+  it('still sends JSON Content-Type for plain bodies', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await apiFetch('/companies', { method: 'POST', body: JSON.stringify({ name: 'x' }) })
+    const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>
+    expect(headers['Content-Type']).toBe('application/json')
   })
 })

@@ -107,8 +107,10 @@ def test_memory_links_normalized_to_scope(client):
         json={"title": "t", "content": "hello", "scope": "employee", "employee_id": emp, "company_id": "bogus"},
         headers=h,
     )
-    assert r.status_code == 201, r.text
-    assert r.json()["company_id"] == cid
+    # 2026-12-29 17:54 sweep: a supplied company_id that contradicts
+    # the employee's company is a cross-company ref (404, like other
+    # areas), not silently normalized to the employee's company.
+    assert r.status_code == 404, r.text
     r = client.post(
         "/memory",
         json={"title": "t", "content": "hello", "scope": "company", "company_id": cid, "employee_id": "bogus"},

@@ -866,7 +866,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
         { ...l, walls: mergeCollinearWalls([...(l.walls ?? []), item], item.id) }, placed))
       setSelectedItem({ type: 'wall', id: item.id })
     }
-    // Tool stays active for placing several items; Esc / re-click stops.
+    // Tool stays active for placing several items; Esc / Cancel stops.
   }
 
   // Selection / placement
@@ -1730,10 +1730,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                 className={`nx-build-item${tool === id ? ' active' : ''}`}
                 aria-label={label} title={label}
                 aria-pressed={tool === id}
-                onClick={() => {
-                  if (tool === id) cancelTool()
-                  else { setTool(id); setAssignState(null) }
-                }}>
+                onClick={() => { setTool(id); setAssignState(null) }}>
                 <BuildThumb kind={id} />
                 <span className="nx-build-name">{label}</span>
               </button>
@@ -1746,8 +1743,12 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                 aria-label={t(entry.label)} title={t(entry.label)}
                 aria-pressed={tool === 'addDecor' && decorKind === entry.kind}
                 onClick={() => {
-                  if (tool === 'addDecor' && decorKind === entry.kind) cancelTool()
-                  else { setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null) }
+                  // Re-clicking the armed piece keeps it armed: "+ Add
+                  // furniture" pre-arms Plant, and clicking Plant to
+                  // confirm used to silently disarm it, so floor clicks
+                  // did nothing and Save stayed disabled (sweep
+                  // 2026-12-29 15:54). Esc / Cancel disarms.
+                  setDecorKind(entry.kind); setTool('addDecor'); setAssignState(null)
                 }}>
                 <BuildThumb kind={entry.kind} />
                 <span className="nx-build-name">{t(entry.label)}</span>

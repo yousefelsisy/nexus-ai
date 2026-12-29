@@ -620,6 +620,7 @@
   "تم تحديث الصلاحية": "Grant updated",
   "تم وضع علامة مقروء": "Marked as read",
   "تمت أرشفة الشركة": "Company archived",
+  "الشركة مؤرشفة ومجمدة. ألغِ أرشفتها لإجراء تغييرات.": "Company is archived and frozen. Unarchive it to make changes.",
   "تمت إضافة البطاقة": "Card adăugat",
   "تمت إضافة الموظف من القالب": "Employee added from template",
   "تمت الموافقة على بنود العمل": "Action items approved",
@@ -1081,7 +1082,7 @@
   "ممنوع": "Interzis",
   "من {0} مخططة": "of {0} planned",
   "من الأعلى": "Top",
-  "من الشريط الجانبي، اختر موظفًا للبدء في المحادثة معه، أو انقر على محادثة جديدة لإنشاء محادثة مع موظف جديد.": "Din bara laterală, selectați un angajat pentru a începe o conversație cu el, sau faceți clic pe Conversație nouă pentru a crea o conversație cu un angajat nou.",
+  "اختر موظفًا من الأزرار بالأسفل لبدء محادثة معه، أو انقر على محادثة جديدة.": "Pick an employee from the buttons below to start chatting, or click New Chat.",
   "من الميزانية": "of the budget",
   "من فيها": "Inside",
   "من موظف:": "De la angajat:",
@@ -1225,5 +1226,8 @@
   "لدى الموظف مهام أو محادثات أو سجل آخر ولا يمكن حذفه. غيّر حالته إلى غير نشط/مؤرشف بدلاً من ذلك.": "This employee has tasks, chats or other history and cannot be deleted. Set the employee status to inactive/archived instead.",
   "روابط المزود المحلية/الخاصة تتطلب مسؤول النسخة.": "Local/private provider URLs require the instance admin.",
   "النص طويل جدًا: الحد الأقصى {max} حرفًا.": "Text is too long: at most {max} characters.",
-  "المحادثة نصية فقط: لا يمكن إرفاق صور أو ملفات هنا بعد.": "Chat is text-only: images and files cannot be attached here yet."
+  "المحادثة نصية فقط: لا يمكن إرفاق صور أو ملفات هنا بعد.": "Chat is text-only: images and files cannot be attached here yet.",
+  "الوصول المحلي متاح لمسؤول النسخة فقط. اطلب من المسؤول تشغيله من حسابه.": "Local access is available to the instance admin only. Ask the admin to start it from their account.",
+  "إلغاء الدعوة": "Revoke invite",
+  "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue."
 }

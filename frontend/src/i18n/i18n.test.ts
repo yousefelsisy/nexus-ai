@@ -90,5 +90,7 @@ describe('English-first default', () => {
     expect(tDynamic('task')).toBe('Task')
     expect(tDynamic('employee')).toBe('Employee')
     expect(tDynamic('senior')).toBe('Senior')
+    // Sweep 2026-12-29 19:54: meeting status leaked raw snake_case.
+    expect(tDynamic('actions_approved')).toBe('Action items approved')
   })
 })

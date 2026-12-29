@@ -3,6 +3,202 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.4] - 2026-12-29
+
+Archived companies are now truly frozen, plus hourly real-use sweep
+fixes after v0.11.3 (backup restore from the UI, office furniture
+placement, tablet widths, session expiry, destructive-action
+confirmations, and backend validation hardening). README screenshots
+refreshed with clean English-default captures.
+
+### Fixed
+- The new-meeting participant picker is now searchable when a company
+  has more than eight employees (before it was one long checkbox list
+  with no way to find a person); already-selected participants stay
+  visible while filtering so a choice is never hidden (real-use sweep
+  2026-12-29 20:54, frontend).
+- Rotating the `X-Forwarded-For` header no longer bypasses the
+  login, registration and pairing rate limits (uvicorn trusted the
+  header from a loopback peer and rewrote the client address, so
+  each guess got a fresh bucket): every launch point now disables
+  proxy-header trust, forwarded-header requests share one
+  rate-limit bucket in the app as a backstop, and device-session
+  IPs are never recorded from an asserted address (real-use sweep
+  2026-12-29 20:54, backend).
+- Meeting cards no longer leak the raw backend status
+  (`actions_approved` now reads "Action items approved", localized),
+  and the "Approve action items" button is disabled on draft/running
+  meetings, when there are no action items, and after approval —
+  before it stayed clickable in all three states and clicking it
+  before running the meeting gave no visible feedback (real-use
+  sweep 2026-12-29 19:54, frontend).
+- Archived companies are now truly frozen: reads, unarchiving and
+  hard delete stay available, but every other write or
+  provider-spending action scoped to the company (tasks, meetings,
+  chat, invites, employees, boards, office, budgets, tools,
+  notifications, schedules and more) is refused with 409, including
+  entity-id-only API routes and invite join by code. The background
+  scheduler and queued-task resume skip archived companies, running
+  tasks/meetings are parked on archive, and in-flight runs stop
+  before any further provider spend. Whole-instance import/restore
+  is refused while an archived company exists so it cannot rewrite
+  a frozen company.
+- Deeply nested JSON request bodies no longer 500 or drop the
+  connection (recursion in the request guard), nesting past 100
+  levels is a clean 422, and the invalid-Unicode guard now covers
+  `+json` content types and any casing; provider completions with
+  empty/malformed content now fail tasks cleanly instead of
+  "completing" with an empty result or leaking a Python internal
+  error, content-parts replies are extracted in tasks and chat, and
+  chat shows its failure message instead of a blank reply
+  (real-use sweep 2026-12-29 19:54, backend).
+- A request body containing a lone-surrogate Unicode escape (such as
+  `\ud800`) no longer crashes the server with a 500 or poisons a
+  record so every later list containing it fails: chat messages and
+  schedule templates that used to 500 on save, and employee
+  permission/scope fields and simulation options that were stored
+  unreadable, are now rejected up front with a clear 422, while
+  Arabic text, emoji, and a literal `\ud800` typed as text keep
+  working. Employees already carrying such a value list normally
+  again (real-use sweep 2026-12-29 18:54, backend).
+- Destructive actions that fired on a single click now ask first,
+  naming what will go: deleting a library skill, deleting a
+  per-employee MCP server, and revoking a team invite (whose button
+  also said "Cancel" — it now says "Revoke invite"). The tool-grant
+  revoke confirmation already existed but named neither tool nor
+  employee; it now does. The grant, MCP and discovered-tools modals
+  and the invite modal are real `aria-modal` dialogs, so keyboard
+  Tab stays inside them instead of escaping into the page behind.
+  If the session expires mid-use (refresh token gone or rejected),
+  the app returns to the sign-in screen instead of staying in a
+  logged-in-looking shell banner-ing raw "Not authenticated" with a
+  useless Retry; autosaved form drafts survive for after re-login.
+  The chat empty state no longer tells users to pick an employee
+  "from the sidebar" (there is no such list — it points at the
+  employee buttons below), and the login/register email fields
+  declare `autocomplete="email"` for password managers (real-use
+  sweep 2026-12-29 17:54, frontend).
+- Creating an employee-scoped memory while naming a different company
+  than the employee's no longer returns success and silently files it
+  under the employee's company; like other cross-company references
+  it now returns 404 (task-scoped memories likewise). Budget and
+  invite requests with a misspelled field name (for example
+  `monthly_cap_usd` or `expires_in_hours`) no longer silently do
+  nothing or fall back to defaults behind a success response — they
+  are rejected with 422, while the real fields keep their existing
+  validation. A JSON boolean is no longer accepted as the onboarding
+  step, and push subscriptions with malformed keys are rejected
+  instead of stored unusable (real-use sweep 2026-12-29 17:54,
+  backend).
+- A non-admin opening Local Network no longer sees a red raw-English
+  "Instance admin only" banner with "Checking status..." forever and
+  an enabled Start button that only failed after clicking. The page
+  now shows a calm admin-only note in the UI language and disables
+  Start/Stop, port, HTTPS, QR and device controls upfront, like the
+  Updates page (real-use sweep 2026-12-29 16:54, frontend).
+- Placing office furniture works again when you confirm the piece:
+  "+ Add furniture" pre-arms Plant, and clicking Plant in the palette
+  silently disarmed it, so floor clicks placed nothing and Save
+  stayed disabled with no explanation. Re-clicking the armed build
+  or decor item now keeps it armed (Esc / Cancel disarms), and Esc
+  closes the inline company create/edit forms like every modal
+  (real-use sweep 2026-12-29 15:54, frontend).
+- A company or employee can no longer be named with characters that
+  render as an empty row (Braille blank, Hangul fillers, a lone
+  variation selector or combining mark) — the blank-name guard now
+  covers blank glyphs, not just invisible format characters, while
+  ZWJ emoji and Arabic names with harakat stay valid. A skill ZIP
+  listing the same entry twice is rejected instead of silently
+  importing the second copy, matching backup import. Schedule cron
+  expressions for impossible dates ("0 0 31 4 *", "0 0 30 2 *") are
+  rejected instead of storing a schedule that can never fire; leap
+  day and day-of-week schedules stay valid (real-use sweep
+  2026-12-29 15:54, backend).
+- An inactive or archived employee no longer replies in chat or
+  speaks in meetings: their tasks already failed at the gate, but
+  chat and meetings kept spending provider quota on them. Chat now
+  conflicts before storing the message, meetings skip inactive
+  participants (and conflict when everyone is inactive). A JSON
+  boolean is no longer accepted as a number — `true` silently became
+  a $1 budget, a 1-hour invite, a card position of 1 — money,
+  priority, retries, card position and invite expiry/max-uses now
+  reject booleans with 422 while ordinary numbers keep working.
+  Display names reject deprecated tag characters (U+E0000–U+E007F),
+  which only made invisible twins of existing entries (real-use
+  sweep 2026-12-29 16:54, backend).
+- On the Updates & Backup page a successful-import banner no longer
+  survives a later failed import/export/backup (success and error
+  showed at once), and a non-admin now sees the admin-only update
+  check, backup download and restore buttons disabled upfront
+  instead of failing only after clicking. The presence strip
+  refreshes every 5s even while sync is live, so it stops saying
+  "no employees yet" right after the first employee is created.
+  At 901–1100px the sidebar group chevron is back at the trailing
+  edge (it sat tight against the label), the topbar search shrinks
+  instead of pushing the bell/avatar off-screen at large zoom, and
+  the office furniture palette fades at its scroll edge instead of
+  hard-clipping a card (real-use sweep 2026-12-29 14:54, frontend).
+- Two concurrent employee edits that would form a manager cycle
+  (A's manager set to B while B's manager is set to A) no longer both
+  succeed: the manager change is applied with a single guarded
+  update that re-checks the cycle rule atomically, so exactly one
+  edit wins and the other is rejected instead of persisting a cycle
+  the sequential check correctly blocks. A skill ZIP whose SKILL.md
+  starts with a UTF-8 BOM (common from Windows editors) now keeps its
+  name and description instead of importing as a generic "skill",
+  and provider model probing drops duplicate model ids and ids too
+  long to ever assign to an employee (real-use sweep 2026-12-29
+  14:54, backend).
+- Restoring a backup from the Updates & Backup page works again:
+  the API helper forced a JSON `Content-Type` on the multipart
+  upload, so the server never received the file and every restore
+  failed with "file: Field required" — including valid backups.
+  FormData bodies now keep the browser's multipart content type,
+  an invalid file reports "Not a valid zip backup", and a stale
+  error banner no longer survives a later successful
+  import/export/backup on that page (real-use sweep 2026-12-29
+  13:54, frontend).
+- At 1025–1100px the full labelled sidebar shows its nav labels
+  and badges again (the 12:54 restore covered 901–1024px only,
+  leaving a wide icon-only rail above that), and the tablet
+  sidebar's active item is no longer faded at its trailing edge
+  by a leftover horizontal-scroll mask from the old top-bar nav
+  (real-use sweep 2026-12-29 13:54, frontend).
+- Office layout saves now store the validated layout model instead of
+  the raw request JSON, so unknown keys smuggled into the layout
+  (e.g. decor `rotation`/`scale` or arbitrary nested JSON) no longer
+  persist and get echoed back to every viewer. Layout colors (theme,
+  room, zone, decor) must now be hex values as the UI produces;
+  strings like `expression(alert(1))` are rejected at save time
+  instead of being interpolated into CSS/SVG fills (real-use sweep
+  2026-12-29 13:54, backend).
+- Provider base URLs (and HTTP MCP / push endpoint URLs) with an
+  out-of-range port such as `:0` or `:99999` are now rejected when
+  saved with a clear message, instead of being stored and failing
+  later at probe/call time with a confusing connection error
+  (real-use sweep 2026-12-29 12:54, backend).
+- At tablet-landscape widths (901–1100px) the page no longer
+  overflows horizontally and the topbar avatar is back on screen:
+  an old icon-rail rule made the topbar bell wrap 416px wide. The
+  full 224px sidebar in that range also shows its labels again
+  instead of a wide empty icon rail (real-use sweep 2026-12-29
+  12:54, frontend).
+- The chat empty-state employee picker button no longer sizes to a
+  very long employee name (it reached 1798px and spilled past both
+  sides of the chat card); the name wraps inside the card
+  (real-use sweep 2026-12-29 12:54, frontend).
+- The Employees page no longer shows "No employees yet" beside a
+  load error (for example offline), which implied the team was
+  empty; the error state now stands alone with its Retry button
+  (real-use sweep 2026-12-29 18:54, frontend).
+- The Companies list no longer stays stale in a second tab: a
+  company created in another tab updated the sidebar badge but not
+  the open list until reload. The list now quietly refetches when
+  the tab regains focus, on sync events, and on the same 15s
+  cadence as the sidebar badges (real-use sweep 2026-12-29 18:54,
+  frontend, two-tab check).
+
+
 ## [0.11.3] - 2026-12-28
 
 Real-use sweep fixes: same-tab navigation, unclipped modals,

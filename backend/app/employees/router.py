@@ -3,7 +3,8 @@ from datetime import datetime
 import structlog
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
@@ -20,6 +21,7 @@ from app.errors import (
     ValidationError,
 )
 from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
+from app.number_validation import MoneyOrNone
 from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
@@ -61,7 +63,7 @@ class EmployeeCreate(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = Field(default=None, max_length=255)
-    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    per_task_cap_usd: MoneyOrNone
     # New fields
     department_id: str | None = None
     rank: str = EmployeeRank.MEMBER.value
@@ -137,7 +139,7 @@ class EmployeeUpdate(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = Field(default=None, max_length=255)
-    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    per_task_cap_usd: MoneyOrNone
     status: str | None = Field(default=None, max_length=32)
     # New fields
     department_id: str | None = None
@@ -213,16 +215,33 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 
 
+def _strip_lone_surrogates(value: Any) -> Any:
+    """Replace lone surrogates (U+D800-U+DFFF) with U+FFFD.
+
+    Rows written before the API rejected surrogate escapes in JSON
+    dict fields can hold them in memory_scopes/action_permissions;
+    without this, serializing the employee 500s and poisons every
+    list that includes the row.
+    """
+    if isinstance(value, str):
+        return "".join("\ufffd" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in value)
+    if isinstance(value, dict):
+        return {_strip_lone_surrogates(k): _strip_lone_surrogates(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_strip_lone_surrogates(item) for item in value]
+    return value
+
+
 def _parse_json_field(v: Any) -> Any:
     """Parse JSON string field from database."""
     if isinstance(v, str):
         import json
 
         try:
-            return json.loads(v)
+            return _strip_lone_surrogates(json.loads(v))
         except json.JSONDecodeError:
             return [] if v == "[]" else {}
-    return v
+    return _strip_lone_surrogates(v)
 
 
 class EmployeePublic(BaseModel):
@@ -503,9 +522,45 @@ async def update_employee(
                     "Provider not accessible - must be owned by the company owner"
                 )
 
-        # Check manager cycle if manager_id is being changed
+        # Manager change: apply it with a single guarded UPDATE whose
+        # recursive-CTE condition re-checks the cycle rule inside the
+        # statement. The previous check-then-write (check_manager_cycle
+        # in Python, then commit) raced: two concurrent PATCHes
+        # (A's manager := B, B's manager := A) each passed the check
+        # against the pre-write state and both committed, persisting a
+        # manager cycle. A single statement is atomic in SQLite — the
+        # second writer waits for the first commit (busy_timeout) and
+        # its guard then sees the first write. Rolling back first ends
+        # the read snapshot so the write upgrade cannot fail with
+        # SQLITE_BUSY_SNAPSHOT. The ORM field assignment below writes
+        # the same value again at commit, which is harmless.
         if employee_in.manager_id is not None and employee_in.manager_id != employee.manager_id:
             await check_manager_cycle(session, employee_id, employee_in.manager_id, company_id)
+            await session.rollback()
+            try:
+                guarded = await session.execute(
+                    text(
+                        "WITH RECURSIVE chain(id, manager_id) AS ("
+                        " SELECT id, manager_id FROM employees WHERE id = :mgr"
+                        " UNION"
+                        " SELECT e.id, e.manager_id FROM employees e"
+                        " JOIN chain c ON e.id = c.manager_id"
+                        ") "
+                        "UPDATE employees SET manager_id = :mgr WHERE id = :emp"
+                        " AND NOT EXISTS (SELECT 1 FROM chain WHERE chain.id = :emp)"
+                        " RETURNING id"
+                    ),
+                    {"mgr": employee_in.manager_id, "emp": employee_id},
+                )
+                applied = guarded.fetchone()
+            except IntegrityError:
+                await session.rollback()
+                raise NotFoundError("Manager not found in this company") from None
+            if applied is None:
+                await session.rollback()
+                raise ValidationError(
+                    "Manager cycle detected: employee would become their own manager"
+                )
 
         # Update fields
         import json

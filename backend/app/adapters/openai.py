@@ -124,12 +124,22 @@ class OpenAIAdapter:
             if not isinstance(items, list):
                 raise ProviderError("Provider returned an unexpected /models payload")
             models = []
+            seen: set[str] = set()
             for item in items[:MAX_PROBE_MODELS]:
                 if not isinstance(item, dict):
                     continue
                 model_id = item.get("id", "")
-                if not isinstance(model_id, str) or not model_id:
+                # Skip ids that can never be assigned to an employee
+                # (provider_model_id is capped at 255 chars) and exact
+                # duplicates a misbehaving provider repeats.
+                if (
+                    not isinstance(model_id, str)
+                    or not model_id
+                    or len(model_id) > 255
+                    or model_id in seen
+                ):
                     continue
+                seen.add(model_id)
                 models.append(
                     ModelInfo(
                         id=model_id,

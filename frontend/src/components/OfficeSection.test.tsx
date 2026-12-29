@@ -425,7 +425,7 @@ describe('OfficeSection', () => {
     expect(placed.getAttribute('data-decor-item-kind')).toBe('sofa')
 
     // Drag it +2 cells, then save and verify persisted decor
-    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!) // stop placing
+    fireEvent.keyDown(window, { key: 'Escape' }) // stop placing
     fireEvent.mouseDown(placed, iso(10, 10))
     fireEvent.mouseMove(canvas, isoDelta(iso(10, 10), 2, 0))
     fireEvent.mouseUp(canvas)
@@ -442,6 +442,24 @@ describe('OfficeSection', () => {
     fireEvent.mouseUp(canvas)
     fireEvent.keyDown(window, { key: 'Delete' })
     expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(0)
+  })
+
+  // Regression (sweep 2026-12-29 15:54): "+ Add furniture" pre-arms
+  // Plant; clicking Plant to confirm silently disarmed it, so floor
+  // clicks placed nothing and Save stayed disabled.
+  it('re-clicking the armed decor piece keeps it armed so it can be placed', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    fireEvent.click(screen.getAllByText(/إضافة أثاث/)[0])
+    fireEvent.click(document.querySelector('[data-decor-kind="plant"]')!)
+    const canvas = screen.getByTestId('office-canvas')
+    fireEvent.click(canvas, iso(10, 10))
+    expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(1)
+    expect(screen.getByText('حفظ')).not.toBeDisabled()
   })
 
   // Regression (sweep 2026-12-29 06:54): one decor piece / one desk
@@ -929,7 +947,7 @@ describe('2D/3D shared-state regressions (component)', () => {
     fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
     const canvas = screen.getByTestId('office-canvas')
     fireEvent.click(canvas, iso(10, 10))
-    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!)
+    fireEvent.keyDown(window, { key: 'Escape' }) // stop placing
     expect(document.querySelectorAll('[data-testid^="decor-"]')).toHaveLength(1)
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
 

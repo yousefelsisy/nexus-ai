@@ -287,7 +287,11 @@
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
   padding: 6px 2px 12px;
+  padding-inline-end: 28px;
   scrollbar-width: thin;
+  /* Soften the trailing-edge clip so a half-cut card reads as
+     "scroll for more", not as a rendering glitch. */
+  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
 }
 .nx-build-group-label {
   flex: none;
@@ -430,3 +434,5 @@
   overflow-wrap: anywhere;
 }
 .nx-org-scroll { max-width: 100%; box-sizing: border-box; }
+
+[dir="rtl"] .nx-build-row { mask-image: linear-gradient(to left, black calc(100% - 28px), transparent); }

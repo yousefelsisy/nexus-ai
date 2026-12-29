@@ -58,9 +58,10 @@ export function UpdatesSection() {
     setBusy('import')
     try {
       await restoreLocalBackup(name)
+      setError(null)
       setImported(true)
       notify('success', t("تم الاستيراد، أعد تشغيل البرنامج"))
-    } catch (e) { setError(friendlyError(e, t("فشل الاستيراد"))) }
+    } catch (e) { setImported(false); setError(friendlyError(e, t("فشل الاستيراد"))) }
     finally { setBusy('') }
   }
 
@@ -68,16 +69,17 @@ export function UpdatesSection() {
     setBusy('backup')
     try {
       const r = await backupBeforeUpdate()
+      setError(null)
       setBackupPath(r.path)
       notify('success', t("تم إنشاء النسخة الاحتياطية"))
-    } catch (e) { setError(friendlyError(e, t("فشل إنشاء النسخة الاحتياطية"))) }
+    } catch (e) { setImported(false); setError(friendlyError(e, t("فشل إنشاء النسخة الاحتياطية"))) }
     finally { setBusy('') }
   }
 
   const doExport = async () => {
     setBusy('export')
-    try { await exportBackup(); notify('success', t("تم تصدير النسخة الاحتياطية")) }
-    catch (e) { setError(friendlyError(e, t("فشل التصدير"))) }
+    try { await exportBackup(); setError(null); notify('success', t("تم تصدير النسخة الاحتياطية")) }
+    catch (e) { setImported(false); setError(friendlyError(e, t("فشل التصدير"))) }
     finally { setBusy('') }
   }
 
@@ -86,9 +88,10 @@ export function UpdatesSection() {
     setBusy('import')
     try {
       await importBackup(file)
+      setError(null)
       setImported(true)
       notify('success', t("تم الاستيراد، أعد تشغيل البرنامج"))
-    } catch (e) { setError(friendlyError(e, t("فشل الاستيراد"))) }
+    } catch (e) { setImported(false); setError(friendlyError(e, t("فشل الاستيراد"))) }
     finally { setBusy('') }
   }
 
@@ -150,7 +153,7 @@ export function UpdatesSection() {
           </>
         )}
         <div>
-          <button className="btn btn-secondary" disabled={busy === 'check'} onClick={check}>
+          <button className="btn btn-secondary" disabled={busy === 'check' || checkUnavailable} onClick={check}>
             {t("التحقق من التحديثات الآن")}
           </button>
         </div>
@@ -162,10 +165,10 @@ export function UpdatesSection() {
           {t("هذا هو ملف النسخة الاحتياطية الوحيد الذي تنقله بين الأجهزة: قاعدة البيانات والمشاريع والملفات في ملف zip واحد. لا يحتوي أبدًا على مفاتيح API أو كلمات المرور، فستحتاج إعادة إدخال مفاتيح المزودين بعد الاستعادة على جهاز جديد.")}
         </p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" disabled={busy === 'export'} onClick={doExport}>
+          <button className="btn btn-primary" disabled={busy === 'export' || checkUnavailable} onClick={doExport}>
             {t("تنزيل ملف النسخة الاحتياطية")}
           </button>
-          <button className="btn btn-secondary" disabled={busy === 'import'}
+          <button className="btn btn-secondary" disabled={busy === 'import' || checkUnavailable}
             onClick={() => fileRef.current?.click()}>
             {t("استعادة من ملف")}
           </button>
@@ -179,7 +182,7 @@ export function UpdatesSection() {
             {localBackups.map(b => (
               <div key={b.name} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span className="muted">{b.name} {fmtMB(b.size_bytes)}</span>
-                <button className="btn btn-secondary" disabled={busy === 'import'}
+                <button className="btn btn-secondary" disabled={busy === 'import' || checkUnavailable}
                   onClick={() => doRestoreLocal(b.name)}>
                   {t("استعادة هذه النسخة")}
                 </button>

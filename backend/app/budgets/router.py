@@ -5,7 +5,7 @@ Provides endpoints for managing company and employee budget settings.
 
 import structlog
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app import db
 from app.auth import get_current_user
@@ -20,6 +20,7 @@ from app.errors import (
     ValidationError,
 )
 from app.models.employee import Employee
+from app.number_validation import MoneyOrNone
 
 logger = structlog.get_logger()
 
@@ -27,15 +28,19 @@ router = APIRouter(prefix="/budgets", tags=["budgets"])
 
 
 class BudgetUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a typo'd field name (e.g. monthly_cap_usd) must
+    # 422, not silently no-op with a 200 that looks like success.
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    monthly_budget_usd: MoneyOrNone
 
 
 class EmployeeBudgetUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a typo'd field name (e.g. monthly_cap_usd) must
+    # 422, not silently no-op with a 200 that looks like success.
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    per_task_cap_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    per_task_cap_usd: MoneyOrNone
 
 
 class BudgetInfo(BaseModel):

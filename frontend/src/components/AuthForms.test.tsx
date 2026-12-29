@@ -96,3 +96,13 @@ describe('Register validation messages', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe('email autocomplete (sweep 2026-12-29 17:54)', () => {
+  it('login and register email fields declare autocomplete=email', () => {
+    const { unmount } = render(<LoginForm onLoginSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('Email').getAttribute('autocomplete')).toBe('email')
+    unmount()
+    render(<RegisterForm onRegisterSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('Email').getAttribute('autocomplete')).toBe('email')
+  })
+})

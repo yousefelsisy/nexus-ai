@@ -133,3 +133,34 @@ describe('@media print CSS', () => {
     expect(print).toMatch(/\.app-content[\s\S]*?max-width:\s*none\s*!important/)
   })
 })
+
+// Regression (sweep 2026-12-29 12:54): at 901-1100px the old
+// icon-rail .notif-wrap{width:100%} leaked into the topbar, making
+// the bell wrap 416px wide, pushing the avatar off-screen and
+// overflowing the page (scrollWidth 1150 at a 1024px viewport).
+// In the same range the full 224px sidebar had all labels hidden
+// by the 721-1024 icon-rail layer.
+describe('tablet topbar/sidebar CSS', () => {
+  it('keeps the topbar bell wrap icon-sized and restores sidebar labels at 901-1024', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.topbar \.notif-wrap \{ width: auto; flex: none; \}/)
+    expect(css).toMatch(
+      /@media \(min-width: 901px\) and \(max-width: 1024px\) \{[\s\S]*?\.nav_label,[\s\S]*?display: block;/,
+    )
+  })
+})
+
+// Regression (sweep 2026-12-29 12:54): the chat empty-state employee
+// picker button sized to a very long employee name (1798px in a
+// 560px row), spilling past both sides of the chat card.
+describe('.chat-area .btn CSS', () => {
+  it('shrinks and wraps long employee names inside the card', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const block = css.match(/\.chat-area \.btn \{[^}]*\}/)?.[0] ?? ''
+    expect(block).toMatch(/max-width:\s*100%/)
+    expect(block).toMatch(/min-width:\s*0/)
+    expect(block).toMatch(/overflow-wrap:\s*anywhere/)
+  })
+})

@@ -469,6 +469,11 @@ class LanServerManager:
                 # streams / keep-alive phones attached: graceful
                 # shutdown gets 1s, then connections are closed.
                 timeout_graceful_shutdown=1,
+                # Never trust X-Forwarded-For: there is no proxy in
+                # front of the LAN listener, and trusting it from a
+                # loopback peer let clients spoof their address for
+                # rate limits / device sessions.
+                proxy_headers=False,
                 **ssl_kwargs,
             )
             server = uvicorn.Server(config)

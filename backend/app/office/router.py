@@ -271,7 +271,12 @@ async def update_layout(
             update(OfficeLayout)
             .where(OfficeLayout.id == layout.id, OfficeLayout.version == body.version)
             .values(
-                layout=body.layout,
+                # Store the validated model, not the raw request string:
+                # unknown keys (arbitrary JSON smuggled into the layout,
+                # e.g. decor rotation/scale) must not persist and be
+                # echoed back to every viewer. The assign endpoint
+                # already stores model_dump() the same way.
+                layout=json.dumps(layout_data.model_dump()),
                 schema_version=layout_data.schema_version,
                 version=body.version + 1,
             )

@@ -46,6 +46,7 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
         <input
           type="email"
           id="email-register"
+          autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="example@email.com"

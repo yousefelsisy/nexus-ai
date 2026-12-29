@@ -78,3 +78,15 @@ describe('ChatSection attachment paste (sweep 2026-12-29 11:54)', () => {
     }
   })
 })
+
+describe('ChatSection empty state (sweep 2026-12-29 17:54)', () => {
+  it('points at the employee buttons below, not a sidebar employee list', async () => {
+    vi.mocked(employeesApi.listEmployees).mockResolvedValue([
+      { id: 'e1', name: 'Worker One', rank: 'member', status: 'active' },
+    ] as never)
+    vi.mocked(chatApi.listChatThreads).mockResolvedValue([] as never)
+    render(<ChatSection companyId="c1" myRole="owner" userId="u1" />)
+    expect(await screen.findByText(/الأزرار بالأسفل|buttons below/)).toBeInTheDocument()
+    expect(screen.queryByText(/من الشريط الجانبي، اختر موظفًا|From the sidebar, select an employee/)).not.toBeInTheDocument()
+  })
+})

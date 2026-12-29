@@ -210,8 +210,8 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
     setShowGrantForm(true)
   }
 
-  const handleDeleteGrant = async (grantId: string) => {
-    if (!window.confirm(t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء."))) return
+  const handleDeleteGrant = async (grantId: string, label?: string) => {
+    if (!window.confirm(`${t("سحب المنح")}${label ? `: ${label}` : ''}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) return
     try {
       await deleteGrant(companyId, grantId)
       notify('success', t("تم سحب الصلاحية"))
@@ -382,7 +382,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         </div>
 
         {showGrantForm && (
-          <div className="modal-overlay" onClick={closeGrantForm}>
+          <div className="modal-overlay" onClick={closeGrantForm} role="dialog" aria-modal="true" aria-label={editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}</h3>
               {grantError && <div className="error-message small">{grantError}</div>}
@@ -502,7 +502,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   </div>
                   <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexShrink: 0 }}>
                     <button className="btn btn-secondary" onClick={() => openEditGrant(grant)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("تعديل")}</button>
-                    <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("سحب المنح")}</button>
+                    <button className="btn btn-danger" onClick={() => handleDeleteGrant(grant.id, `${tool?.name || grant.tool_name} — ${employee?.name || grant.employee_id}`)} style={{ padding: 'var(--spacing-xs) var(--spacing-sm)' }}>{t("سحب المنح")}</button>
                   </div>
                 </div>
               )
@@ -521,7 +521,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         </div>
 
         {showMcpForm && (
-          <div className="modal-overlay" onClick={() => setShowMcpForm(false)}>
+          <div className="modal-overlay" onClick={() => setShowMcpForm(false)} role="dialog" aria-modal="true" aria-label={t("إضافة خادم MCP")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{t("إضافة خادم MCP")}</h3>
               {mcpError && <div className="error-message small">{mcpError}</div>}
@@ -621,7 +621,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         )}
 
         {discoveredTools && (
-          <div className="modal-overlay" onClick={closeDiscoveredTools} style={{ zIndex: 200 }}>
+          <div className="modal-overlay" onClick={closeDiscoveredTools} style={{ zIndex: 200 }} role="dialog" aria-modal="true" aria-label={t("الأدوات المكتشفة من")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '600px', maxHeight: '70vh', overflow: 'auto' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
                 <h3>{t("الأدوات المكتشفة من")}{discoveredTools.tools.length > 0 ? t("الخادم") : t("الخادم (لا توجد أدوات)")}</h3>

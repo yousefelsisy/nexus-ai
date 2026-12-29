@@ -22,7 +22,7 @@ def test_push_subscribe_rejects_embedded_credentials(client):
     ):
         r = client.post(
             f"/companies/{cid}/notifications/subscribe",
-            json={"endpoint": endpoint, "keys": {"p256dh": "x", "auth": "y"}},
+            json={"endpoint": endpoint, "keys": {"p256dh": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "auth": "AAAAAAAAAAAAAAAAAAAAAA"}},
             headers=h,
         )
         assert r.status_code == 422, r.text
@@ -30,7 +30,7 @@ def test_push_subscribe_rejects_embedded_credentials(client):
         f"/companies/{cid}/notifications/subscribe",
         json={
             "endpoint": "https://push.example.com/x",
-            "keys": {"p256dh": "x", "auth": "y"},
+            "keys": {"p256dh": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "auth": "AAAAAAAAAAAAAAAAAAAAAA"},
         },
         headers=h,
     )

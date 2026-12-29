@@ -479,7 +479,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
             </>
           ) : (() => {
             const emptyMsg1 = t("اختر محادثة")
-            const emptyMsg2 = t("من الشريط الجانبي، اختر موظفًا للبدء في المحادثة معه، أو انقر على محادثة جديدة لإنشاء محادثة مع موظف جديد.")
+            const emptyMsg2 = t("اختر موظفًا من الأزرار بالأسفل لبدء محادثة معه، أو انقر على محادثة جديدة.")
             return (
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-secondary)', textAlign: 'center', padding: 'var(--spacing-xl)', gap: 'var(--spacing-md)' }}>
                 <h3 style={{ margin: 0 }}>{emptyMsg1}</h3>

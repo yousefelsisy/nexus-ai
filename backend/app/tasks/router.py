@@ -12,10 +12,11 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
+from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,6 +47,7 @@ from app.models.employee import Employee
 from app.models.provider_connection import ProviderConnection
 from app.models.task import Task, TaskStatus
 from app.models.tool_grant import ToolGrant
+from app.number_validation import MoneyOrNone, reject_bool
 from app.secret_store import retrieve_secret
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
@@ -134,10 +136,10 @@ class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     prompt: str = Field(min_length=1, max_length=100_000)
     employee_id: str
-    priority: int = Field(default=0, ge=-100, le=100)
+    priority: Annotated[int, BeforeValidator(reject_bool)] = Field(default=0, ge=-100, le=100)
     requires_approval: bool = False
-    estimated_cost_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
-    max_retries: int = Field(default=2, ge=0, le=5)
+    estimated_cost_usd: MoneyOrNone
+    max_retries: Annotated[int, BeforeValidator(reject_bool)] = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
     @classmethod
@@ -197,7 +199,7 @@ class TaskPublic(BaseModel):
     requires_approval: bool = False
     priority: int = 0
     retry_count: int = 0
-    max_retries: int = Field(default=2, ge=0, le=5)
+    max_retries: Annotated[int, BeforeValidator(reject_bool)] = Field(default=2, ge=0, le=5)
     dead_letter: bool = False
     approval_request_id: str | None = None
     injected_memory_ids: str | None = None
@@ -576,6 +578,11 @@ async def run_task(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.MEMBER)
 
+        from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, company_is_archived
+
+        if await company_is_archived(session, company_id):
+            raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
+
         task = await get_task_in_company(task_id, company_id)
         if not task:
             raise NotFoundError("Task not found")
@@ -802,6 +809,13 @@ async def run_task(
         tools_unsupported = False
         async with _task_semaphore:
             for iteration in range(MAX_AGENT_ITERATIONS):
+                # Archived mid-run: stop before any further provider
+                # spend or tool execution.
+                async with db.async_session_factory() as _freeze_session:
+                    from app.archived_guard import company_is_archived as _is_archived
+
+                    if await _is_archived(_freeze_session, company_id):
+                        raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
                 try:
                     # Try with tools if we have any
                     if tool_schemas and not tools_unsupported:
@@ -883,13 +897,26 @@ async def run_task(
                     if not completion.choices or not isinstance(completion.choices[0], dict):
                         raise RuntimeError("Provider returned no choices")
                     choice = completion.choices[0]
-                    message_content = ""
-                    if "message" in choice:
-                        message_content = choice["message"].get("content", "")
-                        tool_calls = (choice["message"].get("tool_calls", []) or [])[:10]
-                    elif "text" in choice:
-                        message_content = choice["text"]
-                        tool_calls = []
+                    # Normalize untrusted provider payload: content may
+                    # be parts/null/number/dict, message may be missing
+                    # or non-dict. extract_text_* handles str/parts and
+                    # returns "" for anything else.
+                    message_content = adapter.extract_text_from_completion(completion)
+                    tool_calls = []
+                    _msg = choice.get("message")
+                    if isinstance(_msg, dict):
+                        _tc = _msg.get("tool_calls")
+                        if isinstance(_tc, list):
+                            tool_calls = _tc[:10]
+                    if (
+                        not message_content
+                        and not tool_calls
+                        and not any(m.get("role") == "tool" for m in messages)
+                    ):
+                        # Empty completion with nothing to show for it:
+                        # fail loudly instead of "completed" with an
+                        # empty result (silent wrong success).
+                        raise RuntimeError("Provider returned empty content")
 
                     # Append assistant message to conversation
                     assistant_msg = {"role": "assistant", "content": message_content}
@@ -1001,6 +1028,10 @@ async def run_task(
 
         # Update task with result
         async with db.async_session_factory() as session:
+            from app.archived_guard import company_is_archived as _is_archived_final
+
+            if await _is_archived_final(session, company_id):
+                raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
             stmt = select(Task).where(Task.id == task_id)
             db_task = (await session.execute(stmt)).scalar_one_or_none()
             if db_task is None:
@@ -1084,6 +1115,17 @@ async def run_task(
             db_task = (await session.execute(stmt)).scalar_one_or_none()
             if db_task is None:
                 raise ConflictError("Task was deleted while running") from None
+            from app.archived_guard import company_is_archived as _is_archived_err
+
+            if await _is_archived_err(session, company_id):
+                # Frozen mid-run: park as queued for after unarchive;
+                # no retry burn, no failure notification, no spend.
+                if db_task.status == TaskStatus.RUNNING.value:
+                    db_task.status = TaskStatus.QUEUED.value
+                    session.add(db_task)
+                    await session.commit()
+                    await session.refresh(db_task)
+                return TaskPublic.model_validate(db_task)
             if db_task.status == TaskStatus.CANCELLED.value:
                 # Cancelled mid-run: keep it cancelled, do not retry.
                 if db_task.finished_at is None:

@@ -398,7 +398,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
 
       {loading && <div className="section-loading">{t("جاري التحميل...")}</div>}
 
-      {!loading && employees.length === 0 && (
+      {!loading && !error && employees.length === 0 && (
 <EmptyState title={t("لا يوجد موظفون. أنشئ موظفاً جديداً أولاً.")} actionLabel={t("إنشاء موظف")} onAction={openCreateForm} />
       )}
 

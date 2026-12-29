@@ -4502,3 +4502,77 @@ fieldset.form-group, .form-group { min-width: 0; }
 .tools-section .modal-card h3 { margin: 0 0 18px; }
 .tools-section .modal-card .form-group { margin-bottom: 18px; }
 .tools-section .modal-card .form-group:last-of-type { margin-bottom: 0; }
+
+/* Sweep 2026-12-29 12:54: at 901-1100px the page overflowed
+   horizontally (scrollWidth 1150 at 1024) and the topbar avatar sat
+   off-screen. The old 641-1100 icon-rail layer set
+   .notif-wrap{width:100%} for the sidebar; the bell now lives in the
+   topbar, so it took 100% of .topbar-actions (416px) and pushed the
+   avatar out. The bell wrap is icon-sized in the topbar. */
+.topbar .notif-wrap { width: auto; flex: none; }
+@media (min-width: 641px) and (max-width: 1100px) {
+  .topbar .notif-wrap { width: auto; }
+}
+
+/* Sweep 2026-12-29 12:54: at 901-1024px the sidebar is the full
+   224px tablet-landscape sidebar, but the 721-1024 icon-rail layer
+   still hid every label, leaving a wide empty rail. Restore the
+   labels in the range where the full sidebar wins. */
+@media (min-width: 901px) and (max-width: 1024px) {
+  .app:not(.sidebar-collapsed) .brand-text,
+  .app:not(.sidebar-collapsed) .company-switcher-text,
+  .app:not(.sidebar-collapsed) .sidebar-user-text { display: flex; }
+  .app:not(.sidebar-collapsed) .company-chevron,
+  .app:not(.sidebar-collapsed) .nav_label,
+  .app:not(.sidebar-collapsed) .nav_badge,
+  .app:not(.sidebar-collapsed) .nav-group-label,
+  .app:not(.sidebar-collapsed) .local-first-pill { display: block; }
+  .app:not(.sidebar-collapsed) .nav_button,
+  .app:not(.sidebar-collapsed) .company-switcher { justify-content: flex-start; }
+  .app:not(.sidebar-collapsed) .sidebar-collapse-btn { display: grid; }
+}
+
+/* Sweep 2026-12-29 12:54: the chat empty-state employee picker
+   button sized to a very long employee name (1798px wide in a 560px
+   row), spilling past both sides of the chat card. Let picker
+   buttons shrink and wrap the name inside the card. */
+.chat-area .btn { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
+/* Sweep 2026-12-29 13:54: at 1025-1100px the sidebar is the full
+   224px labelled sidebar (brand + group labels show), but the old
+   641-1100 icon-rail layer still hid every nav label/badge, leaving
+   a wide icon-only rail. The 12:54 fix covered 901-1024; extend the
+   same restore to the whole labelled-sidebar range. */
+@media (min-width: 1025px) and (max-width: 1100px) {
+  .app:not(.sidebar-collapsed) .brand-text,
+  .app:not(.sidebar-collapsed) .company-switcher-text,
+  .app:not(.sidebar-collapsed) .sidebar-user-text { display: flex; }
+  .app:not(.sidebar-collapsed) .company-chevron,
+  .app:not(.sidebar-collapsed) .nav_label,
+  .app:not(.sidebar-collapsed) .nav_badge,
+  .app:not(.sidebar-collapsed) .nav-group-label,
+  .app:not(.sidebar-collapsed) .local-first-pill { display: block; }
+  .app:not(.sidebar-collapsed) .nav_button,
+  .app:not(.sidebar-collapsed) .company-switcher { justify-content: flex-start; }
+  .app:not(.sidebar-collapsed) .sidebar-collapse-btn { display: grid; }
+}
+
+/* Sweep 2026-12-29 13:54: the <=860px horizontal nav-row fade mask
+   leaked into the vertical tablet sidebar (721-860px), fading the
+   trailing edge of every nav item incl. the active pill. The nav is
+   a vertical column at >=641px, so no horizontal fade there. */
+@media (min-width: 641px) {
+  [dir="ltr"] .nav_tabs, [dir="rtl"] .nav_tabs { mask-image: none; }
+}
+
+/* Sweep 2026-12-29 14:54: at 901-1100px the nav group chevron sat
+   tight against the group label instead of at the trailing edge. */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .app:not(.sidebar-collapsed) .nav-group-header { display: flex; align-items: center; justify-content: space-between; }
+  .app:not(.sidebar-collapsed) .nav-group-chevron { margin-inline-start: auto; }
+}
+/* Sweep 2026-12-29 14:54: the topbar actions could not shrink, so
+   at large zoom / narrow widths the bell and avatar were pushed
+   off-screen. Let the search trigger shrink first. */
+.topbar-actions { flex: 1 1 auto; min-width: 0; }
+.topbar-actions .search-trigger { min-width: 0; overflow: hidden; }

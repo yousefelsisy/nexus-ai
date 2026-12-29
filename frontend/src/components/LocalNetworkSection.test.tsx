@@ -88,6 +88,22 @@ describe('LocalNetworkSection', () => {
     expect(screen.getByText(/لا توجد عناوين شبكة محلية|No local network addresses/)).toBeTruthy()
   })
 
+  it('non-admin (403) sees a calm admin-only note, controls disabled, no stuck checking', async () => {
+    // Sweep 2026-12-29 16:54: second non-admin user got a red raw
+    // "Instance admin only" banner, "Checking status..." forever and
+    // an enabled Start button that only failed after clicking.
+    vi.mocked(getLanStatus).mockRejectedValue(
+      Object.assign(new Error('Instance admin only'), { status: 403 }),
+    )
+    render(<LocalNetworkSection />)
+    expect(await screen.findAllByText(/مسؤول النسخة فقط|instance admin only/)).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ })).toBeDisabled(),
+    )
+    expect(screen.queryByText(/جاري التحقق من الحالة|Checking status/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('rejects an invalid port without calling start', async () => {
     render(<LocalNetworkSection />)
     const input = await screen.findByLabelText(/المنفذ|Port/)

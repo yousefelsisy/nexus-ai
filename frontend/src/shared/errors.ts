@@ -14,6 +14,9 @@ export function friendlyError(err: unknown, fallback: string): string {
   // 2026-12-29 10:54: duplicate-company, employee-delete and
   // private-provider errors rendered in English inside Arabic UI,
   // and a long paste showed raw pydantic "name: String should...").
+  if (/company is archived and frozen/i.test(msg)) {
+    return t("الشركة مؤرشفة ومجمدة. ألغِ أرشفتها لإجراء تغييرات.")
+  }
   if (/company with this name already exists/i.test(msg)) {
     return t("توجد شركة بهذا الاسم بالفعل. اختر اسمًا مختلفًا.")
   }
@@ -25,5 +28,17 @@ export function friendlyError(err: unknown, fallback: string): string {
   }
   const tooLong = /string should have at most (\d+) characters/i.exec(msg)
   if (tooLong) return t("النص طويل جدًا: الحد الأقصى {max} حرفًا.", { max: tooLong[1] })
+  // Own-session 401 (sweep 2026-12-29 17:54): the refresh token is
+  // gone/rejected too, so every section just bannered raw English
+  // "Not authenticated" with a useless Retry while the shell stayed
+  // logged-in-looking. Tell App to return to the login screen;
+  // autosaved drafts survive for after re-login. A wrong-password
+  // login error carries no status and a different message, so it
+  // never triggers this.
+  const status = (err as { status?: number } | null)?.status
+  if (status === 401 || /^not authenticated$/i.test(msg.trim())) {
+    window.dispatchEvent(new CustomEvent('nexus-session-expired'))
+    return t("انتهت جلستك. سجّل الدخول من جديد للمتابعة.")
+  }
   return msg
 }

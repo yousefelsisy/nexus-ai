@@ -499,4 +499,47 @@ describe('ToolsSection', () => {
       await initI18n('ar')
     }
   })
+
+  // Sweep 2026-12-29 17:54: grant revoke did confirm, but the message
+  // was a bare "Are you sure?" naming neither tool nor employee, so a
+  // user with several grants could not tell which one they were
+  // revoking. Cancelling must not call the API.
+  it('grant revoke confirmation names the tool and employee', async () => {
+    const tool = { name: 'filesystem.read', description: 'Read a file', parameters: {}, permissions: [], risk: 'high', source: 'builtin' }
+    const emp = { id: 'emp-1', name: 'أحمد', role: 'مطور', system_prompt: null, provider_connection_id: null, provider_model_id: null, status: 'active', created_at: '', updated_at: '' }
+    const grant = { id: 'g1', employee_id: 'emp-1', company_id: companyId, owner_user_id: 'u1', tool_name: 'filesystem.read', constraints: '{"access":"full"}', created_at: '' }
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [tool] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [emp] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [grant] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      render(<ToolsSection companyId={companyId} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'سحب المنح' }))
+      expect(confirmSpy.mock.calls[0][0]).toContain('filesystem.read')
+      expect(confirmSpy.mock.calls[0][0]).toContain('أحمد')
+      expect(mockFetch.mock.calls.some((c: any[]) => c[1]?.method === 'DELETE')).toBe(false)
+    } finally {
+      confirmSpy.mockRestore()
+    }
+  })
+
+  // Sweep 2026-12-29 17:54: the grant/MCP/discovered-tools modals had
+  // no role/aria-modal, so the App-level Tab trap (which only guards
+  // [aria-modal="true"]) let keyboard focus escape into the page
+  // behind the open modal.
+  it('grant modal is an aria-modal dialog so Tab stays inside', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+    render(<ToolsSection companyId={companyId} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'منح أداة' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+  })
 })

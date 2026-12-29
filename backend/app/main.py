@@ -1,13 +1,14 @@
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 import structlog
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from app import db
 from app.actions.router import router as actions_router
@@ -49,6 +50,8 @@ from app.lan.devices import issue_tokens, request_meta
 from app.lan.router import router as lan_router
 from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
+from app.netenv import rate_limit_host
+from app.number_validation import reject_bool
 from app.office.router import router as office_router
 from app.org.router import router as org_router
 from app.pairing.router import router as pairing_router
@@ -148,6 +151,10 @@ app = FastAPI(
 
 app.add_middleware(CorrelationIdMiddleware)
 
+from app.archived_guard import archived_company_guard as _archived_guard
+
+app.middleware("http")(_archived_guard)
+
 
 @app.middleware("http")
 async def _security_headers(request, call_next):
@@ -178,6 +185,102 @@ async def _security_headers(request, call_next):
         "worker-src 'self'; frame-ancestors 'none'",
     )
     return response
+
+
+def _has_lone_surrogate(value) -> bool:
+    """True if any string (or dict key) in parsed JSON holds a lone
+    surrogate (U+D800-U+DFFF, from a ``\\ud800``-style escape).
+
+    Pydantic rejects those in plain ``str`` fields, but they slip
+    through ``dict``/``Any`` fields (schedule task_template,
+    simulation options, employee action_permissions/memory_scopes)
+    and fields with a ``mode="before"`` validator (chat content).
+    Stored as JSON text they then break every later read of the row
+    (response serialization cannot UTF-8-encode a surrogate), and
+    written to a TEXT column they 500 on insert. Reject at the door.
+    """
+    # Iterative walk: a recursive scan 500s (RecursionError) on
+    # deeply nested JSON, and json.loads itself raises RecursionError
+    # past ~1000 levels. Depth is capped by the caller.
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+_MAX_JSON_DEPTH = 100
+
+
+def _json_depth_exceeded(value) -> bool:
+    """True if parsed JSON nests deeper than _MAX_JSON_DEPTH levels
+    (iterative, so the check itself cannot RecursionError). No legit
+    payload nests anywhere near this deep; unbounded nesting 500s in
+    downstream validation/serialization."""
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > _MAX_JSON_DEPTH:
+            return True
+        if isinstance(item, dict):
+            stack.extend((v, depth + 1) for v in item.values())
+        elif isinstance(item, list):
+            stack.extend((v, depth + 1) for v in item)
+    return False
+
+
+@app.middleware("http")
+async def _reject_lone_surrogates(request, call_next):
+    # FastAPI parses JSON for any "+json" suffix / any casing, so the
+    # guard must recognize the same content types or it is bypassable
+    # (e.g. application/vnd.api+json, Application/JSON).
+    _ct = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if request.method in ("POST", "PUT", "PATCH") and (
+        _ct == "application/json" or _ct.endswith("+json")
+    ):
+        body = await request.body()
+        if body:
+            import json as _json
+
+            try:
+                parsed = _json.loads(body)
+            except ValueError:
+                parsed = None  # malformed JSON: FastAPI's own 422
+            except RecursionError:
+                return JSONResponse(
+                    status_code=422,
+                    content=error_response(
+                        422,
+                        ErrorCodes.VALIDATION_FAILED,
+                        "Request JSON is nested too deeply",
+                    ),
+                )
+            if parsed is not None and _json_depth_exceeded(parsed):
+                return JSONResponse(
+                    status_code=422,
+                    content=error_response(
+                        422,
+                        ErrorCodes.VALIDATION_FAILED,
+                        "Request JSON is nested too deeply",
+                    ),
+                )
+            if parsed is not None and _has_lone_surrogate(parsed):
+                return JSONResponse(
+                    status_code=422,
+                    content=error_response(
+                        422,
+                        ErrorCodes.VALIDATION_FAILED,
+                        "Request contains invalid Unicode (lone surrogate) characters",
+                    ),
+                )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -336,6 +439,10 @@ async def startup_event():
                         if _t.status == _TS.RUNNING.value:
                             _t.status = _TS.QUEUED.value
                         _c = await _s.get(_Company, _t.company_id)
+                        # Archived companies are frozen: queued work
+                        # stays queued, never resumes or spends.
+                        if _c is not None and _c.status == "archived":
+                            continue
                         _u = await get_user_by_id(_c.owner_user_id) if _c else None
                         if _u:
                             jobs.append((_t.id, _t.company_id, _u))
@@ -384,7 +491,7 @@ async def register(user_in: UserCreate, request: Request):
     skills). Only failed attempts count against the rate limit.
     """
     email = user_in.email.strip().lower()
-    _host = request.client.host if request.client else "?"
+    _host = rate_limit_host(request)
     _rate_key = f"register:{_host}:{email}"
     _auth_rate_check(_rate_key, settings.MAX_REGISTER_ATTEMPTS)
 
@@ -466,7 +573,7 @@ async def login(
     remember_me: bool = Form(True),
     device_name: str | None = Form(None, max_length=80),
 ):
-    _rate_key = f"login:{request.client.host if request.client else '?'}:{form_data.username.strip().lower()}"
+    _rate_key = f"login:{rate_limit_host(request)}:{form_data.username.strip().lower()}"
     _auth_rate_check(_rate_key, settings.MAX_LOGIN_ATTEMPTS)
     user = await authenticate_user(form_data.username.strip().lower(), form_data.password)
     if not user:
@@ -661,7 +768,10 @@ async def get_current_user_endpoint(current_user: User = Depends(get_current_use
 
 class OnboardingUpdate(BaseModel):
     status: str | None = Field(default=None, max_length=20)
-    step: int | None = Field(default=None, ge=0, le=64)
+    # reject_bool: JSON true must not coerce to step 1.
+    step: Annotated[int | None, BeforeValidator(reject_bool)] = Field(
+        default=None, ge=0, le=64
+    )
     used_before: bool | None = None
 
 

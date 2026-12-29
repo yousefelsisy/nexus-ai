@@ -324,7 +324,7 @@ def test_notifications_and_approval_hook(client):
     listed = client.get(f"{base}/notifications", headers=headers).json()
     assert listed["unread_count"] == 1 and listed["notifications"][0]["id"] == note_id
 
-    sub = {"endpoint": "https://push.example.com/abc", "keys": {"p256dh": "k", "auth": "a"}}
+    sub = {"endpoint": "https://push.example.com/abc", "keys": {"p256dh": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "auth": "AAAAAAAAAAAAAAAAAAAAAA"}}
     r1 = client.post(f"{base}/notifications/subscribe", json=sub, headers=headers)
     r2 = client.post(f"{base}/notifications/subscribe", json=sub, headers=headers)
     assert r1.status_code == r2.status_code == 201 and r1.json()["id"] == r2.json()["id"]

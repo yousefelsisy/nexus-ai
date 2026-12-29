@@ -38,6 +38,10 @@ def test_engine(test_db_path):
     def _fk_on(dbapi_conn, _rec):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        # Match production (app/db.py) busy_timeout too: concurrent
+        # writers must wait for the write lock, not fail instantly
+        # with "database is locked".
+        cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
     async def init_db():

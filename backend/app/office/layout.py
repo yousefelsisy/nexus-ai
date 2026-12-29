@@ -22,6 +22,12 @@ DEFAULT_OFFICE_DEPTH = 20
 
 DecorKind = Literal["plant", "sofa", "table", "rug", "lamp", "shelf", "board", "chair"]
 
+# Colors are interpolated into CSS/SVG fills and three.js materials by the
+# frontend, and the UI only ever produces hex (color input / palette).
+# Anything else (named colors, url(...), expression(...)) is rejected at
+# save time instead of being stored and echoed back into the page.
+COLOR_PATTERN = r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+
 
 class RoomItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -32,7 +38,7 @@ class RoomItem(BaseModel):
     y: int
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
     @model_validator(mode="after")
     def validate_coords(self) -> "RoomItem":
@@ -67,7 +73,7 @@ class ZoneItem(BaseModel):
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
     @model_validator(mode="after")
     def validate_coords(self) -> "ZoneItem":
@@ -80,9 +86,9 @@ class ZoneItem(BaseModel):
 
 class OfficeTheme(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
-    floor_color: str = Field(default="#c8a06b", max_length=32)
-    wall_color: str = Field(default="#a8bdd6", max_length=32)
-    desk_color: str = Field(default="#b07d4f", max_length=32)
+    floor_color: str = Field(default="#c8a06b", max_length=32, pattern=COLOR_PATTERN)
+    wall_color: str = Field(default="#a8bdd6", max_length=32, pattern=COLOR_PATTERN)
+    desk_color: str = Field(default="#b07d4f", max_length=32, pattern=COLOR_PATTERN)
 
 
 class WallItem(BaseModel):
@@ -136,7 +142,7 @@ class DecorItem(BaseModel):
     y: int = Field(ge=0, le=ITEM_MAX_COORD)
     w: int = Field(ge=1, le=ITEM_MAX_SIZE)
     h: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    color: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
 
 class OfficeLayoutData(BaseModel):

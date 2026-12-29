@@ -294,7 +294,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     act(() => mock3dProps.onPlaceAtCell({ x: 10, y: 10 }))
     expect(mock3dProps.layout.decor).toHaveLength(1)
     const decorId = mock3dProps.layout.decor[0].id
-    fireEvent.click(document.querySelector('[data-decor-kind="sofa"]')!) // stop placing
+    fireEvent.keyDown(window, { key: 'Escape' }) // stop placing
 
     // MOVE it in 3D (drag callbacks, fractional cells like 2D)
     act(() => mock3dProps.onItemDragStart('decor', decorId, { x: 10.2, y: 10.2 }))
@@ -364,7 +364,7 @@ describe('OfficeSection - 3D View Toggle', () => {
     // Unsaved decor added in 3D
     fireEvent.click(document.querySelector('[data-decor-kind="plant"]')!)
     act(() => mock3dProps.onPlaceAtCell({ x: 8, y: 8 }))
-    fireEvent.click(document.querySelector('[data-decor-kind="plant"]')!)
+    fireEvent.keyDown(window, { key: 'Escape' }) // stop placing
     expect(mock3dProps.layout.decor).toHaveLength(1)
     expect(screen.getByText('⬤ تغييرات غير محفوظة')).toBeInTheDocument()
 

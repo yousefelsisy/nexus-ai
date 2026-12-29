@@ -31,6 +31,12 @@ export function LocalNetworkSection() {
   const [devices, setDevices] = useState<LanDevice[]>([])
   const [port, setPort] = useState<number>(() => savedPort())
   const [busy, setBusy] = useState('')
+  // LAN control is instance-admin only; a non-admin gets 403 from the
+  // status endpoint, which used to leave "Checking status..." up
+  // forever under a red raw-English banner with Start still enabled
+  // (sweep 2026-12-29 16:54, second non-admin user). Mirror the
+  // Updates page: calm note + controls disabled upfront.
+  const [forbidden, setForbidden] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pair, setPair] = useState<PairToken | null>(null)
   const [pairError, setPairError] = useState('')
@@ -71,12 +77,14 @@ export function LocalNetworkSection() {
       const next = await getLanStatus()
       const applied = applyStatus(next)
       setError(null)
+      setForbidden(false)
       // Stale poll dropped: act on the newer status already shown.
       const effective = applied ? next : statusRef.current
       if (effective?.running) await refreshDevices(true)
       else if (applied) setDevices([])
     } catch (e) {
-      if (!quiet) setError(friendlyError(e, t("تعذر قراءة حالة الشبكة المحلية")))
+      if ((e as { status?: number })?.status === 403) { setForbidden(true); setError(null) }
+      else if (!quiet) setError(friendlyError(e, t("تعذر قراءة حالة الشبكة المحلية")))
     } finally {
       if (!quiet) setBusy('')
     }
@@ -125,7 +133,8 @@ export function LocalNetworkSection() {
       if (started.running) notify('success', t("تم تشغيل الوصول المحلي"))
       await refresh(true)
     } catch (e) {
-      setError(friendlyError(e, t("تعذر تشغيل الوصول المحلي. قد يكون المنفذ مستخدمًا من برنامج آخر؛ جرّب منفذًا آخر.")))
+      if ((e as { status?: number })?.status === 403) { setForbidden(true); setError(null) }
+      else setError(friendlyError(e, t("تعذر تشغيل الوصول المحلي. قد يكون المنفذ مستخدمًا من برنامج آخر؛ جرّب منفذًا آخر.")))
     } finally {
       setBusy('')
     }
@@ -143,7 +152,8 @@ export function LocalNetworkSection() {
       }
       await refresh(true)
     } catch (e) {
-      setError(friendlyError(e, t("تعذر إيقاف الوصول المحلي")))
+      if ((e as { status?: number })?.status === 403) { setForbidden(true); setError(null) }
+      else setError(friendlyError(e, t("تعذر إيقاف الوصول المحلي")))
     } finally {
       setBusy('')
     }
@@ -204,6 +214,11 @@ export function LocalNetworkSection() {
       </p>
 
       {error && <div className="error-message" role="alert">{error}</div>}
+      {forbidden && (
+        <div className="card" role="note" style={{ padding: 20, marginBottom: 16 }}>
+          {t("الوصول المحلي متاح لمسؤول النسخة فقط. اطلب من المسؤول تشغيله من حسابه.")}
+        </div>
+      )}
 
       <div className="lan-grid">
         <div className="card lan-card">
@@ -211,7 +226,9 @@ export function LocalNetworkSection() {
           <p className="lan-status" role="status">
             <span className={`lan-dot ${running ? 'lan-dot-on' : 'lan-dot-off'}`} aria-hidden="true" />
             <strong>
-              {status === null
+              {forbidden
+                ? t("الوصول المحلي متاح لمسؤول النسخة فقط. اطلب من المسؤول تشغيله من حسابه.")
+                : status === null
                 ? t("جاري التحقق من الحالة...")
                 : starting
                   ? t("جاري التشغيل...")
@@ -234,7 +251,7 @@ export function LocalNetworkSection() {
               inputMode="numeric"
               dir="ltr"
               value={port || ''}
-              disabled={running || transitional || busy === 'start'}
+              disabled={forbidden || running || transitional || busy === 'start'}
               onChange={e => changePort(e.target.value)}
             />
             <small className="muted">
@@ -250,7 +267,7 @@ export function LocalNetworkSection() {
                 id="lan-https"
                 type="checkbox"
                 checked={https}
-                disabled={running || transitional || busy === 'start'}
+                disabled={forbidden || running || transitional || busy === 'start'}
                 onChange={e => { httpsTouched.current = true; setHttps(e.target.checked) }}
               />{' '}
               {t("تشفير HTTPS (شهادة ذاتية التوقيع)")}
@@ -267,12 +284,12 @@ export function LocalNetworkSection() {
 
           <div className="lan-actions">
             {!running && !stopping && (
-              <button className="btn btn-primary" onClick={start} disabled={busy !== '' || starting}>
+              <button className="btn btn-primary" onClick={start} disabled={forbidden || busy !== '' || starting}>
                 {busy === 'start' || starting ? t("جاري التشغيل...") : t("تشغيل الوصول المحلي")}
               </button>
             )}
             {(running || stopping) && (
-              <button className="btn btn-danger" onClick={stop} disabled={busy !== '' || stopping}>
+              <button className="btn btn-danger" onClick={stop} disabled={forbidden || busy !== '' || stopping}>
                 {busy === 'stop' || stopping ? t("جاري الإيقاف...") : t("إيقاف الوصول المحلي")}
               </button>
             )}
@@ -340,7 +357,7 @@ export function LocalNetworkSection() {
               <button
                 className="btn btn-primary"
                 onClick={generatePair}
-                disabled={!running || (status?.addresses.length ?? 0) === 0 || busy !== ''}
+                disabled={forbidden || !running || (status?.addresses.length ?? 0) === 0 || busy !== ''}
               >
                 {t("إنشاء رمز الربط")}
               </button>
@@ -374,7 +391,7 @@ export function LocalNetworkSection() {
                   src={`data:image/svg+xml;utf8,${encodeURIComponent(pairOption.qr_svg)}`}
                 />
                 <p dir="ltr">{pairOption.host}:{pairOption.port}</p>
-                <button className="btn btn-secondary" onClick={generatePair} disabled={busy !== '' || !running || (status?.addresses.length ?? 0) === 0}>
+                <button className="btn btn-secondary" onClick={generatePair} disabled={forbidden || busy !== '' || !running || (status?.addresses.length ?? 0) === 0}>
                   {t("إنشاء رمز جديد")}
                 </button>
               </div>
@@ -388,7 +405,7 @@ export function LocalNetworkSection() {
             <button
               className="btn btn-secondary"
               onClick={() => refreshDevices()}
-              disabled={busy !== '' || !running}
+              disabled={forbidden || busy !== '' || !running}
             >
               {t("تحديث الأجهزة")}
             </button>

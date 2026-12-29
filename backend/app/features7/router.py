@@ -257,6 +257,10 @@ async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: l
     Returns None on any failure so the caller falls back deterministically.
     Only reached from the explicit user-triggered run/intervene endpoints.
     """
+    from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, company_is_archived
+
+    if await company_is_archived(session, meeting.company_id):
+        raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
     if not employee.provider_connection_id or not employee.provider_model_id:
         return None
     try:
@@ -344,6 +348,17 @@ async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get
         # Running a meeting spends provider quota per participant: admin+.
         await require_company_role(session, company_id, user, CompanyRole.ADMIN)
         meeting = await _get_meeting(session, company_id, meeting_id)
+        # Inactive/archived participants cannot run tasks and must
+        # not spend provider quota speaking in meetings either.
+        _participants = await _employees_in_company(
+            session, company_id, _loads(meeting.participant_ids, [])
+        )
+        if _participants and all(
+            e.status in ("inactive", "archived") for e in _participants
+        ):
+            raise ConflictError(
+                "All meeting participants are inactive; reactivate someone first"
+            )
         if meeting.status == "actions_approved":
             raise ConflictError("Meeting actions already approved; create a new meeting to re-run")
         # Claim the run atomically: two concurrent runs would each call
@@ -378,7 +393,13 @@ async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get
 
 
 async def _run_meeting_claimed(session, company_id: str, meeting: Meeting):
-        participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
+        participants = [
+            e
+            for e in await _employees_in_company(
+                session, company_id, _loads(meeting.participant_ids, [])
+            )
+            if e.status not in ("inactive", "archived")
+        ]
         transcript: list[dict] = []
         for employee in participants:
             text = await _provider_turn(session, employee, meeting, transcript)
@@ -410,6 +431,10 @@ async def _run_meeting_claimed(session, company_id: str, meeting: Meeting):
             }
             for employee in participants
         ]
+        from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, company_is_archived
+
+        if await company_is_archived(session, company_id):
+            raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
         meeting.transcript = json.dumps(transcript, ensure_ascii=False)
         meeting.decisions = json.dumps(decisions, ensure_ascii=False)
         meeting.action_items = json.dumps(action_items, ensure_ascii=False)
@@ -441,7 +466,10 @@ async def intervene_meeting(
                 "at": _now().isoformat(),
             }
         )
-        responder = participants[0] if participants else None
+        responder = next(
+            (e for e in participants if e.status not in ("inactive", "archived")),
+            None,
+        )
         if responder is not None:
             text = await _provider_turn(session, responder, meeting, transcript)
             source = "provider" if text else "deterministic"
@@ -462,6 +490,10 @@ async def intervene_meeting(
                     "at": _now().isoformat(),
                 }
             )
+        from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, company_is_archived
+
+        if await company_is_archived(session, company_id):
+            raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
         meeting.transcript = json.dumps(transcript, ensure_ascii=False)
         if meeting.status == "draft":
             meeting.status = "completed"
@@ -602,6 +634,23 @@ class SchedulePatch(BaseModel):
     enabled: bool | None = None
 
 
+def _cron_field_values(part: str, lo: int, hi: int) -> set[int]:
+    """Expand one already-validated cron field to its value set."""
+    values: set[int] = set()
+    for piece in part.split(","):
+        base, _, step = piece.partition("/")
+        step_n = int(step) if step else 1
+        if base == "*":
+            start, end = lo, hi
+        elif "-" in base:
+            a, b = base.split("-", 1)
+            start, end = int(a), int(b)
+        else:
+            start = end = int(base)
+        values.update(range(start, end + 1, step_n))
+    return values
+
+
 def _validate_cron_or_time(value: str) -> str:
     value = value.strip()
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", value)
@@ -627,6 +676,21 @@ def _validate_cron_or_time(value: str) -> str:
                     raise ValidationError("cron_or_time field out of range")
                 if len(nums) == 2 and int(nums[0]) > int(nums[1]):
                     raise ValidationError("cron_or_time range is reversed")
+        # Impossible calendar dates ("0 0 31 4 *", "0 0 30 2 *") are
+        # in-range field by field but can never fire — the same
+        # silent-never-runs trap the bounds check above exists for.
+        # Only when day-of-month and month are both restricted and
+        # day-of-week is "*": a restricted day-of-week still fires
+        # under standard cron OR semantics, and Feb 29 is real.
+        dom, month, dow = parts[2], parts[3], parts[4]
+        if dom != "*" and month != "*" and dow == "*":
+            days_in_month = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            doms = _cron_field_values(dom, 1, 31)
+            months = _cron_field_values(month, 1, 12)
+            if not any(d <= days_in_month[m - 1] for d in doms for m in months):
+                raise ValidationError(
+                    "cron_or_time day-of-month never occurs in the given month"
+                )
         return value
     raise ValidationError("cron_or_time must be HH:MM or a 5-field cron expression")
 
@@ -835,7 +899,20 @@ async def scheduler_tick(now: datetime | None = None) -> list[str]:
     created: list[str] = []
     async with db.async_session_factory() as session:
         rows = (
-            (await session.execute(select(WorkSchedule).where(WorkSchedule.enabled == True))).scalars().all()
+            (
+                await session.execute(
+                    select(WorkSchedule)
+                    .join(Company, Company.id == WorkSchedule.company_id)
+                    .where(
+                        WorkSchedule.enabled == True,
+                        # Archived companies are frozen: their
+                        # schedules create nothing until unarchived.
+                        Company.status != "archived",
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
         for schedule in rows:
             if not _schedule_due(schedule, now):
@@ -1470,6 +1547,24 @@ class SubscribeIn(BaseModel):
         # Push keys (p256dh/auth) are ~100 chars; anything huge is bloat.
         if len(json.dumps(v, ensure_ascii=False, default=str)) > 4096:
             raise ValueError("keys are too large")
+        # Present keys must be real Web Push keys (base64url): p256dh is
+        # a 65-byte uncompressed P-256 point, auth a 16-byte secret.
+        # Storing garbage ("!!!", "") only fails later, silently.
+        # An empty dict stays allowed (keys are optional in the API).
+        import base64
+
+        for name, size in (("p256dh", 65), ("auth", 16)):
+            if name not in v:
+                continue
+            raw = v[name]
+            if not isinstance(raw, str) or not raw:
+                raise ValueError(f"keys.{name} must be a base64url string")
+            try:
+                decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+            except Exception:
+                raise ValueError(f"keys.{name} must be base64url") from None
+            if len(decoded) != size or (name == "p256dh" and decoded[0] != 0x04):
+                raise ValueError(f"keys.{name} has an invalid length")
         return v
 
 
@@ -1616,6 +1711,12 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
         # Credentials embedded in the endpoint would be stored and echoed
         # back in API responses; real push endpoints never carry them.
         raise ValidationError("Push endpoint must not contain credentials")
+    try:
+        _port = _parsed.port
+    except ValueError:
+        raise ValidationError("Push endpoint port must be between 1 and 65535") from None
+    if _port is not None and not 1 <= _port <= 65535:
+        raise ValidationError("Push endpoint port must be between 1 and 65535")
     _host = (_parsed.hostname or "").lower()
     if _host in ("localhost",) or _host.endswith((".local", ".internal")):
         raise ValidationError("Push endpoint host not allowed")

@@ -65,6 +65,9 @@ describe('CompaniesSection owner controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /إظهار المؤرشفة/ }))
     expect(await screen.findByText('OldCo')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'إلغاء الأرشفة' })).toBeInTheDocument()
+    // Frozen note, and no Open/Edit on the archived card.
+    expect(screen.getByText(/مؤرشفة ومجمدة/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'فتح الشركة' })).toHaveLength(3)
     // Archived company can still be hard-deleted by admin+.
     expect(screen.getAllByRole('button', { name: 'حذف الشركة نهائيًا' })).toHaveLength(3)
   })
@@ -177,5 +180,33 @@ describe('CompaniesSection owner controls', () => {
     expect(await screen.findByText('أدخل اسم الشركة')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
     expect(createCompany).not.toHaveBeenCalled()
+  })
+
+  // Regression (sweep 2026-12-29 15:54): Esc did not close the inline
+  // create/edit forms, unlike every modal.
+  it('Escape closes the inline create and edit forms', async () => {
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء شركة جديدة' }))
+    const nameInput = await screen.findByLabelText('اسم الشركة')
+    fireEvent.keyDown(nameInput, { key: 'Escape' })
+    expect(screen.queryByLabelText('اسم الشركة')).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'تعديل' })[0])
+    const editInput = await screen.findByLabelText('اسم الشركة')
+    fireEvent.keyDown(editInput, { key: 'Escape' })
+    expect(screen.queryByLabelText('اسم الشركة')).toBeNull()
+  })
+
+  // Regression (sweep 2026-12-29 18:54, two-tab): a company created
+  // in another tab updated the sidebar badge but this list stayed
+  // stale until reload. Regaining focus must quietly refetch.
+  it('refetches quietly when the tab regains focus', async () => {
+    render(<CompaniesSection userId="u1" selectedCompanyId="own" />)
+    await screen.findByText('Mine')
+    vi.mocked(listCompanies).mockResolvedValue([
+      ...COMPANIES, company({ id: 'new', name: 'OtherTabCo' }),
+    ])
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText('OtherTabCo')).toBeInTheDocument()
   })
 })

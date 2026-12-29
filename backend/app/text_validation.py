@@ -24,7 +24,15 @@ _BIDI_CONTROLS = frozenset(
 def clean_display_name(value: str, field: str = "Name") -> str:
     """Strip a display name, rejecting empty/control-char values."""
     for ch in value:
-        if unicodedata.category(ch) == "Cc" or ch in _BIDI_CONTROLS:
+        # Tag characters (U+E0000-U+E007F) are deprecated, render as
+        # nothing, and have no legitimate use in a name — they only
+        # make an invisible twin of an existing entry ("Acme" vs
+        # "Acme<tag>") that lists cannot tell apart.
+        if (
+            unicodedata.category(ch) == "Cc"
+            or ch in _BIDI_CONTROLS
+            or 0xE0000 <= ord(ch) <= 0xE007F
+        ):
             raise ValueError(f"{field} cannot contain control characters")
     cleaned = value.strip()
     if not cleaned:
@@ -34,10 +42,23 @@ def clean_display_name(value: str, field: str = "Name") -> str:
     # blank row in every list — indistinguishable twins that cannot
     # be told apart or clicked reliably. Require at least one
     # visible character; ZWJ inside emoji/Arabic names stays valid
-    # because those names also contain visible characters.
-    if not any(unicodedata.category(ch) not in ("Cf", "Cc", "Zl", "Zp", "Zs") for ch in cleaned):
+    # because those names also contain visible characters. The same
+    # blank-row trick works with characters whose category looks
+    # visible but whose glyph is empty: Braille blank (U+2800, So),
+    # Hangul fillers (U+3164/U+FFA0/U+115F/U+1160, Lo), and lone
+    # combining marks (Mn/Me — a variation selector or accent with
+    # no base letter renders as nothing on its own).
+    if not any(_is_visible(ch) for ch in cleaned):
         raise ValueError(f"{field} cannot be empty")
     return cleaned
+
+
+_BLANK_GLYPHS = frozenset("\u2800\u3164\uffa0\u115f\u1160")
+_INVISIBLE_CATEGORIES = frozenset({"Cf", "Cc", "Zl", "Zp", "Zs", "Mn", "Me"})
+
+
+def _is_visible(ch: str) -> bool:
+    return ch not in _BLANK_GLYPHS and unicodedata.category(ch) not in _INVISIBLE_CATEGORIES
 
 
 def clean_optional_display_name(value: str | None, field: str = "Name") -> str | None:

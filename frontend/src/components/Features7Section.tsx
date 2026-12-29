@@ -111,6 +111,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   const [meetings, setMeetings] = useState<Rec[]>([])
   const [mTitle, setMTitle] = useState(''); const [mAgenda, setMAgenda] = useState('')
   const [mParts, setMParts] = useState<string[]>([])
+  const [mPartQuery, setMPartQuery] = useState('')
   const [intervene, setIntervene] = useState<Record<string, string>>({})
 
   const [schedules, setSchedules] = useState<Rec[]>([])
@@ -302,7 +303,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
               await createMeeting(companyId, {
                 title: mTitle, agenda: mAgenda, participant_ids: mParts,
               })
-              setMTitle(''); setMAgenda(''); setMParts([]); await load('meetings')
+              setMTitle(''); setMAgenda(''); setMParts([]); setMPartQuery(''); await load('meetings')
             }, t("تم إنشاء الاجتماع"))
           }}>
             <h3>{t("اجتماع جديد")}</h3>
@@ -312,7 +313,18 @@ export function Features7Section({ companyId, onCompanyCreated }: {
               <textarea id="f7-m-agenda" rows={3} value={mAgenda} onChange={e => setMAgenda(e.target.value)} /></div>
             <fieldset className="form-group" style={{ border: 'none', padding: 0, margin: 0 }}><legend>{t("المشاركون")}</legend>
               {employees.length === 0 && <p className="empty-state">{t("لا يوجد موظفون بعد")}</p>}
-              {employees.map(emp => (
+              {employees.length > 8 && (
+                <input type="search" value={mPartQuery} aria-label={t("بحث")}
+                  placeholder={t("بحث بالاسم أو الرمز...")}
+                  onChange={e => setMPartQuery(e.target.value)}
+                  style={{ marginBottom: 8 }} />
+              )}
+              {employees.length > 8 && mPartQuery.trim()
+                && !employees.some(emp => mParts.includes(emp.id)
+                  || emp.name.toLowerCase().includes(mPartQuery.trim().toLowerCase()))
+                && <p className="empty-state">{t("لا نتائج")}</p>}
+              {employees.filter(emp => !mPartQuery.trim() || mParts.includes(emp.id)
+                || emp.name.toLowerCase().includes(mPartQuery.trim().toLowerCase())).map(emp => (
                 <label key={emp.id}>
                   <input type="checkbox" checked={mParts.includes(emp.id)}
                     onChange={e => setMParts(prev => e.target.checked
@@ -338,7 +350,12 @@ export function Features7Section({ companyId, onCompanyCreated }: {
                   <button className="btn btn-primary" disabled={busy} onClick={() => void act(async () => {
                     mergeMeeting(await runMeeting(companyId, s(m.id))); await load('meetings')
                   }, t("انتهى الاجتماع"))}>{t("تشغيل الاجتماع")}</button>
-                  <button className="btn btn-secondary" disabled={busy} onClick={() => void act(async () => {
+                  <button className="btn btn-secondary" disabled={busy
+                    || s(m.status) === 'draft' || s(m.status) === 'running'
+                    || s(m.status) === 'actions_approved'
+                    || !(Array.isArray(m.action_items) && m.action_items.length)
+                      && !(Array.isArray(m.actions) && (m.actions as unknown[]).length)}
+                    onClick={() => void act(async () => {
                     const res = await approveMeetingActions(companyId, s(m.id))
                     mergeMeeting((res.meeting as Rec) ?? res); await load('meetings')
                   }, t("تمت الموافقة على بنود العمل"))}>{t("الموافقة على بنود العمل")}</button>

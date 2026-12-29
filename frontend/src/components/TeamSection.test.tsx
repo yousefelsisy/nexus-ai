@@ -408,4 +408,20 @@ describe('TeamSection', () => {
     // Just verify the button was clickable
     expect(removeButtons[0]).toBeInTheDocument()
   })
+
+  // Sweep 2026-12-29 17:54: the invite revoke button said "إلغاء"
+  // (Cancel) and revoked immediately with no confirmation.
+  it('labels invite revoke as revoke and confirms before revoking', async () => {
+    setupDefaultMocks()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      render(<TeamSection companyId={companyId} />)
+      const revoke = await waitFor(() => screen.getByRole('button', { name: 'إلغاء الدعوة' }))
+      revoke.click()
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('إلغاء الدعوة'))
+      expect(mockFetch.mock.calls.some((c: any[]) => c[1]?.method === 'DELETE')).toBe(false)
+    } finally {
+      confirmSpy.mockRestore()
+    }
+  })
 })

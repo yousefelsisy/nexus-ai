@@ -20,6 +20,7 @@ from app.db import User
 from app.lan.devices import issue_tokens
 from app.lan.manager import lan_ipv4_addresses
 from app.lan.manager import manager as lan_manager
+from app.netenv import rate_limit_host
 
 router = APIRouter(prefix="/pairing", tags=["pairing"])
 
@@ -90,7 +91,7 @@ async def create_pairing_token(request: Request, user: User = Depends(get_curren
 @router.post("/redeem")
 async def redeem_pairing_token(body: RedeemRequest, request: Request):
     # Loopback is explicitly allowed: USB pairing via `adb reverse`.
-    ip = request.client.host if request.client else "unknown"
+    ip = rate_limit_host(request)
     now = time.time()
     if len(_failed_recent(ip, now)) >= MAX_FAILED_REDEEMS:
         raise HTTPException(status_code=429, detail="Too many pairing attempts; try again later")

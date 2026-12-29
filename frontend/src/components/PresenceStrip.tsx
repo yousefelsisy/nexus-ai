@@ -78,15 +78,11 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
     }
     window.addEventListener(SYNC_EVENT, onSync)
     window.addEventListener(SYNC_STATUS_EVENT, onStatus)
-    // Poll every 5s while SSE is down, and every 15s even when it is
-    // live: local edits (e.g. creating an employee in this tab) do not
-    // always emit a sync event, and the strip must not keep showing
-    // "no employees yet" after the first employee is created.
-    let ticks = 0
-    const i = setInterval(() => {
-      ticks += 1
-      if (syncRef.current !== 'live' || ticks % 3 === 0) load()
-    }, 5000)
+    // Poll every 5s even when SSE is live: local edits (e.g. creating
+    // an employee in this tab) do not always emit a sync event, and
+    // at 15s the strip kept showing "no employees yet" long after
+    // the first employee was created (sweep 2026-12-29 14:54).
+    const i = setInterval(load, 5000)
     const onFocus = () => load()
     window.addEventListener('focus', onFocus)
     return () => {

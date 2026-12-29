@@ -5,6 +5,15 @@ import { friendlyError } from './errors'
 // English inside the Arabic UI, and a long paste showed raw
 // pydantic validation text.
 describe('friendlyError known backend details', () => {
+  it('localizes archived-company freeze', () => {
+    const out = friendlyError(
+      new Error('Company is archived and frozen. Unarchive it to make changes.'),
+      'fallback',
+    )
+    expect(out).not.toContain('archived and frozen')
+    expect(out).toContain('مجمدة')
+  })
+
   it('localizes duplicate company', () => {
     const out = friendlyError(
       new Error('A company with this name already exists. Choose a different name.'),
@@ -41,5 +50,25 @@ describe('friendlyError known backend details', () => {
 
   it('still passes through unknown specific details', () => {
     expect(friendlyError(new Error('Invalid invite code'), 'x')).toBe('Invalid invite code')
+  })
+})
+
+describe('friendlyError session expiry (sweep 2026-12-29 17:54)', () => {
+  it('localizes own-session 401 and notifies App', () => {
+    const seen: string[] = []
+    const on = () => seen.push('expired')
+    window.addEventListener('nexus-session-expired', on)
+    try {
+      const err = Object.assign(new Error('Not authenticated'), { status: 401 })
+      const out = friendlyError(err, 'fallback')
+      expect(out).not.toContain('Not authenticated')
+      expect(seen).toEqual(['expired'])
+      // Wrong-password style errors (no status) must not log out.
+      expect(friendlyError(new Error('Incorrect email or password'), 'x'))
+        .toBe('Incorrect email or password')
+      expect(seen).toEqual(['expired'])
+    } finally {
+      window.removeEventListener('nexus-session-expired', on)
+    }
   })
 })

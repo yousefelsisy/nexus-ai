@@ -78,8 +78,11 @@ def slugify(name):
 
 def parse_skill_md(text):
     name = desc = None
-    body = text or ""
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text or "", re.S)
+    # A UTF-8 BOM (common from Windows editors) before the frontmatter
+    # fence silently dropped the skill's name/description, importing it
+    # as a generic "skill" that then collided with the next such import.
+    body = (text or "").lstrip("﻿")
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", body, re.S)
     if m:
         for line in m.group(1).splitlines():
             if ":" in line:
@@ -165,6 +168,12 @@ def extract_zip_skill(data: bytes):
     if sum(i.file_size for i in infos) > 10_000_000:
         raise ValueError("Skill ZIP uncompressed size too large (max 10MB)")
     names = [i.filename for i in infos]
+    # Duplicate entry names: zipfile reads by name resolve to the LAST
+    # entry, so a zip listing "SKILL.md" twice would silently import
+    # the second copy while looking like the first. Reject outright,
+    # matching backup import ("Backup contains duplicate entries").
+    if len(set(names)) != len(names):
+        raise ValueError("Skill ZIP contains duplicate entries")
     md = [n for n in names if n.lower().endswith("skill.md")]
     if not md:
         raise ValueError("No SKILL.md in zip")

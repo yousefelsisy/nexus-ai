@@ -112,6 +112,7 @@ const BACKEND_STRINGS: Record<string, string> = {
   'Search the web using DuckDuckGo HTML endpoint': 'البحث في الويب عبر DuckDuckGo',
   'Execute Python code in a sandboxed environment': 'تنفيذ كود بايثون في بيئة معزولة',
   'waiting_for_approval': 'ينتظر الموافقة',
+  'actions_approved': 'تمت الموافقة على بنود العمل',
   'waiting_for_input': 'ينتظر إدخالًا',
   'blocked': 'متوقف',
   'cancelled': 'ملغي',

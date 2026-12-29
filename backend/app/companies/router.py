@@ -28,6 +28,7 @@ from app.db import User
 from app.errors import NotFoundError, ValidationError
 from app.models.company import Company, CompanyStatus
 from app.models.membership import CompanyMembership, CompanyRole
+from app.number_validation import MoneyOrNone
 from app.text_validation import clean_display_name
 
 logger = structlog.get_logger()
@@ -58,7 +59,7 @@ class CompanyUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=5000)
     status: str | None = Field(default=None, max_length=32)
-    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    monthly_budget_usd: MoneyOrNone
 
     @field_validator("name")
     @classmethod
@@ -465,6 +466,10 @@ async def update_company(
             if company_in.status not in [st.value for st in CompanyStatus]:
                 raise ValidationError("Invalid company status")
             company.status = company_in.status
+            if company_in.status == CompanyStatus.ARCHIVED.value:
+                from app.archived_guard import freeze_inflight_work
+
+                await freeze_inflight_work(session, company_id)
         if "monthly_budget_usd" in fields:
             company.monthly_budget_usd = company_in.monthly_budget_usd
 
@@ -497,6 +502,9 @@ async def archive_company(company_id: str, user: User = Depends(get_current_user
         if not company:
             raise NotFoundError("Company not found")
         company.status = CompanyStatus.ARCHIVED.value
+        from app.archived_guard import freeze_inflight_work
+
+        await freeze_inflight_work(session, company_id)
         session.add(company)
         await session.commit()
         await session.refresh(company)

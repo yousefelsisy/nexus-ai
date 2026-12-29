@@ -101,6 +101,17 @@ describe('employee create modal', () => {
       expect.objectContaining({ provider_connection_id: null, provider_model_id: null }),
     ))
   })
+
+  // Regression (sweep 2026-12-29 17:54 minor, fixed 18:54): when the
+  // employees request failed (offline), the page showed the error AND
+  // "No employees yet" beside it, implying the team was empty.
+  it('does not show the empty state beside a load error', async () => {
+    ;(employeesApi.listEmployees as ReturnType<typeof vi.fn>)
+      .mockRejectedValue(new Error('offline'))
+    render(<EmployeesSection companyId="company-1" />)
+    await screen.findByText(/فشل تحميل الموظفين|offline/)
+    expect(screen.queryByText('لا يوجد موظفون. أنشئ موظفاً جديداً أولاً.')).not.toBeInTheDocument()
+  })
 })
 
 describe('department create modal', () => {

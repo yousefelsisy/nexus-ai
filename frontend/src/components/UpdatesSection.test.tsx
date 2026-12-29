@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { UpdatesSection } from './UpdatesSection'
-import { checkForUpdate } from '../api/updates'
+import { checkForUpdate, importBackup } from '../api/updates'
 
 vi.mock('../api/updates', () => ({
   checkForUpdate: vi.fn(async () => ({
@@ -57,6 +57,27 @@ describe('UpdatesSection', () => {
     await waitFor(() => expect(
       screen.getByText(/Could not check for updates|تعذر التحقق من التحديثات/)).toBeTruthy())
     expect(screen.queryByRole('alert')).toBeNull()
+    // Sweep 2026-12-29 14:54: admin-only actions must be disabled
+    // upfront for a non-admin, not fail only after clicking.
+    const dl = screen.getByRole('button', { name: /تنزيل ملف النسخة الاحتياطية/ })
+    expect((dl as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  // Sweep 2026-12-29 14:54: a successful import banner survived a
+  // later failed import, showing success and error at once.
+  it('clears the import-success banner when a later import fails', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<UpdatesSection />)
+    const input = document.querySelector('input[type=file]') as HTMLInputElement
+    const good = new File(['zip'], 'good.zip', { type: 'application/zip' })
+    fireEvent.change(input, { target: { files: [good] } })
+    await waitFor(() => expect(
+      screen.getByText(/Import succeeded|تم الاستيراد بنجاح/)).toBeTruthy())
+    vi.mocked(importBackup).mockRejectedValueOnce(new Error('Not a valid zip backup'))
+    const bad = new File(['nope'], 'bad.zip', { type: 'application/zip' })
+    fireEvent.change(input, { target: { files: [bad] } })
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    expect(screen.queryByText(/Import succeeded|تم الاستيراد بنجاح/)).toBeNull()
   })
 
   it('claims latest version only after a successful check', async () => {

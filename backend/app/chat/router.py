@@ -24,6 +24,7 @@ from app.collab.permissions import (
 )
 from app.db import User
 from app.errors import (
+    ConflictError,
     NotFoundError,
     ValidationError,
 )
@@ -289,6 +290,15 @@ async def post_message(
         if not employee:
             raise NotFoundError("Employee not found")
 
+        # An inactive/archived employee cannot run tasks (the task
+        # gate fails them) — chat must not keep spending provider
+        # quota on replies from them either. Reject before storing
+        # the user message so the thread stays truthful.
+        if employee.status in ("inactive", "archived"):
+            raise ConflictError(
+                f"Employee is {employee.status}; reactivate them before chatting"
+            )
+
         # Get company
         comp_stmt = select(Company).where(Company.id == company_id)
         company = (await session.execute(comp_stmt)).scalar_one_or_none()
@@ -383,6 +393,13 @@ async def post_message(
                     _blocked = await provider_call_blocked_reason(provider_owner_id, provider_base_url)
                     if _blocked:
                         raise ValueError(_blocked)
+                    from app.archived_guard import (
+                        ARCHIVED_FROZEN_MESSAGE,
+                        company_is_archived,
+                    )
+
+                    if await company_is_archived(session, company_id):
+                        raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
                     completion = await adapter.chat_completion_messages(
                         messages=messages,
                         tools=[],
@@ -390,19 +407,28 @@ async def post_message(
                         model=model_id,
                     )
 
-                    # Get response
+                    # Get response (provider payload is untrusted:
+                    # content may be parts/null/number; extract_text_*
+                    # normalizes str/parts, "" for anything else, and
+                    # caps length).
                     reply_content = getattr(completion, "content", "") or ""
-                    if not reply_content and getattr(completion, "choices", None):
-                        choice = completion.choices[0]
-                        reply_content = choice.get("message", {}).get("content", "") if isinstance(choice, dict) else ""
                     if not isinstance(reply_content, str):
                         reply_content = ""
-                    # Provider payload is untrusted: cap what gets stored
-                    # and re-served as a chat message (see adapter caps).
-                    from app.adapters.openai import MAX_COMPLETION_TEXT_CHARS
+                    if not reply_content and getattr(completion, "choices", None):
+                        reply_content = adapter.extract_text_from_completion(completion)
+                    if not reply_content.strip():
+                        # Empty/malformed completion: surface the same
+                        # failure apology as a connection error instead
+                        # of storing a blank employee message.
+                        raise ValueError("Provider returned empty content")
 
-                    reply_content = reply_content[:MAX_COMPLETION_TEXT_CHARS]
+                    from app.archived_guard import (
+                        ARCHIVED_FROZEN_MESSAGE,
+                        company_is_archived,
+                    )
 
+                    if await company_is_archived(session, company_id):
+                        raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
                     # Create employee message
                     emp_msg = ChatMessage(
                         thread_id=thread_id,
@@ -417,6 +443,8 @@ async def post_message(
                     logger.info("chat_message_posted", thread_id=thread_id, employee_id=emp_id, user_id=user.id)
                     return ChatMessagePublic.model_validate(emp_msg)
 
+                except ConflictError:
+                    raise
                 except Exception:
                     system_msg = "Sorry, the provider connection failed. Please try again later."
                     emp_msg = ChatMessage(

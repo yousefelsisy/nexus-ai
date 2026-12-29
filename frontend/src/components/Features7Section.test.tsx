@@ -60,6 +60,9 @@ describe('Features7Section', () => {
     expect(screen.getByText('سارة')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'تشغيل الاجتماع' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'الموافقة على بنود العمل' })).toBeTruthy()
+    // Sweep 2026-12-29 19:54: approve was clickable on a draft meeting
+    // (no action items yet) and after approval, with no feedback.
+    expect(screen.getByRole('button', { name: 'الموافقة على بنود العمل' })).toBeDisabled()
     expect(screen.getAllByRole('tab')).toHaveLength(7)
   })
 
@@ -143,6 +146,26 @@ describe('Features7Section', () => {
     // stacked the name under the box.
     expect((name as HTMLElement).style.display).not.toBe('block')
     expect(name.querySelector('input[type="checkbox"]')).toBeTruthy()
+  })
+
+  // Sweep 2026-12-29 19:54 minor: with many employees the meeting
+  // participant picker was a long unsearchable checkbox list.
+  it('participant picker is searchable with many employees, selection stays visible', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ id: `e${i}`, name: `Employee ${i}` }))
+    routeFetch([['GET', '/employees', many], ...base.slice(1)])
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    const search = screen.getByRole('searchbox', { name: 'بحث' })
+    // Select Employee 1 first, then filter to Employee 11: the selected
+    // participant must stay visible so the choice is never hidden.
+    fireEvent.click(screen.getByLabelText(/Employee 1$/))
+    fireEvent.change(search, { target: { value: 'Employee 11' } })
+    expect(screen.getByLabelText(/Employee 11$/)).toBeTruthy()
+    expect(screen.getByLabelText(/Employee 1$/)).toBeTruthy()
+    expect(screen.queryByLabelText(/Employee 2$/)).toBeNull()
+    fireEvent.change(search, { target: { value: 'zzzz' } })
+    expect(screen.getByLabelText(/Employee 1$/)).toBeTruthy()
+    expect(screen.queryByLabelText(/Employee 11$/)).toBeNull()
   })
 
   it('skills store timeout shows an error with retry instead of scanning forever', async () => {

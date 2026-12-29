@@ -12,6 +12,7 @@ import {
   CompanyPublic,
 } from '../api/companies'
 import { leaveCompany } from '../api/collab'
+import { SYNC_EVENT } from '../api/ux'
 import { t } from '../i18n'
 import { SkeletonCards } from './uiStates'
 import { draftKey, useDraftState } from '../shared/drafts'
@@ -68,12 +69,30 @@ export function CompaniesSection({
 
   useEffect(() => {
     loadCompanies()
+    // Two-tab use (sweep 2026-12-29 18:54): a company created in
+    // another tab updated the sidebar badge (15s poll) but this list
+    // stayed stale until reload. Quietly refetch when the tab regains
+    // focus / becomes visible, and on sync events.
+    const quiet = () => { void loadCompanies(true) }
+    const onVisible = () => { if (document.visibilityState === 'visible') quiet() }
+    window.addEventListener('focus', quiet)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener(SYNC_EVENT, quiet)
+    // Same 15s cadence as the sidebar badges, so the list cannot lag
+    // the badge even when no focus/sync event fires.
+    const interval = setInterval(quiet, 15000)
+    return () => {
+      window.removeEventListener('focus', quiet)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener(SYNC_EVENT, quiet)
+      clearInterval(interval)
+    }
   }, [])
 
-  const loadCompanies = async () => {
+  const loadCompanies = async (quiet = false) => {
     const seq = ++seqRef.current
     try {
-      setLoading(true)
+      if (!quiet) setLoading(true)
       const data = await listCompanies()
       if (seqRef.current !== seq) return
       setCompanies(data)
@@ -82,12 +101,13 @@ export function CompaniesSection({
     } catch (err) {
       // Keep the previous list on a failed refetch; only the banner
       // changes. Clearing here made companies vanish on any blip.
-      if (seqRef.current === seq) {
+      // A quiet background refetch must not raise a banner either.
+      if (seqRef.current === seq && !quiet) {
         setError({ msg: friendlyError(err, t("فشل تحميل الشركات")), retry: true })
         setHasLoaded(true)
       }
     } finally {
-      if (seqRef.current === seq) setLoading(false)
+      if (seqRef.current === seq && !quiet) setLoading(false)
     }
   }
 
@@ -238,7 +258,8 @@ export function CompaniesSection({
         className={`company-card${isSelected ? ' company-card-selected' : ''}${isArchived ? ' company-card-archived' : ''}`}
         aria-current={isSelected || undefined}>
         {editingId === company.id ? (
-          <div className="company-edit-form">
+          <div className="company-edit-form"
+            onKeyDown={(e) => { if (e.key === 'Escape') setEditingId(null) }}>
             <div className="form-group">
               <label htmlFor={`company-edit-name-${company.id}`}>{t("اسم الشركة")}</label>
               <input
@@ -280,6 +301,11 @@ export function CompaniesSection({
                 </span>
                 {isSelected && <span className="status-badge company-selected-badge">✓</span>}
               </div>
+              {isArchived && (
+                <p className="company-desc">
+                  {t("الشركة مؤرشفة ومجمدة. ألغِ أرشفتها لإجراء تغييرات.")}
+                </p>
+              )}
             </div>
             <div className="company-actions">
               {!isArchived && (
@@ -363,12 +389,13 @@ export function CompaniesSection({
       {error && (
         <div className="error-message error-state" role="alert">
           <span>{error.msg}</span>
-          {error.retry && <button type="button" className="btn btn-secondary btn-sm" onClick={loadCompanies}>{t("إعادة المحاولة")}</button>}
+          {error.retry && <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadCompanies()}>{t("إعادة المحاولة")}</button>}
         </div>
       )}
 
       {showCreateForm && (
-        <form className="card company-create-form" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}>
+        <form className="card company-create-form" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setShowCreateForm(false) }}>
           <h3>{t("إنشاء شركة جديدة")}</h3>
           <div className="form-group">
             <label htmlFor="company-name">{t("اسم الشركة")}</label>

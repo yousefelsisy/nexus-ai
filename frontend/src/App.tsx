@@ -347,6 +347,26 @@ function App() {
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
+  // Session expired mid-use (refresh token gone/rejected): return to
+  // the login screen instead of a shell that banners 401s forever.
+  // Autosaved drafts stay on the device for after re-login.
+  useEffect(() => {
+    const onExpired = () => {
+      logout()
+      setUser(null)
+      setSelectedCompany(null)
+      setCompanyName(null)
+      setWizardOpen(false)
+      setCustomizeOpen(false)
+      setShortcutsOpen(false)
+      setTourOpen(false)
+      setPaletteOpen(false)
+      setView('login')
+    }
+    window.addEventListener('nexus-session-expired', onExpired)
+    return () => window.removeEventListener('nexus-session-expired', onExpired)
+  }, [])
+
   // Appbar slides up out of the way while scrolling down and slides
   // back down on scroll up (desktop, tablet and phone alike). It
   // always shows near the top and while focus is inside it, so

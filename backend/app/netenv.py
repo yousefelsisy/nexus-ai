@@ -67,6 +67,15 @@ def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> st
         return f"{label} must be an http(s) URL with a host"
     if parsed.username or parsed.password:
         return f"{label} must not contain embedded credentials"
+    # urlparse only range-checks the port when .port is accessed, so
+    # :0 / :99999 used to be stored and fail later at call time
+    # (sweep 2026-12-29 12:54).
+    try:
+        port = parsed.port
+    except ValueError:
+        return f"{label} port must be between 1 and 65535"
+    if port is not None and not 1 <= port <= 65535:
+        return f"{label} port must be between 1 and 65535"
     if url_host_is_local(url):
         if not allow_local:
             return f"Local/private {label} URLs require the instance admin"
@@ -190,3 +199,39 @@ def proxy_kwargs(url: str | None = None) -> dict:
     if proxy:
         kwargs["proxy"] = proxy
     return kwargs
+
+
+_FORWARDED_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def has_forwarded_headers(request) -> bool:
+    """True when the request claims to arrive via a proxy.
+
+    NEXUS AI is never deployed behind a reverse proxy (loopback or
+    LAN direct), and browsers/phones never send these headers, so
+    their presence means the client is asserting an identity we
+    cannot verify. uvicorn's default proxy-header handling trusts
+    X-Forwarded-For from a loopback peer and rewrites
+    ``request.client.host`` to the asserted value, which let a
+    local/LAN client rotate the header to mint a fresh rate-limit
+    bucket per guess (login, register, pairing). Launch points now
+    pass ``proxy_headers=False``; this check is the in-app backstop
+    for a manually launched uvicorn with defaults.
+    """
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return False
+    return any(headers.get(name) for name in _FORWARDED_HEADERS)
+
+
+def rate_limit_host(request) -> str:
+    """Bucket key for auth rate limits.
+
+    Forwarded-header requests all share one bucket: the asserted
+    address is unverifiable, so rotating it must not reset the
+    counter. Direct requests keep their real peer address.
+    """
+    if has_forwarded_headers(request):
+        return "forwarded"
+    client = getattr(request, "client", None)
+    return client.host if client else "?"

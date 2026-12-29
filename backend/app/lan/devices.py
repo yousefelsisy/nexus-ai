@@ -50,7 +50,14 @@ def _now() -> datetime:
 def request_meta(request) -> tuple[str | None, str | None]:
     if request is None:
         return None, None
-    ip = request.client.host if getattr(request, "client", None) else None
+    # A forwarded header means client.host may be client-asserted
+    # (uvicorn proxy defaults); never record it as the session IP or
+    # let it satisfy new-device detection.
+    from app.netenv import has_forwarded_headers
+
+    ip = None
+    if getattr(request, "client", None) and not has_forwarded_headers(request):
+        ip = request.client.host
     ua = (request.headers.get("user-agent") or "").strip()[:MAX_USER_AGENT] or None
     return ip, ua
 

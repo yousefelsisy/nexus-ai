@@ -53,7 +53,7 @@ def main(argv=None):
 
     host, port, data_dir = prepare_env()
     print(f"NEXUS_BACKEND_READY host={host} port={port}", flush=True)
-    uvicorn.run("app.main:app", host=host, port=port, log_level="info", access_log=False)
+    uvicorn.run("app.main:app", host=host, port=port, log_level="info", access_log=False, proxy_headers=False)
     return 0
 
 

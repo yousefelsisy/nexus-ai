@@ -105,7 +105,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
                   <button className="btn btn-secondary" onClick={() => act(() => api.toggleEmployeeSkill(companyId, empId, s.id, !a.enabled), a.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{a.enabled ? t("تعطيل") : t("تفعيل")}</button>
                   <button className="btn btn-danger" onClick={() => act(() => api.unassignSkill(companyId, empId, s.id), t("تم إلغاء التعيين"))}>{t("إلغاء التعيين")}</button>
                 </>}
-                {!s.is_builtin && <button className="btn btn-danger" onClick={() => act(() => api.deleteSkill(companyId, s.id), t("تم الحذف"))}>{t("حذف من المكتبة")}</button>}
+                {!s.is_builtin && <button className="btn btn-danger" onClick={() => { if (window.confirm(`${t("حذف من المكتبة")}: ${s.display_name || s.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteSkill(companyId, s.id), t("تم الحذف")) }}>{t("حذف من المكتبة")}</button>}
               </div>
             </div>
           )
@@ -146,7 +146,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-secondary" onClick={() => act(async () => { const r = await api.discoverMcp(companyId, m.id); if (r.error) throw new Error(r.error) }, t("تم اكتشاف الأدوات"))}>{t("اختبار واكتشاف الأدوات")}</button>
               <button className="btn btn-secondary" onClick={() => act(() => api.patchMcp(companyId, m.id, { enabled: !m.enabled }), m.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{m.enabled ? t("تعطيل") : t("تفعيل")}</button>
-              <button className="btn btn-danger" onClick={() => act(() => api.deleteMcp(companyId, m.id), t("تم الحذف"))}>{t("حذف")}</button>
+              <button className="btn btn-danger" onClick={() => { if (window.confirm(`${t("حذف")}: ${m.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteMcp(companyId, m.id), t("تم الحذف")) }}>{t("حذف")}</button>
             </div>
           </div>
         ))}

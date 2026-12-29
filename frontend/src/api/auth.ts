@@ -280,7 +280,12 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   const doFetch = () => {
     const token = getAccessToken()
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      // FormData (backup import) must keep the browser-generated
+      // multipart Content-Type with its boundary; forcing JSON here
+      // made the server see no file at all ("file: Field required").
+      ...(options.body instanceof FormData
+        ? {}
+        : { 'Content-Type': 'application/json' }),
       Accept: 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...((options.headers as Record<string, string>) || {}),
@@ -299,6 +304,12 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
     (await refreshSession())
   ) {
     response = await doFetch()
+  }
+  if (response.status === 401) {
+    // Refresh already failed or was absent: the session is over.
+    // App listens and returns to the login screen instead of leaving
+    // a logged-in-looking shell banner-ing 401s (sweep 17:54).
+    window.dispatchEvent(new CustomEvent('nexus-session-expired'))
   }
   if (!response.ok) {
     let msg = `Request failed ${response.status}`

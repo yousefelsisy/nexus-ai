@@ -173,6 +173,11 @@ async def create_memory(
                 await require_company_role(session, employee.company_id, user, CompanyRole.MEMBER)
             except Exception:
                 raise HTTPException(404, "Employee not found") from None
+            if memory_in.company_id and memory_in.company_id != employee.company_id:
+                # Caller named a different company than the employee's:
+                # reject like other cross-company refs instead of silently
+                # filing the memory under the employee's company.
+                raise HTTPException(404, "Employee not found in this company")
             company_id, employee_id, task_id = employee.company_id, employee.id, memory_in.task_id
         elif memory_in.scope == MemoryScope.TASK.value:
             if not memory_in.task_id:
@@ -184,6 +189,8 @@ async def create_memory(
                 await require_company_role(session, task.company_id, user, CompanyRole.MEMBER)
             except Exception:
                 raise HTTPException(404, "Task not found") from None
+            if memory_in.company_id and memory_in.company_id != task.company_id:
+                raise HTTPException(404, "Task not found in this company")
             company_id, employee_id, task_id = task.company_id, memory_in.employee_id, task.id
         # Any secondary link must belong to the same company.
         if employee_id and memory_in.scope != MemoryScope.EMPLOYEE.value:

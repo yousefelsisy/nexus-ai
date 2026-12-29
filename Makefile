@@ -37,13 +37,13 @@ dev:
 	@echo "Backend:  http://127.0.0.1:8000"
 	@echo "Frontend: http://127.0.0.1:5173  (Ctrl+C stops both)"
 	@trap 'kill 0' INT TERM EXIT; \
-	(cd backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload) & \
+	(cd backend && .venv/bin/uvicorn app.main:app --no-proxy-headers --host 127.0.0.1 --port 8000 --reload) & \
 	(cd frontend && npx vite --host 127.0.0.1 --port 5173) & \
 	wait
 
 backend-start:
 	@echo "Starting backend server on 127.0.0.1:8000..."
-	cd backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+	cd backend && .venv/bin/uvicorn app.main:app --no-proxy-headers --host 127.0.0.1 --port 8000 --reload
 
 # LAN hosting (Phase 6): serves team members on the local network.
 # WARNING: LAN only. Never port-forward to the public internet.
@@ -51,7 +51,7 @@ dev-lan:
 	@echo "WARNING: LAN mode - backend+frontend bind 0.0.0.0 (local network only)."
 	@echo "Never port-forward these ports to the public internet."
 	@trap 'kill 0' INT TERM EXIT; \
-	(cd backend && NEXUS_LAN=1 NEXUS_HOST=0.0.0.0 NEXUS_PORT=8000 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000) & \
+	(cd backend && NEXUS_LAN=1 NEXUS_HOST=0.0.0.0 NEXUS_PORT=8000 .venv/bin/uvicorn app.main:app --no-proxy-headers --host 0.0.0.0 --port 8000) & \
 	(cd frontend && npx vite --host 0.0.0.0 --port 5173) & \
 	wait
 

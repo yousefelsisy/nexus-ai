@@ -136,6 +136,15 @@ def validate_provider_url(url: str, user: User) -> str:
         raise ValidationError("Base URL must not contain embedded credentials")
     if parsed.query or parsed.fragment:
         raise ValidationError("Base URL must not contain a query string or fragment")
+    # urlparse only range-checks the port when .port is accessed, so
+    # :0 / :99999 used to be stored and only fail later at probe time
+    # with a confusing connection error (sweep 2026-12-29 12:54).
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValidationError("Base URL port must be between 1 and 65535") from None
+    if port is not None and not 1 <= port <= 65535:
+        raise ValidationError("Base URL port must be between 1 and 65535")
     host = parsed.hostname.lower().rstrip(".")
     is_local_name = host in ("localhost",) or host.endswith((".local", ".internal"))
     # Literal IPs in any resolver-accepted form (2130706433, 0x7f000001,

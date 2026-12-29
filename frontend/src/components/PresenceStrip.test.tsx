@@ -67,9 +67,9 @@ describe('PresenceStrip refresh', () => {
       render(<PresenceStrip companyId="c1" onNavigate={vi.fn()} />)
       await act(async () => { await Promise.resolve() })
       expect(screen.getByText(/لا موظفين بعد/)).toBeTruthy()
-      // getSyncStatus mock returns 'polling' here; the 15s live-path
-      // refresh shares this interval, so advancing past it must reload.
-      await act(async () => { vi.advanceTimersByTime(15000) })
+      // 5s poll even while sync is live (sweep 2026-12-29 14:54:
+      // 15s left "no employees yet" up after creating one).
+      await act(async () => { vi.advanceTimersByTime(5000) })
       await act(async () => { await Promise.resolve() })
       expect(mockPresence.mock.calls.length).toBeGreaterThan(1)
       expect(screen.queryByText(/لا موظفين بعد/)).toBeNull()

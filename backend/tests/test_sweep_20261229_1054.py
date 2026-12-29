@@ -71,7 +71,7 @@ def test_simulation_options_and_subscribe_keys_capped():
     assert SimulationCreate(title="Sim", options=["a", {"name": "b"}]).options
     with pytest.raises(ValidationError):
         SubscribeIn(endpoint="https://push.example/x", keys={"k": BIG})
-    assert SubscribeIn(endpoint="https://push.example/x", keys={"p256dh": "abc"}).keys
+    assert SubscribeIn(endpoint="https://push.example/x", keys={"p256dh": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}).keys
 
 
 def test_grant_constraint_lists_capped():

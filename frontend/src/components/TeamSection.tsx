@@ -126,7 +126,8 @@ export function TeamSection({ companyId }: TeamSectionProps) {
     }
   }
 
-  const handleRevokeInvite = async (inviteId: string) => {
+  const handleRevokeInvite = async (inviteId: string, email?: string) => {
+    if (!window.confirm(`${t("إلغاء الدعوة")}${email ? `: ${email}` : ''}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) return
     try {
       await revokeInvite(companyId, inviteId)
       setInvites(prev => prev.filter(i => i.id !== inviteId))
@@ -362,7 +363,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
         </div>
 
         {showInviteForm && (
-          <div className="modal-overlay" onClick={() => setShowInviteForm(false)}>
+          <div className="modal-overlay" onClick={() => setShowInviteForm(false)} role="dialog" aria-modal="true" aria-label={t("إنشاء دعوة جديدة")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{t("إنشاء دعوة جديدة")}</h3>
               {inviteError && <div className="error-message small">{inviteError}</div>}
@@ -493,10 +494,10 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                 {!invite.revoked && (myRole === 'owner' || myRole === 'admin') && (
                   <button
                     className="btn btn-danger"
-                    onClick={() => handleRevokeInvite(invite.id)}
+                    onClick={() => handleRevokeInvite(invite.id, ROLE_LABELS[invite.role] ? t(ROLE_LABELS[invite.role]) : invite.role)}
                     style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                   >
-                    {t("إلغاء")}
+                    {t("إلغاء الدعوة")}
                   </button>
                 )}
               </div>
