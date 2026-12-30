@@ -179,6 +179,13 @@ async def _security_headers(request, call_next):
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid host"})
     response = await call_next(request)
+    # API responses carry tokens, company data and backup downloads;
+    # without an explicit directive a browser/proxy on the LAN may
+    # heuristically cache them (login + export had no Cache-Control
+    # at all, 2026-12-30 19:54 sweep). Default to no-store; routes
+    # that set their own policy (hashed static assets, visual-memory
+    # images) keep it via setdefault.
+    response.headers.setdefault("Cache-Control", "no-store")
     if request.url.scheme == "https":
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"

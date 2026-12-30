@@ -29,7 +29,7 @@ interface DashStats {
 }
 
 const initials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
+  name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?'
 
 function durationLabel(task: TaskPublic): string {
   if (!task.started_at || !task.finished_at) return '—'

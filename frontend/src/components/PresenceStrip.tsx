@@ -110,7 +110,7 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
 
   const waitingPeople = people.filter(p => p.status === 'waiting_approval' || p.status === 'waiting_input').length
   const idle = people.filter(p => p.status === 'idle' || p.status === 'paused').length
-  const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase()
+  const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase()
 
   return (
     <section className="presence-strip" data-tour="presence" aria-label={t("حالة العمل المباشرة")}>

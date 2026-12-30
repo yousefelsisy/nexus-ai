@@ -223,6 +223,16 @@ async def execute_action(
                 raise ValidationError(f"dept_data.{_field} must be a string")
         if dept_data.get("name") is not None and not dept_data["name"].strip():
             raise ValidationError("dept_data.name cannot be empty")
+        # Same limits as the departments API: an unvalidated color or
+        # over-long description stored here poisons every later
+        # department list/get response (DepartmentPublic rejects it).
+        if dept_data.get("description") is not None and len(dept_data["description"]) > 5000:
+            raise ValidationError("dept_data.description must be at most 5000 characters")
+        if dept_data.get("color") is not None:
+            import re as _re
+
+            if not _re.fullmatch(r"#[0-9a-fA-F]{6}", dept_data["color"]):
+                raise ValidationError("dept_data.color must be a hex color like #FF5733")
         if dept_data.get("head_employee_id"):
             _head = await session.get(Employee, dept_data["head_employee_id"])
             if not _head or _head.company_id != company_id:
@@ -408,10 +418,15 @@ async def execute_agent_action(
         )
 
         if is_permitted:
+            # Capture the id up front: the failure path rolls back,
+            # which expires the actor row, and touching actor.id
+            # afterwards triggers an async lazy-load (MissingGreenlet)
+            # that turned every validation failure into a 500.
+            actor_id = actor.id
             # Execute immediately
             try:
                 result = await execute_action(session, company_id, actor, action_req.action, action_req.payload)
-                await log_action(session, company_id, actor.id, action_req.action, action_req.payload, "executed")
+                await log_action(session, company_id, actor_id, action_req.action, action_req.payload, "executed")
                 await session.commit()
 
                 logger.info(
@@ -425,7 +440,7 @@ async def execute_agent_action(
                 # Roll back any flushed partial action first: logging
                 # the failure must not commit half of it.
                 await session.rollback()
-                await log_action(session, company_id, actor.id, action_req.action, action_req.payload, f"failed: {e!s}")
+                await log_action(session, company_id, actor_id, action_req.action, action_req.payload, f"failed: {e!s}")
                 await session.commit()
                 raise ValidationError(f"Action execution failed: {e!s}") from None
 

@@ -100,7 +100,10 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   onCompanyCreated?: (id: string) => void
 }) {
   const [tab, setTab] = useState<Tab>('meetings')
-  const [error, setError] = useState('')
+  // Retry only makes sense for a failed load; action/validation
+  // errors (e.g. no meeting participant) must not offer it —
+  // reloading the tab does not fix the form (sweep 2026-12-30 16:54).
+  const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState<Partial<Record<Tab, boolean>>>({})
@@ -144,8 +147,8 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   const [simOptions, setSimOptions] = useState('')
 
   const act = useCallback(async (fn: () => Promise<void>, ok?: string) => {
-    setBusy(true); setError(''); setNotice('')
-    try { await fn(); if (ok) setNotice(ok) } catch (e) { setError(errMsg(e)) }
+    setBusy(true); setError(null); setNotice('')
+    try { await fn(); if (ok) setNotice(ok) } catch (e) { setError({ msg: errMsg(e), retry: false }) }
     finally { setBusy(false) }
   }, [])
 
@@ -181,13 +184,13 @@ export function Features7Section({ companyId, onCompanyCreated }: {
         }
       } else if (which === 'simulations') { const rows = await listSimulations(companyId); if (current()) setSims(rows) }
       if (!current()) return
-      setError('')
+      setError(null)
       setLoaded(prev => ({ ...prev, [which]: true }))
     } catch (e) {
       if (seqRef.current !== seq) return
       // Keep previous tab data; mark loaded so the empty state does
       // not claim there is nothing, and offer retry in the banner.
-      setError(errMsg(e)); setLoaded(prev => ({ ...prev, [which]: true }))
+      setError({ msg: errMsg(e), retry: true }); setLoaded(prev => ({ ...prev, [which]: true }))
     }
   }, [companyId, loadStore])
 
@@ -195,7 +198,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
     seqRef.current += 1; storeSeqRef.current += 1
     setLoaded({}); setReport(null); setTemplateResult(null)
     setMeetings([]); setSchedules([]); setMarket(null); setStore(null)
-    setVisuals([]); setNotifs([]); setSims([]); setEmployees([]); setError('')
+    setVisuals([]); setNotifs([]); setSims([]); setEmployees([]); setError(null)
   }, [companyId])
   useEffect(() => { if (!loaded[tab] && tab !== 'template') void load(tab) }, [tab, loaded, load])
   useEffect(() => {
@@ -217,10 +220,10 @@ export function Features7Section({ companyId, onCompanyCreated }: {
     if (f && !f.type.startsWith('image/')) {
       setVFile(null); setVPreview('')
       if (fileRef.current) fileRef.current.value = ''
-      setError(t("اختر صورة أولًا"))
+      setError({ msg: t("اختر صورة أولًا"), retry: false })
       return
     }
-    setError('')
+    setError(null)
     setVFile(f)
     setVPreview(f ? URL.createObjectURL(f) : '')
   }
@@ -285,8 +288,8 @@ export function Features7Section({ companyId, onCompanyCreated }: {
       </div>
       {error && (
         <div className="error-message error-state" role="alert">
-          <span>{error}</span>
-          {tab !== 'template' && (
+          <span>{error.msg}</span>
+          {error.retry && tab !== 'template' && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load(tab)}>{t("إعادة المحاولة")}</button>
           )}
         </div>

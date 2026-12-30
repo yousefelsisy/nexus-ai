@@ -449,6 +449,35 @@ describe('audit fixes: customization', () => {
     expect((hideButtons[1] as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('customize/shortcuts panels take focus on open and return it on close', () => {
+    // Regression (real-use sweep 2026-12-30 19:54): focus stayed on the
+    // covered trigger while the panel was open, and Escape dropped
+    // focus to <body> instead of returning to the trigger.
+    const trigger = document.createElement('button')
+    trigger.textContent = 'Open panel'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const panel = render(
+      <CustomizePanel
+        prefs={{ ...DEFAULT_PREFS }}
+        onChange={() => {}}
+        navItems={[{ id: 'tasks', label: 'Tasks' }]}
+        cards={[]}
+        onClose={() => {}}
+      />,
+    )
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    panel.unmount()
+    expect(document.activeElement).toBe(trigger)
+
+    trigger.focus()
+    const help = render(<ShortcutsHelp onClose={() => {}} />)
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    help.unmount()
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+
   it('tour closes with Escape', () => {
     const onClose = vi.fn()
     render(<InteractiveTour onNavigate={() => {}} onClose={onClose} userId="u1" />)

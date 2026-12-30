@@ -30,6 +30,32 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
     }
   }, [open])
 
+  // Escape must close the palette wherever focus is inside it.
+  // Tab moves focus from the search input to a result button, and
+  // the input's own key handler no longer sees the key then.
+  // Capture phase + stopPropagation: the palette can open over a
+  // modal (Ctrl+K), and one Escape must close only the palette,
+  // not the modal underneath it as well (sweep 2026-12-30 15:54).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); onClose() }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open, onClose])
+
+  // Arrow keys move the selection while focus stays in the input,
+  // so the browser never scrolls the list: keep the active row
+  // visible inside the scrollable results (sweep 2026-12-30 15:54,
+  // the 12th row sat ~250px below the list's visible bottom).
+  const listRef = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (!open) return
+    listRef.current?.querySelector('.palette-item.active')
+      ?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, sel])
+
   useEffect(() => {
     if (!open) return
     let alive = true
@@ -68,7 +94,7 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
             if (e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(s - 1, 0)) }
             if (e.key === 'Enter' && filtered[sel]) choose(filtered[sel])
           }} />
-        <ul className="palette-list" role="listbox">
+        <ul className="palette-list" role="listbox" ref={listRef}>
           {filtered.map((i, idx) => (
             <li key={i.kind + i.label + idx}>
               <button type="button" role="option" aria-selected={idx === sel} className={idx === sel ? 'palette-item active' : 'palette-item'}

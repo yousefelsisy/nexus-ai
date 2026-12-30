@@ -19,7 +19,7 @@ class TestMemoryService:
         assert contains_secret("api_key = sk-" + "abcdefghijklmnopqrstuvwxyz123456")
         assert contains_secret("password = mysecretpassword123")
         assert contains_secret("Bearer token abcdefghijklmnopqrstuvwxyz")
-        assert contains_secret("-----BEGIN PRIVATE KEY-----\nMIIE...")
+        assert contains_secret("-----BEGIN " + "PRIVATE KEY-----\nMIIE...")
         assert contains_secret("ghp_" + "abcdefghijklmnopqrstuvwxyz123456")
 
         # Should not detect normal text

@@ -22,6 +22,106 @@ from app.netenv import proxy_kwargs
 from app.text_validation import redact_secret
 from app.version import APP_VERSION
 
+# Bounds for a discovered tool list. The HTTP reply itself is capped at
+# 5MB, but the list is then stored verbatim in the database, returned
+# by every MCP-server list/get call, rendered in the UI and injected
+# into employee prompts — a runaway/malicious server returning e.g.
+# 200 tools with 5k-char descriptions (or one 100k-char tool name with
+# terminal escape codes) must not bloat all of those. Legit servers
+# stay far below these caps.
+MAX_MCP_TOOLS = 256
+MAX_MCP_TOOL_NAME_CHARS = 128
+MAX_MCP_TOOL_DESCRIPTION_CHARS = 2000
+MAX_MCP_TOOL_SCHEMA_CHARS = 16_384
+MAX_MCP_TOOLS_TOTAL_CHARS = 512_000
+
+
+def _strip_control_chars(value: str, *, keep_newlines: bool = False) -> str:
+    out = []
+    for ch in value:
+        code = ord(ch)
+        if keep_newlines and ch in "\n\t":
+            out.append(ch)
+        elif code < 0x20 or 0x7F <= code <= 0x9F or 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069:
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _strip_control_deep(value, depth: int = 0):
+    """Strip control/bidi characters from every string in a schema.
+
+    Tool names/descriptions were cleaned, but a schema kept verbatim
+    could still smuggle terminal escapes / bidi overrides in property
+    names and descriptions into stored rows and employee prompts.
+    """
+    if depth > 32:
+        return None
+    if isinstance(value, str):
+        return _strip_control_chars(value, keep_newlines=True)
+    if isinstance(value, dict):
+        return {
+            _strip_control_chars(str(k)): _strip_control_deep(v, depth + 1)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_control_deep(v, depth + 1) for v in value]
+    return value
+
+
+def sanitize_discovered_tools(tools: object) -> list[dict]:
+    """Bound and clean a tools/list reply before it is stored/shown.
+
+    Non-dict entries and entries without a usable string name are
+    dropped, duplicate names keep the first, names/descriptions are
+    stripped of control/bidi characters and truncated, oversized
+    input schemas are replaced with an empty object schema, and the
+    whole list is capped in count and total serialized size.
+    """
+    if not isinstance(tools, list):
+        return []
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    total = 0
+    for entry in tools:
+        if len(cleaned) >= MAX_MCP_TOOLS:
+            break
+        if not isinstance(entry, dict):
+            continue
+        raw_name = entry.get("name")
+        if not isinstance(raw_name, str):
+            continue
+        name = _strip_control_chars(raw_name).strip()[:MAX_MCP_TOOL_NAME_CHARS]
+        if not name or name in seen:
+            continue
+        raw_desc = entry.get("description")
+        description = (
+            _strip_control_chars(raw_desc, keep_newlines=True)[:MAX_MCP_TOOL_DESCRIPTION_CHARS]
+            if isinstance(raw_desc, str)
+            else ""
+        )
+        tool: dict = {"name": name, "description": description}
+        for schema_key in ("inputSchema", "parameters"):
+            schema = entry.get(schema_key)
+            if isinstance(schema, dict):
+                try:
+                    schema_json = json.dumps(schema)
+                except (TypeError, ValueError):
+                    schema_json = ""
+                tool[schema_key] = (
+                    _strip_control_deep(schema)
+                    if len(schema_json) <= MAX_MCP_TOOL_SCHEMA_CHARS
+                    else {}
+                )
+        size = len(json.dumps(tool))
+        if total + size > MAX_MCP_TOOLS_TOTAL_CHARS:
+            break
+        total += size
+        seen.add(name)
+        cleaned.append(tool)
+    return cleaned
+
 
 class McpInitializeRequest(BaseModel):
     """MCP initialize request."""
@@ -396,7 +496,7 @@ async def discover_tools(
     try:
         await session.connect()
         tools = await session.list_tools()
-        return tools
+        return sanitize_discovered_tools(tools)
     except Exception:
         raise
     finally:

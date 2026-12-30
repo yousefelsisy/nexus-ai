@@ -180,3 +180,15 @@ describe('.palette-item CSS', () => {
     expect(css).toMatch(/\.palette-item \.badge\{flex-shrink:0\}/)
   })
 })
+
+// Regression (sweep 2026-12-30 14:54): the board-card footer button
+// row is flex:none, so despite flex-wrap on the row it sized to its
+// unwrapped content and Delete spilled 42px past the card border.
+describe('.board-card footer CSS', () => {
+  it('caps the button row at the card width so it can wrap', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const block = css.match(/\.board-card>div:last-child>div\{[^}]*\}/)?.[0] ?? ''
+    expect(block).toMatch(/max-width:\s*100%/)
+  })
+})

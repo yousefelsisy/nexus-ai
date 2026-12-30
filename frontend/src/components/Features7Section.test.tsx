@@ -206,6 +206,29 @@ describe('Features7Section', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
+  // Sweep 2026-12-30 16:54: creating a meeting with no participant
+  // showed "Choose at least one participant" with a Retry button that
+  // only reloads the tab. Validation errors get no Retry; load
+  // failures keep it.
+  it('meeting validation error offers no useless Retry button', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    fireEvent.change(document.getElementById('f7-m-title')!, { target: { value: 'اجتماع بلا مشاركين' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء الاجتماع' }))
+    expect(await screen.findByText('اختر مشاركًا واحدًا على الأقل')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
+  })
+
+  it('load failure still offers Retry', async () => {
+    mockFetch.mockImplementation(async () => ({
+      ok: false, status: 500, json: async () => ({ detail: 'backend down' }),
+    }))
+    render(<Features7Section companyId="c1" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('backend down')
+    expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeTruthy()
+  })
+
   it('shows an error state when the backend rejects', async () => {
     mockFetch.mockImplementation(async () => ({
       ok: false, status: 500, json: async () => ({ detail: 'backend down' }),

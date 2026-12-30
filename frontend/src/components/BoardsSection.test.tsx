@@ -143,4 +143,28 @@ describe('BoardsSection task board', () => {
     })
     expect(await screen.findByText('Twin check')).toBeTruthy()
   })
+
+  // Sweep 2026-12-30 20:54: moving a card with the keyboard
+  // (Enter on its move button) unmounted the focused button and
+  // dropped focus to <body>; focus must land on the moved card.
+  // Deleting likewise returns focus to the column's + Card button.
+  it('keyboard move/delete keep focus instead of dropping to body', async () => {
+    vi.mocked(updateBoardCard).mockResolvedValue({} as never)
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    expect(await screen.findByText('Manual card')).toBeTruthy()
+    const move = screen.getAllByRole('button', { name: '→ running' })[0]
+    move.focus()
+    fireEvent.click(move)
+    await vi.waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-card-id')).toBe('m1')
+    })
+    const cardEl = document.querySelector('[data-card-id="m1"]') as HTMLElement
+    const del = [...cardEl.querySelectorAll('button')]
+      .find(b => /^(Delete|حذف)$/.test(b.textContent?.trim() ?? '')) as HTMLElement
+    del.focus()
+    fireEvent.click(del)
+    await vi.waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-add-card-column')).toBe('running')
+    })
+  })
 })

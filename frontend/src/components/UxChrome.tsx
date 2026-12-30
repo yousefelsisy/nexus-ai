@@ -73,6 +73,30 @@ function OrderList({
   )
 }
 
+/**
+ * Modal focus lifecycle: move focus into the dialog on open and
+ * return it to the element that opened it on close. Without this,
+ * keyboard focus stayed on the (now covered) trigger while the
+ * panel was open, and Escape dropped focus to <body>, losing the
+ * user's place entirely (real-use sweep 2026-12-30 19:54).
+ */
+function useModalFocus() {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    const first = overlayRef.current?.querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
+    )
+    first?.focus()
+    return () => {
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        previouslyFocused.focus()
+      }
+    }
+  }, [])
+  return overlayRef
+}
+
 export function CustomizePanel({
   prefs, onChange, navItems, navGroups, cards, onClose,
 }: {
@@ -92,11 +116,12 @@ export function CustomizePanel({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+  const overlayRef = useModalFocus()
   const toggleIn = (list: string[], id: string) =>
     list.includes(id) ? list.filter(x => x !== id) : [...list, id]
 
   return (
-    <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={t("تخصيص الواجهة")}>
+    <div ref={overlayRef} className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={t("تخصيص الواجهة")}>
       <div className="modal ux-modal ux-customize" onClick={e => e.stopPropagation()}>
         <div className="ux-modal-head">
           <h3>{t("تخصيص الواجهة")}</h3>
@@ -222,8 +247,9 @@ export function ShortcutsHelp({ onClose }: { onClose: () => void }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+  const overlayRef = useModalFocus()
   return (
-    <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={t("اختصارات لوحة المفاتيح")}>
+    <div ref={overlayRef} className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label={t("اختصارات لوحة المفاتيح")}>
       <div className="modal ux-modal ux-shortcuts" onClick={e => e.stopPropagation()}>
         <div className="ux-modal-head">
           <h3>{t("اختصارات لوحة المفاتيح")}</h3>

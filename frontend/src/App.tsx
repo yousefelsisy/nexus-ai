@@ -293,6 +293,12 @@ function IconSettings({ className = '' }: { className?: string }) {
   )
 }
 
+/** Browser-tab title for a section, so tabs/history are distinguishable. */
+export function sectionDocumentTitle(view: View): string {
+  const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === view)
+  return item ? `${t(item.label)} · NEXUS AI` : 'NEXUS AI'
+}
+
 function App() {
   const [view, setView] = useState<View>('login')
   const [user, setUser] = useState<UserPublic | null>(null)
@@ -393,6 +399,7 @@ function App() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [view])
   useEffect(() => { setAppbarHidden(false) }, [view])
+  useEffect(() => { document.title = sectionDocumentTitle(view) }, [view])
 
   // Browser back/forward: each section is a history entry, so Back returns
   // to the previous section instead of leaving the app on a blank page.
@@ -410,7 +417,20 @@ function App() {
     }
   }, [view])
   useEffect(() => {
+    // Sweep 2026-12-30 12:54: browser Back with the Ctrl+K palette
+    // open changed the page behind it and left the palette floating
+    // over the new section. History/hash navigation closes overlays.
+    const closeOverlays = () => {
+      setPaletteOpen(false)
+      setCustomizeOpen(false)
+      setShortcutsOpen(false)
+      setTourOpen(false)
+      // Sweep 2026-12-30 17:54: the mobile nav drawer stayed open
+      // over the new section after hash/history navigation.
+      setMobileNavOpen(false)
+    }
     const onPop = (e: PopStateEvent) => {
+      closeOverlays()
       const v = (e.state?.nexusView as View | undefined)
         // Entries created by a manual hash edit carry no state; the
         // hash itself names the section.
@@ -424,6 +444,7 @@ function App() {
     // Manual hash edit / pasted #section link in the same tab: pushState
     // above does not fire hashchange, so this only catches real edits.
     const onHash = () => {
+      closeOverlays()
       if (view === 'login' || !user) return
       const v = location.hash.replace('#', '') as View
       const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
@@ -616,6 +637,12 @@ function App() {
         if (!overlayOpen || paletteOpen) { e.preventDefault(); setPaletteOpen(o => !o) }
         return
       }
+      // Sweep 2026-12-30 17:54: Escape did not close the mobile nav
+      // drawer (every other overlay closes with it). Only when no
+      // higher overlay is up — those handle their own Escape.
+      if (e.key === 'Escape' && mobileNavOpen && !overlayOpen) {
+        e.preventDefault(); setMobileNavOpen(false); return
+      }
       if (typing || overlayOpen) return
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setShortcutsOpen(o => !o); return }
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -653,7 +680,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [prefs, paletteOpen, customizeOpen, shortcutsOpen, tourOpen, wizardOpen, selectedCompany, user])
+  }, [prefs, paletteOpen, customizeOpen, shortcutsOpen, tourOpen, wizardOpen, mobileNavOpen, selectedCompany, user])
 
   const checkAuth = async (authData?: AuthResponse) => {
     try {
@@ -816,6 +843,7 @@ function App() {
     return (
       <div lang={getLocale()} dir={getDirection()} style={{ minHeight: '100vh', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'var(--spacing-xl) var(--spacing-md)', boxSizing: 'border-box' }}>
           <div className="card" style={{ width: 'min(480px, 100%)', padding: 'var(--spacing-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
+            <h1 style={{ margin: 0, fontSize: '1.25rem' }}>NEXUS AI</h1>
             <p style={{ margin: 0 }}>{t("تعذر الاتصال بالخادم. تأكد أنه يعمل ثم أعد المحاولة.")}</p>
             <button
               className="btn btn-primary"
@@ -861,9 +889,9 @@ function App() {
     || allNavItems.find(i => i.id === 'office2d')
   const userName = (user?.email || '').split('@')[0] || 'Owner'
   const userInitials = userName.replace(/[^a-zA-Z\u0600-\u06FF ]/g, ' ').trim().split(/\s+/)
-    .slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'N'
+    .slice(0, 2).map(w => [...w][0]).join('').toUpperCase() || 'N'
   const companyInitials = (companyName || t("الشركات")).trim().split(/\s+/)
-    .slice(0, 2).map(w => w[0]).join('').toUpperCase()
+    .slice(0, 2).map(w => [...w][0]).join('').toUpperCase()
   const roleLabel = myRole === 'owner' ? t("مالك") : myRole === 'member' ? t("عضو")
     : myRole === 'viewer' ? t("مشاهد") : myRole
   const navCount = (id: string): number | null => {
@@ -995,7 +1023,8 @@ function App() {
       <div className="app-main">
       <div className={`topbar${appbarHidden ? ' appbar-hidden' : ''}`} ref={topbarRef}>
         <button type="button" className="topbar-icon-btn mobile-menu-btn"
-          onClick={() => setMobileNavOpen(true)} aria-label={t("القائمة")}>
+          onClick={() => setMobileNavOpen(true)} aria-label={t("القائمة")}
+          aria-expanded={mobileNavOpen}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
         </button>
         <nav className="breadcrumb" aria-label={t("التنقل الرئيسي")}>

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
-import App from './App'
+import App, { sectionDocumentTitle } from './App'
 
 // Mock localStorage
 const localStorageStore: Record<string, string> = {}
@@ -306,6 +306,104 @@ describe('Companies List', () => {
     window.location.hash = ''
   })
 
+  // Sweep 2026-12-30 12:54: browser Back with the Ctrl+K palette
+  // open changed the page behind it, palette left floating.
+  it('hash navigation closes the command palette', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-12', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-12',
+          default_company: { id: 'company-12', name: 'Palette Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{
+          id: 'company-12', name: 'Palette Co', description: null,
+          status: 'active', created_at: '', updated_at: '', my_role: 'owner',
+        }]) }
+      }
+      if (/\/(projects|tasks|employees)(\?|$)/.test(String(url))) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    window.location.hash = ''
+    render(<App />)
+    await waitFor(() => {
+      expect(screen.getAllByText('Palette Co').length).toBeGreaterThan(0)
+    })
+    fireEvent.click(screen.getByLabelText('بحث شامل'))
+    await waitFor(() => {
+      expect(document.querySelector('.palette')).toBeTruthy()
+    })
+    window.location.hash = '#settings'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => {
+      expect(document.querySelector('.palette')).toBeNull()
+      expect(document.getElementById('settings-language')).toBeTruthy()
+    })
+    window.location.hash = ''
+  })
+
+  // Sweep 2026-12-30 17:54: the mobile nav drawer ignored Escape
+  // and stayed open over the new section after hash navigation.
+  it('mobile nav drawer closes on Escape and on hash navigation', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-13', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-13',
+          default_company: { id: 'company-13', name: 'Drawer Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{
+          id: 'company-13', name: 'Drawer Co', description: null,
+          status: 'active', created_at: '', updated_at: '', my_role: 'owner',
+        }]) }
+      }
+      if (/\/(projects|tasks|employees)(\?|$)/.test(String(url))) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    window.location.hash = ''
+    const { container } = render(<App />)
+    await waitFor(() => {
+      expect(screen.getAllByText('Drawer Co').length).toBeGreaterThan(0)
+    })
+    const menuBtn = screen.getByLabelText('القائمة')
+    fireEvent.click(menuBtn)
+    await waitFor(() => {
+      expect(container.querySelector('.mobile-nav-open')).toBeTruthy()
+      expect(menuBtn).toHaveAttribute('aria-expanded', 'true')
+    })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(container.querySelector('.mobile-nav-open')).toBeNull()
+      expect(menuBtn).toHaveAttribute('aria-expanded', 'false')
+    })
+    fireEvent.click(menuBtn)
+    await waitFor(() => {
+      expect(container.querySelector('.mobile-nav-open')).toBeTruthy()
+    })
+    window.location.hash = '#settings'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => {
+      expect(container.querySelector('.mobile-nav-open')).toBeNull()
+    })
+    window.location.hash = ''
+  })
+
   it('default_company unlocks immediately even when the company list fails', async () => {
     localStorageStore['access_token'] = 'mock-access-token'
     mockFetch.mockImplementation(async (url: string) => {
@@ -355,5 +453,12 @@ describe('Companies List', () => {
     })
     // Later account: guided setup only, never the returning question.
     expect(screen.queryByText('هل استخدمت البرنامج من قبل؟')).toBeNull()
+  })
+
+  it('sectionDocumentTitle names the section in the tab title', () => {
+    expect(sectionDocumentTitle('tasks')).toContain('· NEXUS AI')
+    expect(sectionDocumentTitle('tasks')).not.toBe('NEXUS AI')
+    expect(sectionDocumentTitle('settings')).not.toBe(sectionDocumentTitle('tasks'))
+    expect(sectionDocumentTitle('login')).toBe('NEXUS AI')
   })
 })

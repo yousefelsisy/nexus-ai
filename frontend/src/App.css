@@ -1488,7 +1488,10 @@ html[dir="rtl"] .nav-group.collapsed .nav-group-chevron { transform: rotate(90de
 .stat-label{color:var(--color-text-secondary,#5b6b7f);font-weight:600}
 .subsection-title{margin:28px 0 14px}
 .task-mini{display:flex;flex-direction:column;gap:8px;align-items:flex-start;text-align:start;cursor:pointer;font:inherit}
-.palette-backdrop{position:fixed;inset:0;background:rgba(8,15,30,.55);z-index:200;display:flex;justify-content:center;align-items:flex-start;padding:10vh 16px 16px}
+/* z-index above the large create/edit modals (400) and the wizard
+   (1200): Ctrl+K can open the palette over them, and it must be
+   visible, not hidden underneath (sweep 2026-12-30 15:54). */
+.palette-backdrop{position:fixed;inset:0;background:rgba(8,15,30,.55);z-index:1300;display:flex;justify-content:center;align-items:flex-start;padding:10vh 16px 16px}
 .palette{background:#fff;border-radius:16px;width:min(620px,100%);box-shadow:0 24px 60px rgba(0,0,0,.35);overflow:hidden;animation:paletteIn .16s ease}
 @keyframes paletteIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 .palette input{width:100%;border:0;border-bottom:1px solid #e5eaf1;padding:18px 20px;font:inherit;font-size:1.05rem;outline:none}
@@ -2107,7 +2110,7 @@ input[type="text"],input[type="email"],input[type="password"],input[type="number
 /* Board card footer: employee name touched/ran under the move buttons */
 .board-card>div:last-child{gap:12px}
 .board-card>div:last-child>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.board-card>div:last-child>div{flex:none}
+.board-card>div:last-child>div{flex:none;max-width:100%}
 @media (max-width:860px){
   /* Sign out wrapped onto two lines beside the language button */
   .nav_logout{white-space:nowrap;flex:none}

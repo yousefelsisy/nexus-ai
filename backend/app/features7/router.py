@@ -1751,7 +1751,10 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
         raise ValidationError("Push endpoint must be an https URL")
     from urllib.parse import urlparse as _up
 
-    _parsed = _up(endpoint)
+    try:
+        _parsed = _up(endpoint)
+    except ValueError:  # malformed IPv6 literal raised a 500 (sweep 2026-12-30 13:54)
+        raise ValidationError("Push endpoint must be an https URL") from None
     if _parsed.username or _parsed.password:
         # Credentials embedded in the endpoint would be stored and echoed
         # back in API responses; real push endpoints never carry them.

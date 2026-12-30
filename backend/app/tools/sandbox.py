@@ -158,6 +158,48 @@ def _check_socket_address(address):
             raise PermissionError(
                 "Sandboxed code cannot connect to private/loopback addresses")
 
+_in_check = False
+
+def _check_path(raw):
+    # Shared by the open hook, the os.* path-operation audit
+    # events, and the stat/access wrappers below: listing,
+    # stat-ing, renaming, chmod-ing or deleting inside a
+    # sensitive directory leaked filenames/metadata and even
+    # mutated the secret dir when only open() was blocked
+    # (verified live 2026-12-30 20:54 sweep).
+    global _in_check
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    if hasattr(raw, "__fspath__"):
+        raw = os.fsdecode(raw)
+    if not isinstance(raw, str) or not raw:
+        return
+    _in_check = True
+    try:
+        path = Path(raw).expanduser().resolve()
+    except Exception:
+        return
+    finally:
+        _in_check = False
+    if _is_credential(path.name.lower()) or path in _blocked_files:
+        raise PermissionError(
+            f"Sandboxed code cannot access credential file: {path.name}")
+    in_projects = path == _projects or _projects in path.parents
+    for d in _blocked_dirs:
+        if path == d or d in path.parents:
+            if in_projects and d in (_projects, *_projects.parents):
+                continue
+            raise PermissionError(
+                "Sandboxed code cannot access files in a sensitive directory")
+
+# Audit events carrying one path (first arg) or two (src, dst).
+_PATH_EVENTS_1 = frozenset((
+    "os.listdir", "os.scandir", "os.mkdir", "os.remove", "os.rmdir",
+    "os.chmod", "os.chown", "os.chdir", "os.truncate", "os.utime",
+    "os.listxattr", "os.getxattr", "os.setxattr", "os.removexattr",
+    "shutil.rmtree"))
+_PATH_EVENTS_2 = frozenset(("os.rename", "os.link", "os.symlink"))
+
 def _hook(event, args):
     if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn"):
         raise PermissionError("Sandboxed code cannot start child processes")
@@ -181,28 +223,35 @@ def _hook(event, args):
         if not (ip is not None and ip.is_loopback):
             raise PermissionError("Sandboxed code can only bind loopback")
         return
-    if event != "open" or not args:
+    if event == "open" and args:
+        _check_path(args[0])
         return
-    raw = args[0]
-    if isinstance(raw, bytes):
-        raw = os.fsdecode(raw)
-    if not isinstance(raw, str) or not raw:
+    if event in _PATH_EVENTS_1 and args:
+        _check_path(args[0])
         return
-    try:
-        path = Path(raw).expanduser().resolve()
-    except Exception:
+    if event in _PATH_EVENTS_2 and len(args) > 1:
+        _check_path(args[0])
+        _check_path(args[1])
         return
-    if _is_credential(path.name.lower()) or path in _blocked_files:
-        raise PermissionError(f"Sandboxed code cannot open credential file: {path.name}")
-    in_projects = path == _projects or _projects in path.parents
-    for d in _blocked_dirs:
-        if path == d or d in path.parents:
-            if in_projects and d in (_projects, *_projects.parents):
-                continue
-            raise PermissionError("Sandboxed code cannot open files in a sensitive directory")
 
 with open(sys.argv[1], encoding="utf-8") as _f:
     _code = _f.read()
+
+# stat/lstat/access/readlink/mknod/mkfifo raise no audit event,
+# so wrap them with the same path check (defence in depth; the
+# _in_check guard keeps Path.resolve() inside the check from
+# recursing through the wrappers).
+def _wrap_path_fn(_orig):
+    def _wrapped(_path=None, *a, **kw):
+        if not _in_check and _path is not None:
+            _check_path(_path)
+        return _orig(_path, *a, **kw) if _path is not None else _orig(*a, **kw)
+    return _wrapped
+
+for _name in ("stat", "lstat", "access", "readlink", "mknod", "mkfifo"):
+    if hasattr(os, _name):
+        setattr(os, _name, _wrap_path_fn(getattr(os, _name)))
+
 sys.addaudithook(_hook)
 exec(compile(_code, "<code.execute>", "exec"), {"__name__": "__main__", "__file__": sys.argv[1]})
 """

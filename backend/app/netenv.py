@@ -46,7 +46,10 @@ def url_host_is_local(url: str) -> bool:
     non-global IP (any resolver-accepted form). Hostnames that merely
     resolve to private addresses are not caught here; see
     resolved_host_is_nonpublic."""
-    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    try:
+        host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    except ValueError:  # malformed IPv6 literal
+        return False
     return bool(host) and is_local_host(host)
 
 
@@ -62,7 +65,10 @@ def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> st
     # control characters and spaces outright.
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in (url or "").strip()):
         return f"{label} must not contain control characters or spaces"
-    parsed = urlparse((url or "").strip())
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:  # malformed IPv6 literal raised a 500 (sweep 2026-12-30 13:54)
+        return f"{label} must be an http(s) URL with a host"
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return f"{label} must be an http(s) URL with a host"
     if parsed.username or parsed.password:
@@ -121,7 +127,10 @@ async def resolved_host_is_nonpublic(url: str) -> bool:
     """
     import asyncio
 
-    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    try:
+        host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    except ValueError:  # malformed IPv6 literal: block rather than allow
+        return True
     if not host or literal_ip(host) is not None:
         return False
     # Embedded-IP hostnames (127.0.0.1.nip.io, 192-168-1-1.sslip.io)
@@ -187,7 +196,10 @@ def proxy_kwargs(url: str | None = None) -> dict:
     ca_bundle = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
     if ca_bundle:
         kwargs["verify"] = ssl.create_default_context(cafile=ca_bundle)
-    parsed = urlparse(url or "")
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:  # malformed IPv6 literal
+        return kwargs
     host = (parsed.hostname or "").lower()
     if host and (is_local_host(host) or _no_proxy_match(host)):
         return kwargs

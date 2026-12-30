@@ -51,6 +51,7 @@ from app.number_validation import MoneyOrNone, reject_bool
 from app.secret_store import retrieve_secret
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
+from app.tools.mcp_client import sanitize_discovered_tools
 
 logger = structlog.get_logger()
 
@@ -505,7 +506,7 @@ async def discover_enabled_mcp_tools(
     for server in servers:
         try:
             cached = json.loads(server.discovered_tools) if getattr(server, "discovered_tools", None) else None
-            tools = cached if cached else await mcp_discover_tools(
+            tools = sanitize_discovered_tools(cached) if cached else await mcp_discover_tools(
                 server.command or "",
                 json.loads(server.args) if server.args else [],
                 server.transport,

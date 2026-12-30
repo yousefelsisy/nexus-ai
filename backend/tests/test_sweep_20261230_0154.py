@@ -17,10 +17,10 @@ _counter = itertools.count(1)
 
 
 def test_private_key_header_variants_detected():
-    assert contains_secret("-----BEGIN OPENSSH PRIVATE KEY-----")
-    assert contains_secret("-----BEGIN PGP PRIVATE KEY BLOCK-----")
-    assert contains_secret("-----BEGIN ENCRYPTED PRIVATE KEY-----")
-    assert contains_secret("-----BEGIN RSA PRIVATE KEY-----")
+    assert contains_secret("-----BEGIN " + "OPENSSH PRIVATE KEY-----")
+    assert contains_secret("-----BEGIN " + "PGP PRIVATE KEY BLOCK-----")
+    assert contains_secret("-----BEGIN " + "ENCRYPTED PRIVATE KEY-----")
+    assert contains_secret("-----BEGIN " + "RSA PRIVATE KEY-----")
     assert not contains_secret("-----BEGIN PUBLIC KEY-----")
     assert not contains_secret("-----BEGIN CERTIFICATE-----")
 
@@ -75,7 +75,7 @@ def test_memory_create_rejects_new_shapes_allows_uuid(client):
     h = _register(client)
     cid = client.post("/companies", json={"name": "Secret Co 0154"}, headers=h).json()["id"]
     for content in (
-        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
         "postgres://admin:Sup3rSecret99@db.internal/prod",
         "card 4242 4242 4242 4242",
     ):

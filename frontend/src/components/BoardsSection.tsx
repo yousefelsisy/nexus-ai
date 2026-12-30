@@ -35,6 +35,18 @@ const canManage = (role: string) => role === 'owner' || role === 'admin' || role
 const isTaskGenerated = (card: BoardCardPublic) => card.id.startsWith('task_')
 const canApprove = (role: string) => role === 'owner' || role === 'admin'
 
+// Moving/deleting a card unmounts the button that had keyboard
+// focus, dropping focus to <body> and losing the keyboard user's
+// place (sweep 2026-12-30 20:54). Restore focus after the
+// re-render when focus was inside the card being moved/deleted.
+const focusWasInCard = (cardId: string) =>
+  !!document.activeElement?.closest?.(`[data-card-id="${cardId}"]`)
+const focusAfterRender = (selector: string) => {
+  window.setTimeout(() => {
+    document.querySelector<HTMLElement>(selector)?.focus()
+  }, 0)
+}
+
 export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const [activeTab, setActiveTab] = useState<'tasks' | 'memory' | 'hr' | 'proposals'>('tasks')
 
@@ -173,6 +185,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // Task Board Actions
   const handleMoveCard = async (card: BoardCardPublic, newColumn: string) => {
+    const restoreFocus = focusWasInCard(card.id)
     try {
       await updateBoardCard(companyId, card.id, { column: newColumn })
       setTaskBoard(prev => {
@@ -189,6 +202,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           })),
         }
       })
+      if (restoreFocus) focusAfterRender(`[data-card-id="${card.id}"]`)
     } catch (err) {
       setTaskBoardError(friendlyError(err, t("فشل نقل البطاقة")))
       loadTaskBoard()
@@ -261,6 +275,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const handleDeleteCard = (card: BoardCardPublic) => {
     // Undoable delete (feature 5): hidden now, API delete sent only
     // after the undo window; Undo cancels before anything is deleted.
+    const restoreFocus = focusWasInCard(card.id)
     setTaskBoard(prev => {
       if (!prev) return null
       return {
@@ -288,6 +303,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         }
       }),
     })
+    if (restoreFocus) focusAfterRender(`[data-add-card-column="${card.column}"]`)
   }
 
   // HR Board Actions
@@ -398,6 +414,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                 {canManage(myRole) && (
                   <button
                     className="btn btn-primary"
+                    data-add-card-column={columnKey}
                     onClick={() => { setAddCardColumn(columnKey); setShowAddCard(true); }}
                     style={{ fontSize: '0.82rem', padding: 'var(--spacing-xs) var(--spacing-sm)' }}
                   >
@@ -424,7 +441,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   </div>
                 ) : (
                   column.cards.map((card, index) => (
-                    <div key={card.id} className="board-card" style={{
+                    <div key={card.id} className="board-card" data-card-id={card.id} tabIndex={-1} style={{
                       backgroundColor: 'var(--color-bg-primary)',
                       border: '1px solid var(--color-border)',
                       borderRadius: 'var(--border-radius)',

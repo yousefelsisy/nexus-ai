@@ -433,7 +433,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
             const department = departments.find(d => d.id === employee.department_id)
             const provider = employee.provider_connection_id ? providers.find(p => p.id === employee.provider_connection_id) : null
             const isWorking = workingIds.has(employee.id)
-            const initials = employee.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+            const initials = employee.name.split(' ').slice(0, 2).map(n => [...n][0]).join('').toUpperCase()
 
             return (
               <div key={employee.id} className="employee-card card clickable" role="button" tabIndex={0} onClick={() => setProfile(employee)} onKeyDown={e => { if (e.key === 'Enter') setProfile(employee) }}>

@@ -139,7 +139,12 @@ def validate_provider_url(url: str, user: User) -> str:
     # would make the stored URL parse differently downstream.
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url.strip()):
         raise ValidationError("Base URL must not contain control characters or spaces")
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        # Malformed IPv6 literal ("http://[::1/v1") raises in urlparse
+        # itself; that used to escape as a 500 (sweep 2026-12-30 13:54).
+        raise ValidationError("Base URL must be an http(s) URL with a host") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValidationError("Base URL must be an http(s) URL with a host")
     if parsed.username or parsed.password:

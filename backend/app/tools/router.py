@@ -24,6 +24,7 @@ from app.models.tool_grant import ToolGrant
 from app.text_validation import clean_display_name, clean_secret_value
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
+from app.tools.mcp_client import sanitize_discovered_tools
 from app.tools.registry import get_manifest, list_manifests
 
 router = APIRouter(prefix="/tools", tags=["tools"])
@@ -341,7 +342,7 @@ async def list_tools(
                     if server:
                         try:
                             # Never execute MCP commands on a GET; use cache only.
-                            discovered = (
+                            discovered = sanitize_discovered_tools(
                                 json.loads(server.discovered_tools) if getattr(server, "discovered_tools", None) else []
                             )
                             for tool in discovered:

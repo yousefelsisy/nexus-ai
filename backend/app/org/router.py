@@ -99,6 +99,23 @@ class DepartmentPublic(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    # Rows written before write-side validation existed (e.g. via an
+    # approved agent action) must not 500 every department response:
+    # drop a non-hex color and truncate an over-long description.
+    @field_validator("color", mode="before")
+    @classmethod
+    def _sanitize_color(cls, v):
+        if isinstance(v, str):
+            import re as _re
+
+            return v if _re.fullmatch(r"#[0-9a-fA-F]{6}", v) else None
+        return v
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _truncate_description(cls, v):
+        return v[:5000] if isinstance(v, str) else v
+
 
 class OrgChartNode(BaseModel):
     model_config = ConfigDict(protected_namespaces=())

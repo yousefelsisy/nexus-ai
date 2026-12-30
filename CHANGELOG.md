@@ -3,6 +3,104 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [Unreleased]
+
+## [0.11.6] - 2026-12-30
+
+### Fixed
+- Moving a board card with the keyboard (Enter on its move button)
+  unmounted the focused button and dropped focus to the page body,
+  losing the keyboard user's place; focus now lands on the moved
+  card, and deleting a card returns focus to its column's
+  "+ Card" button (hourly real-use sweep 2026-12-30 20:54,
+  frontend).
+- Sandboxed `code.execute` code could list, stat, rename, chmod,
+  truncate and delete inside the secret directory and `~/.ssh`
+  because the sandbox audit hook blocked only `open()` —
+  filenames and metadata leaked and mutations succeeded. Path
+  operations (listdir/scandir/mkdir/remove/rename/chmod/chdir/
+  truncate/xattrs/rmtree, plus stat/lstat/access/readlink/
+  mknod/mkfifo which raise no audit event) now share the same
+  credential/sensitive-directory check as `open()`
+  (hourly real-use sweep 2026-12-30 20:54, backend).
+- The Customize interface and Keyboard shortcuts panels never took
+  keyboard focus when opened (focus stayed on the covered button
+  behind them) and dropped focus to the page body when closed with
+  Escape, losing the keyboard user's place; both now move focus
+  into the panel on open and return it to the opening button on
+  close (hourly real-use sweep 2026-12-30 19:54, frontend).
+- API responses (login, backup export, company data) carried no
+  `Cache-Control` header, so a browser or LAN proxy could
+  heuristically cache token-bearing and backup responses; they now
+  default to `no-store`, while routes with their own policy (hashed
+  static assets, visual-memory images) keep it. A short
+  OpenAI-style key (`sk-` + 26 chars) was also accepted into company
+  memory because the secret scan required 32+ chars after the
+  prefix; it now requires 20+ with a word boundary
+  (hourly real-use sweep 2026-12-30 19:54, backend).
+- Opening a section while offline (or from a stale tab after an
+  update) showed the raw internal asset URL and its Retry button
+  could never recover, because the failed lazy import stays cached;
+  it now shows a friendly message and Retry reloads the app
+  (hourly real-use sweep 2026-12-30 18:54, frontend).
+- The mobile navigation drawer now closes with Escape and when
+  navigating by hash/history (it stayed open over the new section),
+  and its menu button reports `aria-expanded`. Avatar initials for
+  names starting with an emoji no longer split the character and
+  render a broken glyph (hourly real-use sweep 2026-12-30 17:54,
+  frontend).
+- A permitted agent action that failed validation (e.g. creating a
+  department with a non-hex color) returned a 500 instead of the
+  validation error, because the rollback expired the actor row
+  before the audit log read it; it now returns the proper 422
+  (hourly real-use sweep 2026-12-30 16:54, backend).
+- MCP tool input schemas are now stripped of terminal-escape and
+  bidi-override characters like tool names and descriptions
+  already were, so a hostile server cannot smuggle them into
+  stored rows or employee prompts through schema fields
+  (hourly real-use sweep 2026-12-30 16:54, backend).
+- Meetings & growth validation/action errors (e.g. creating a
+  meeting with no participant) no longer offer a misleading Retry
+  button that only reloads the tab and leaves the form untouched;
+  Retry now appears only when loading a tab actually failed
+  (hourly real-use sweep 2026-12-30 16:54, frontend).
+- The Ctrl+K search palette now keeps its arrow-key selection
+  scrolled into view (the highlight used to move below the visible
+  list), opens visibly above create/edit modals and the wizard
+  instead of hidden underneath them, and one Escape closes only
+  the palette, not the modal below it too
+  (hourly real-use sweep 2026-12-30 15:54, frontend).
+- An approved agent action creating a department stored its color and
+  description unvalidated, so a non-hex color (or over-long
+  description) poisoned the row and every department list, detail and
+  org-chart response failed with a 500 from then on. The action now
+  applies the same limits as the departments API, and department
+  responses sanitize any already-poisoned row instead of failing
+  (hourly real-use sweep 2026-12-30 15:54, backend).
+- The Ctrl+K search palette now closes with Escape even after Tab
+  has moved focus from the search field to a result button
+  (hourly real-use sweep 2026-12-30 14:54, frontend).
+- Board card action buttons now wrap inside the card instead of
+  spilling past its border (Delete overflowed by ~42px)
+  (hourly real-use sweep 2026-12-30 14:54, frontend).
+- MCP tool discovery is now bounded: a server returning hundreds of
+  tools with huge descriptions (or a 100k-char tool name with
+  terminal escape codes) no longer bloats the database, every MCP
+  list response and employee prompts — discovered lists are capped
+  (256 tools, name/description/schema/total size limits) and
+  control characters are stripped, including for previously cached
+  lists (hourly real-use sweep 2026-12-30 14:54, backend).
+- The browser tab title now names the current section (e.g.
+  "Tasks · NEXUS AI", in the chosen language) instead of plain
+  "NEXUS AI" on every screen, so open tabs and history entries are
+  distinguishable (hourly real-use sweep 2026-12-30 13:54, frontend).
+- A malformed IPv6 literal in a provider base URL, HTTP MCP-server
+  URL or push-subscription endpoint (e.g. `http://[::1/v1`) now gets
+  the normal "must be an http(s) URL with a host" validation error
+  instead of a 500: urllib's urlparse raises on such input itself,
+  and that exception escaped unhandled (hourly real-use sweep
+  2026-12-30 13:54, backend).
+
 ## [0.11.5] - 2026-12-30
 
 Hourly real-use sweep fixes after v0.11.4: server-side session
@@ -13,6 +111,12 @@ tap-target/sidebar polish. README screenshots refreshed with clean
 English-default captures.
 
 ### Fixed
+- Browser Back/Forward (or a hash edit) with the Ctrl+K palette or
+  another overlay open now closes the overlay instead of changing
+  the page behind it and leaving it floating over the new section,
+  and the server-unreachable screen now carries the NEXUS AI name
+  instead of an anonymous card (hourly real-use sweep 2026-12-30
+  12:54, frontend).
 - Passwords are NFC-normalized: the same visible password sent in
   decomposed (NFD) form by another device/keyboard now signs in
   instead of being refused; HEAD requests answer like GET without a

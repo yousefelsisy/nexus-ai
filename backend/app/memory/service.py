@@ -30,7 +30,12 @@ SECRET_PATTERNS = [
     re.compile(_KEYWORD + r"\s+is\s+[\"']?[\w\-]{12,}", re.IGNORECASE),
     # Any PEM private-key header: RSA/EC/DSA/OPENSSH/PGP/ENCRYPTED/...
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----", re.IGNORECASE),
-    re.compile(r"sk-[a-zA-Z0-9]{32,}"),  # OpenAI-style keys
+    # OpenAI-style keys. 20+ (not 32+) after the prefix: shorter
+    # legacy/project keys slipped under both this rule and the
+    # generic 32-char long-token rule (2026-12-30 19:54 sweep).
+    # The word boundary keeps words ending in "sk-" (e.g. "task-…")
+    # from matching.
+    re.compile(r"\bsk-[a-zA-Z0-9]{20,}"),
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}"),  # Stripe-style
     re.compile(r"xox[baprs]-[a-zA-Z0-9\-]{10,}"),  # Slack tokens
     re.compile(r"gh[pousr]_[a-zA-Z0-9]{36,}"),  # GitHub tokens
