@@ -6,6 +6,7 @@ import {
   getRefreshToken,
   isRememberedSession,
   login,
+  logout,
   refreshSession,
   register,
   storeTokens,
@@ -200,6 +201,53 @@ describe('account-state contract', () => {
     expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/me/onboarding')
     expect(mockFetch.mock.calls[0][1].method).toBe('PATCH')
     expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({ step: 3, used_before: false })
+  })
+})
+
+describe('logout revokes the server session', () => {
+  it('POSTs /auth/logout with refresh token + Bearer and clears local tokens', async () => {
+    storeTokens({ access_token: 'a1', refresh_token: 'r1', token_type: 'bearer' }, true)
+    mockFetch.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await logout()
+    expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/logout')
+    expect(mockFetch.mock.calls[0][1].method).toBe('POST')
+    expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({
+      refresh_token: 'r1',
+    })
+    const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer a1')
+    expect(getAccessToken()).toBeNull()
+    expect(getRefreshToken()).toBeNull()
+  })
+
+  it('still clears the local session when offline (fetch rejects)', async () => {
+    storeTokens({ access_token: 'a1', refresh_token: 'r1', token_type: 'bearer' }, false)
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(logout()).resolves.toBeUndefined()
+    expect(getAccessToken()).toBeNull()
+    expect(getRefreshToken()).toBeNull()
+  })
+
+  it('still clears the local session on a server error response', async () => {
+    storeTokens({ access_token: 'a1', refresh_token: 'r1', token_type: 'bearer' }, true)
+    mockFetch.mockResolvedValueOnce(jsonResponse({ detail: 'busy' }, false, 503))
+    await expect(logout()).resolves.toBeUndefined()
+    expect(getRefreshToken()).toBeNull()
+  })
+
+  it('with only an access token, sends no body (sid identifies the session)', async () => {
+    localStorage.setItem('access_token', 'a1')
+    mockFetch.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    await logout()
+    expect(mockFetch.mock.calls[0][1].body).toBeUndefined()
+    const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer a1')
+    expect(getAccessToken()).toBeNull()
+  })
+
+  it('does not call the server when there is no session', async () => {
+    await logout()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })
 

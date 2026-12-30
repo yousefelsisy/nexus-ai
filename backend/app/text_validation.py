@@ -66,3 +66,38 @@ def clean_optional_display_name(value: str | None, field: str = "Name") -> str |
     if value is None:
         return None
     return clean_display_name(value, field)
+
+
+def clean_secret_value(value: str | None) -> str | None:
+    """Reject secrets containing control characters.
+
+    A provider/MCP secret is sent as an ``Authorization: Bearer``
+    header. A pasted value with CR/LF (or other control chars) makes
+    httpx raise ``Illegal header value b'Bearer <secret>...'`` —
+    echoing the whole secret into task errors, MCP discover results
+    and therefore database exports. Real API keys never contain
+    control characters, so refuse them at the API boundary.
+    """
+    if value is None:
+        return None
+    if any(unicodedata.category(ch) == "Cc" for ch in value):
+        raise ValueError("Secret cannot contain control characters")
+    return value
+
+
+def redact_secret(text: str, secret: str | None) -> str:
+    """Remove a secret (and its Bearer form) from an error message.
+
+    Defense in depth for secrets stored before validation existed:
+    transport errors can embed the Authorization header value.
+    """
+    if secret and len(secret) >= 4:
+        text = text.replace(secret, "[redacted]")
+        # httpx renders header values as a bytes repr with escaped
+        # control characters, so the raw secret may not match.
+        escaped = secret.encode("unicode_escape").decode("ascii")
+        if escaped != secret:
+            text = text.replace(escaped, "[redacted]")
+    if "Illegal header value" in text:
+        return "invalid header value (check the stored secret for stray line breaks)"
+    return text

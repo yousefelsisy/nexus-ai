@@ -680,7 +680,13 @@ async def delete_employee(
 
         stmt = delete(Employee).where(Employee.id == employee_id)
         try:
-            await session.execute(stmt)
+            result = await session.execute(stmt)
+            if result.rowcount != 1:
+                # A concurrent delete already removed the employee
+                # after our existence check above; only the request
+                # that actually deletes the row may report success.
+                await session.rollback()
+                raise NotFoundError("Employee not found")
             await session.commit()
         except IntegrityError:
             await session.rollback()

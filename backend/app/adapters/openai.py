@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.netenv import proxy_kwargs
+from app.text_validation import redact_secret
 
 
 class ProviderStatus(str, Enum):
@@ -70,14 +71,14 @@ class OpenAIConfig(BaseModel):
     timeout: float = 120.0
 
 
-def _status_error(action: str, e: httpx.HTTPStatusError) -> "ProviderError":
+def _status_error(action: str, e: httpx.HTTPStatusError, secret: str | None = None) -> "ProviderError":
     detail = ""
     try:
         body = e.response.json()
         err = body.get("error") if isinstance(body, dict) else None
         msg = err.get("message") if isinstance(err, dict) else err
         if isinstance(msg, str) and msg.strip():
-            detail = f": {msg.strip()[:200]}"
+            detail = f": {redact_secret(msg.strip(), secret)[:200]}"
     except ValueError:
         pass
     return ProviderError(f"{action} failed: HTTP {e.response.status_code}{detail}")
@@ -150,11 +151,11 @@ class OpenAIAdapter:
                 )
             return models
         except httpx.HTTPStatusError as e:
-            raise _status_error("Probe models", e) from e
+            raise _status_error("Probe models", e, secret_value) from e
         except httpx.HTTPError as e:
             # Covers connect, timeout and TLS errors alike;
             # callers only handle ProviderError.
-            raise ProviderError(f"Failed to probe models: {e}") from e
+            raise ProviderError(f"Failed to probe models: {redact_secret(str(e), secret_value)}") from e
         except ValueError as e:
             raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:
@@ -225,9 +226,9 @@ class OpenAIAdapter:
                 usage=usage_data if isinstance(usage_data, dict) else {},
             )
         except httpx.HTTPStatusError as e:
-            raise _status_error("Chat completion", e) from e
+            raise _status_error("Chat completion", e, secret_value) from e
         except httpx.HTTPError as e:
-            raise ProviderError(f"Chat completion failed: {e}") from e
+            raise ProviderError(f"Chat completion failed: {redact_secret(str(e), secret_value)}") from e
         except ValueError as e:
             raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:
@@ -273,9 +274,9 @@ class OpenAIAdapter:
                 usage=usage_data if isinstance(usage_data, dict) else {},
             )
         except httpx.HTTPStatusError as e:
-            raise _status_error("Chat completion", e) from e
+            raise _status_error("Chat completion", e, secret_value) from e
         except httpx.HTTPError as e:
-            raise ProviderError(f"Chat completion failed: {e}") from e
+            raise ProviderError(f"Chat completion failed: {redact_secret(str(e), secret_value)}") from e
         except ValueError as e:
             raise ProviderError(f"Provider returned invalid JSON: {e}") from e
         finally:

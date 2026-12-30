@@ -284,10 +284,10 @@ async def update_board_card(
         if not card:
             raise NotFoundError("Board card not found")
 
-        # Only allow updates to manual cards (not task-generated)
-        if card.task_id is not None:
-            raise ValidationError("Cannot update task-generated cards. Update the task instead.")
-
+        # Every row in board_cards is a manual card (task-generated
+        # board entries are synthetic "task_<id>" ids that never reach
+        # this lookup), so a manual card that merely LINKS a task must
+        # stay editable — blocking it made such cards permanent.
         if card_in.column is not None:
             _known = BOARD_COLUMNS.get(card.board)
             if _known is not None and card_in.column not in _known:
@@ -324,14 +324,15 @@ async def delete_board_card(
         if not card:
             raise NotFoundError("Board card not found")
 
-        # Only allow deletion of manual cards
-        if card.task_id is not None:
-            raise ValidationError("Cannot delete task-generated cards. Archive the task instead.")
-
+        # Manual card (see update): a linked task does not make it
+        # task-generated; deleting the card never touches the task.
         from sqlalchemy import delete
 
         stmt = delete(BoardCard).where(BoardCard.id == card_id)
-        await session.execute(stmt)
+        result = await session.execute(stmt)
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Board card not found")
         await session.commit()
 
     logger.info("board_card_deleted", card_id=card_id, user_id=user.id)

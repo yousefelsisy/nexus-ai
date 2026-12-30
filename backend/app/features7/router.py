@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete as sql_delete
@@ -1175,6 +1175,8 @@ async def marketplace_install_skill(
             f"Could not fetch SKILL.md ({last_status}); paste a direct SKILL.md or folder URL"
         )
     slug, display, desc, instructions = parse_skill_md(fetched_text)
+    if not (instructions or "").strip():
+        raise ValidationError("Skill instructions must not be empty")
     report = vet_skill(" ".join([display or "", desc or "", instructions or ""]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
@@ -1360,8 +1362,12 @@ async def create_visual_memory(
             if not task or task.company_id != company_id:
                 raise NotFoundError("Task not found")
         safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(body.file_name or f"image{ext}").name)[:120]
-        if not safe_name.lower().endswith(ext):
-            safe_name = Path(safe_name).stem + ext
+        # Strip stacked image/foreign extensions ("photo.png.exe" used to
+        # be stored as "photo.png.png"); the detected type wins.
+        stem = safe_name
+        while "." in stem and Path(stem).suffix.lower() in {ext, ".png", ".jpg", ".jpeg", ".gif", ".webp", ".exe", ".svg", ".html", ".php", ".js"}:
+            stem = Path(stem).stem
+        safe_name = (stem or "image") + ext
         record = VisualMemory(
             company_id=company_id,
             created_by=user.id,
@@ -1409,7 +1415,9 @@ async def list_visual_memories(
 
 
 @router.get("/companies/{company_id}/visual-memories/{memory_id}/image")
-async def get_visual_memory_image(company_id: str, memory_id: str, user: User = Depends(get_current_user)):
+async def get_visual_memory_image(
+    company_id: str, memory_id: str, request: Request, user: User = Depends(get_current_user)
+):
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
         record = await session.get(VisualMemory, memory_id)
@@ -1419,15 +1427,43 @@ async def get_visual_memory_image(company_id: str, memory_id: str, user: User = 
         target = (base / record.storage_path).resolve()
         if base not in target.parents or not target.is_file():
             raise NotFoundError("Visual memory image not found")
-        return Response(
-            content=target.read_bytes(),
-            media_type=record.content_type,
-            headers={
-                "Content-Disposition": f'inline; filename="{record.file_name}"',
-                "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "sandbox",
-            },
-        )
+        data = target.read_bytes()
+        # ETag/Range/conditional GET (real-use sweep 2026-12-30 12:54):
+        # the phone gallery re-downloaded the whole image on every view
+        # and ignored Range/If-None-Match. Content is immutable per id.
+        etag = f'"{hashlib.sha256(data).hexdigest()}"'
+        headers = {
+            "Content-Disposition": f'inline; filename="{record.file_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+            "ETag": etag,
+            "Cache-Control": "private, max-age=86400",
+            "Accept-Ranges": "bytes",
+        }
+        if request.headers.get("if-none-match") in (etag, "*"):
+            return Response(status_code=304, headers=headers)
+        range_header = request.headers.get("range", "")
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if m and (m.group(1) or m.group(2)):
+            total = len(data)
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), total - 1) if m.group(2) else total - 1
+            else:  # suffix range: last N bytes
+                start = max(total - int(m.group(2)), 0)
+                end = total - 1
+            if start > end or start >= total:
+                return Response(
+                    status_code=416,
+                    headers={**headers, "Content-Range": f"bytes */{total}"},
+                )
+            return Response(
+                content=data[start : end + 1],
+                status_code=206,
+                media_type=record.content_type,
+                headers={**headers, "Content-Range": f"bytes {start}-{end}/{total}"},
+            )
+        return Response(content=data, media_type=record.content_type, headers=headers)
 
 
 # ------------------------------------------- generic retail COD template
@@ -1675,7 +1711,16 @@ async def delete_notification(
         note = await session.get(Notification, notification_id)
         if not note or note.company_id != company_id or note.user_id != user.id:
             raise NotFoundError("Notification not found")
-        await session.delete(note)
+        result = await session.execute(
+            sql_delete(Notification).where(
+                Notification.id == notification_id,
+                Notification.company_id == company_id,
+                Notification.user_id == user.id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Notification not found")
         await session.commit()
         return {"deleted": 1}
 

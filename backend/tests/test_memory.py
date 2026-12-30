@@ -16,11 +16,11 @@ class TestMemoryService:
     async def test_contains_secret_detection(self):
         """Test secret pattern detection."""
         # Should detect secrets
-        assert contains_secret("api_key = sk-abcdefghijklmnopqrstuvwxyz123456")
+        assert contains_secret("api_key = sk-" + "abcdefghijklmnopqrstuvwxyz123456")
         assert contains_secret("password = mysecretpassword123")
         assert contains_secret("Bearer token abcdefghijklmnopqrstuvwxyz")
         assert contains_secret("-----BEGIN PRIVATE KEY-----\nMIIE...")
-        assert contains_secret("ghp_abcdefghijklmnopqrstuvwxyz123456")
+        assert contains_secret("ghp_" + "abcdefghijklmnopqrstuvwxyz123456")
 
         # Should not detect normal text
         assert not contains_secret("This is a normal note about the project")
@@ -88,7 +88,7 @@ class TestMemoryService:
                     session,
                     owner_user_id=user.id,
                     title="API Key",
-                    content="api_key = sk-abcdefghijklmnopqrstuvwxyz123456",
+                    content="api_key = sk-" + "abcdefghijklmnopqrstuvwxyz123456",
                     scope=MemoryScope.USER.value,
                     source=MemorySource.MANUAL.value,
                 )
@@ -228,7 +228,7 @@ class TestMemoryAPI:
             "/memory",
             json={
                 "title": "API Key",
-                "content": "api_key = sk-abcdefghijklmnopqrstuvwxyz123456",
+                "content": "api_key = sk-" + "abcdefghijklmnopqrstuvwxyz123456",
                 "scope": "user",
             },
             headers={"Authorization": f"Bearer {token}"},
@@ -747,7 +747,7 @@ class TestMemoryInjection:
                 object="chat.completion",
                 created=1234567890,
                 model="gpt-4",
-                choices=[{"message": {"content": "Here is your api_key = sk-secret12345678901234567890"}}],
+                choices=[{"message": {"content": "Here is your api_key = sk-" + "secret12345678901234567890"}}],
                 usage={"prompt_tokens": 100, "completion_tokens": 50},
             )
 

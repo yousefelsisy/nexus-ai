@@ -8,14 +8,14 @@ import {
   shouldAutoOpenWizard,
 } from './gettingStartedState'
 import { initI18n } from '../i18n'
-import { createCompany } from '../api/companies'
+import { createCompany, listCompanies } from '../api/companies'
 import { createProvider } from '../api/providers'
 import { createEmployee } from '../api/employees'
 import { getLanStatus, startLan, stopLan } from '../api/lan'
 import { exportBackup, importBackup, listLocalBackups, restoreLocalBackup } from '../api/updates'
 import { updateOnboarding } from '../api/auth'
 
-vi.mock('../api/companies', () => ({ createCompany: vi.fn() }))
+vi.mock('../api/companies', () => ({ createCompany: vi.fn(), listCompanies: vi.fn() }))
 vi.mock('../api/auth', () => ({ updateOnboarding: vi.fn() }))
 vi.mock('../api/providers', () => ({ createProvider: vi.fn() }))
 vi.mock('../api/employees', () => ({ createEmployee: vi.fn() }))
@@ -67,6 +67,7 @@ beforeEach(() => {
   vi.mocked(listLocalBackups).mockResolvedValue([])
   vi.mocked(restoreLocalBackup).mockResolvedValue({ restart_required: true })
   vi.mocked(updateOnboarding).mockResolvedValue({ status: 'in_progress', should_show: true, path: 'new' })
+  vi.mocked(listCompanies).mockResolvedValue([])
 })
 
 describe('wizard progress state', () => {
@@ -147,6 +148,13 @@ describe('GettingStartedWizard', () => {
     fireEvent.change(screen.getByLabelText('Company name'), { target: { value: 'Acme' } })
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => expect(createCompany).toHaveBeenCalledWith('Acme', ''))
+    // The provider step is recorded server-side BEFORE the company
+    // is created, or the backend auto-completes onboarding and a
+    // mid-wizard reload skips the remaining steps.
+    expect(updateOnboarding).toHaveBeenCalledWith({ step: 4 })
+    expect(vi.mocked(updateOnboarding).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(createCompany).mock.invocationCallOrder[0],
+    )
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'AI provider (optional)' })).toBeInTheDocument(),
     )
@@ -236,6 +244,24 @@ describe('GettingStartedWizard', () => {
     const employeeData = vi.mocked(createEmployee).mock.calls[0][1]
     expect(employeeData.provider_connection_id).toBe('provider-1')
     expect(employeeData.provider_model_id).toBe('llama3')
+  })
+
+  it('cross-device resume past the company step adopts the existing company', async () => {
+    // Server step resumes at the CEO step but local progress (and its
+    // companyId) is gone: the company created earlier still exists.
+    vi.mocked(listCompanies).mockResolvedValue([
+      {
+        id: 'company-1', name: 'Acme', description: null, status: 'active',
+        created_at: '', updated_at: '', my_role: 'owner',
+      },
+    ])
+    saveWizardProgress({ ...defaultWizardProgress('en'), usedBefore: false, step: 5 }, 'u1')
+    render(<GettingStartedWizard userId="u1" initialStep={5} onClose={vi.fn()} />)
+    const nameInput = await screen.findByLabelText('Employee name')
+    fireEvent.change(nameInput, { target: { value: 'Ada' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(createEmployee).toHaveBeenCalled())
+    expect(vi.mocked(createEmployee).mock.calls[0][0]).toBe('company-1')
   })
 
   it('skipping a step advances without creating anything', async () => {

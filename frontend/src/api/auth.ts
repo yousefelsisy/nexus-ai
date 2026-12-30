@@ -272,8 +272,39 @@ export async function updateOnboarding(body: {
   return r.json()
 }
 
-export function logout(): void {
+/**
+ * Sign out: revoke the refresh session server-side (POST
+ * /auth/logout) so a copied refresh token dies with the sign-out,
+ * and always clear the local session — even offline or when the
+ * server errors. Local tokens are dropped first so the UI is
+ * signed out immediately; the revocation call carries the captured
+ * tokens and is best-effort with a short timeout.
+ */
+export async function logout(): Promise<void> {
+  const accessToken = getAccessToken()
+  const refreshToken = getRefreshToken()
   clearTokens()
+  if (!accessToken && !refreshToken) return
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        ...(refreshToken ? { 'Content-Type': 'application/json' } : {}),
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      // RefreshRequest requires the field when a body is present;
+      // with only an access token, send no body and let the sid
+      // claim identify the session.
+      ...(refreshToken
+        ? { body: JSON.stringify({ refresh_token: refreshToken }) }
+        : {}),
+      signal: AbortSignal.timeout(5000),
+    })
+  } catch {
+    // Offline / server unreachable: the local session is already
+    // cleared; the server session expires on its own cap.
+  }
 }
 
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {

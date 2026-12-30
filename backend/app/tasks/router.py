@@ -399,7 +399,13 @@ async def delete_task(
         for _model in (ApprovalRequest, Memory, ToolExecution, SkillUsage, VisualMemory):
             await session.execute(_update(_model).where(_model.task_id == task_id).values(task_id=None))
         stmt = delete(Task).where(Task.id == task_id)
-        await session.execute(stmt)
+        result = await session.execute(stmt)
+        if result.rowcount != 1:
+            # Concurrent delete already removed it after our check;
+            # only the request that deletes the row reports success
+            # (and writes the tombstone).
+            await session.rollback()
+            raise NotFoundError("Task not found")
         # Device-sync tombstone, same transaction: incremental clients
         # otherwise keep showing the deleted task forever. deleted_at
         # is strictly after the task's last update so the deletion

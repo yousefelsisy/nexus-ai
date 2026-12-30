@@ -17,7 +17,7 @@ from app.errors import (
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
 from app.netenv import literal_ip
 from app.secret_store import delete_secret, retrieve_secret, store_secret
-from app.text_validation import clean_display_name
+from app.text_validation import clean_display_name, clean_secret_value
 
 logger = structlog.get_logger()
 
@@ -45,6 +45,11 @@ class ProviderCreate(BaseModel):
             raise ValueError("Base URL cannot be empty")
         return v.strip()
 
+    @field_validator("secret")
+    @classmethod
+    def validate_secret(cls, v: str | None) -> str | None:
+        return clean_secret_value(v)
+
 
 class ProviderUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -58,6 +63,11 @@ class ProviderUpdate(BaseModel):
     @classmethod
     def validate_name(cls, v: str | None) -> str | None:
         return clean_display_name(v) if v is not None else v
+
+    @field_validator("secret")
+    @classmethod
+    def validate_secret(cls, v: str | None) -> str | None:
+        return clean_secret_value(v)
 
 
 class ProviderPublic(BaseModel):

@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, BeforeValidator, Field
+from starlette.requests import ClientDisconnect
 
 from app import db
 from app.actions.router import router as actions_router
@@ -128,6 +129,13 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=8192)
 
 
+class LogoutRequest(BaseModel):
+    # Optional: logout also identifies the session by the access
+    # token's sid claim, and a client with neither token left must
+    # still get the always-ok answer ({} / null), not a 422.
+    refresh_token: str | None = Field(default=None, max_length=8192)
+
+
 class TokensResponse(BaseModel):
     # Account state rides along with the tokens so the UI can
     # unlock company pages (default_company_id) and decide on
@@ -245,7 +253,20 @@ async def _reject_lone_surrogates(request, call_next):
     if request.method in ("POST", "PUT", "PATCH") and (
         _ct == "application/json" or _ct.endswith("+json")
     ):
-        body = await request.body()
+        try:
+            body = await request.body()
+        except ClientDisconnect:
+            # Client hung up mid-body (phone dropped off Wi-Fi, aborted
+            # upload): nothing to validate, nobody to answer. A clean
+            # 400, not an unhandled-exception traceback in the log.
+            return JSONResponse(
+                status_code=400,
+                content=error_response(
+                    400,
+                    ErrorCodes.VALIDATION_FAILED,
+                    "Request body was not fully received",
+                ),
+            )
         if body:
             import json as _json
 
@@ -334,6 +355,42 @@ class _GZipExceptEvents:
 
 
 app.add_middleware(_GZipExceptEvents)
+
+
+class _HeadAsGet:
+    """HEAD behaves like GET without a body (RFC 9110).
+
+    FastAPI/Starlette routes registered with @app.get answer HEAD with
+    405 here, which breaks uptime monitors, LAN health probes and
+    `curl -I` against /health and every other GET endpoint (real-use
+    sweep 2026-12-30 12:54). Rewrite HEAD to GET and drop the body,
+    keeping status and headers (incl. Content-Length) intact.
+    """
+
+    def __init__(self, app):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") != "HEAD":
+            await self._app(scope, receive, send)
+            return
+        scope = dict(scope, method="GET")
+
+        sent_body = False
+
+        async def send_no_body(message):
+            nonlocal sent_body
+            if message["type"] == "http.response.body":
+                if sent_body:
+                    return  # streaming GET: swallow chunks after closing
+                sent_body = True
+                message = dict(message, body=b"", more_body=False)
+            await send(message)
+
+        await self._app(scope, receive, send_no_body)
+
+
+app.add_middleware(_HeadAsGet)
 
 # Include routers (features7 first: /companies/from-template/retail-cod)
 app.include_router(features7_router)
@@ -756,6 +813,59 @@ async def refresh_token(body: RefreshRequest, request: Request):
     )
 
 
+@app.post("/auth/logout")
+async def logout(request: Request, body: LogoutRequest | None = None):
+    """Revoke the current refresh session server-side.
+
+    Logout used to be client-only (discard tokens), so a copied
+    refresh token stayed usable for its full lifetime (up to the
+    remember-me cap) after the owner signed out. The session is
+    identified by the presented refresh token and/or the access
+    token's sid claim, so the UI can log out with either. Revoking
+    stamps disconnected_at, which also kills the session's live
+    access token (sid check) and makes a later refresh a plain
+    401 — not the theft response that would revoke the owner's
+    other devices. Always answers ok: no oracle for whether a
+    token existed.
+    """
+    from sqlalchemy import or_, select, update
+
+    conditions = []
+    if body is not None and body.refresh_token:
+        conditions.append(RefreshToken.token_hash == hash_token(body.refresh_token))
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            payload = decode_token(auth[7:].strip())
+        except Exception:
+            payload = {}
+        if payload.get("type") == "access" and isinstance(payload.get("sid"), str):
+            conditions.append(RefreshToken.id == payload["sid"])
+    if not conditions:
+        return {"ok": True}
+    async with db.async_session_factory() as session:
+        # The two identifiers may name different sessions (stale tab);
+        # revoke every match instead of assuming exactly one row.
+        rows = (
+            await session.execute(select(RefreshToken).where(or_(*conditions)))
+        ).scalars().all()
+        for stored in rows:
+            if stored.is_revoked:
+                continue
+            await session.execute(
+                update(RefreshToken)
+                .where(RefreshToken.id == stored.id, RefreshToken.is_revoked == False)
+                .values(
+                    is_revoked=True,
+                    disconnected_at=datetime.now(UTC).replace(tzinfo=None),
+                )
+            )
+            logger.info("user_logout", user_id=str(stored.user_id))
+        if rows:
+            await session.commit()
+    return {"ok": True}
+
+
 @app.get("/auth/me", response_model=UserPublic)
 async def get_current_user_endpoint(current_user: User = Depends(get_current_user)):
     """Current account + default_company_id (unlock company pages
@@ -798,6 +908,18 @@ add_exception_handlers(app)
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    if isinstance(exc, ClientDisconnect):
+        # Client went away while we were reading the body (form login,
+        # backup import, ...): expected on LAN/phone use, not a server
+        # error. Answer 400 quietly instead of logging a 500 traceback.
+        return JSONResponse(
+            status_code=400,
+            content=error_response(
+                status_code=400,
+                code=ErrorCodes.VALIDATION_FAILED,
+                message="Request body was not fully received",
+            ),
+        )
     logger.error("unhandled_exception", error=str(exc), path=request.url.path)
     return JSONResponse(
         status_code=500,

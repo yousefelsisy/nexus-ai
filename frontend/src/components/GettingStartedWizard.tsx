@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PasswordInput } from './PasswordInput'
 import { LANGUAGES, getDirection, getLocale, setLocale, t } from '../i18n'
-import { createCompany } from '../api/companies'
+import { createCompany, listCompanies } from '../api/companies'
 import { updateOnboarding, type OnboardingPublic } from '../api/auth'
 import { createProvider } from '../api/providers'
 import { createEmployee } from '../api/employees'
@@ -129,6 +129,44 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
     setNotice(null)
   }, [step])
 
+  // Cross-device resume: the server step survives, but local progress
+  // (companyId) does not. Resuming past the company step without a
+  // companyId used to strand the CEO step on "create a company
+  // first" even though the company created earlier exists on the
+  // server (real-use sweep 2026-12-30 03:54). Adopt the existing
+  // active company so setup can continue; a fresh/manual run at or
+  // before the company step is untouched, so creating a new company
+  // there still works exactly as before.
+  const companyAdoptTriedRef = useRef(false)
+  useEffect(() => {
+    if (step < 4 || progress.companyId || progress.employeeId) return
+    if (companyAdoptTriedRef.current) return
+    companyAdoptTriedRef.current = true
+    let cancelled = false
+    listCompanies()
+      .then((companies) => {
+        if (cancelled) return
+        const existing = companies.find(
+          (c) => c.status === 'active' && !c.deleted,
+        )
+        if (!existing) return
+        setProgress((p) =>
+          p.companyId
+            ? p
+            : {
+                ...p,
+                companyId: existing.id,
+                companyName: p.companyName || existing.name,
+              },
+        )
+        writeSelectedCompany(userId, existing.id)
+      })
+      .catch(() => { /* CEO step keeps its create-first hint */ })
+    return () => {
+      cancelled = true
+    }
+  }, [step, progress.companyId, progress.employeeId, userId])
+
   // Reflect the real LAN state when that step opens (unless the user
   // already changed the toggle/port in this wizard run).
   useEffect(() => {
@@ -237,6 +275,17 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
           setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
           return
         }
+        // Record the provider step on the server BEFORE the company
+        // exists: the backend auto-completes onboarding for an
+        // account that has a company while its stored step is still
+        // the company step, so creating first and syncing after
+        // (the step effect) made a mid-wizard reload skip the rest
+        // of setup (real-use sweep 2026-12-29 extra). Best-effort
+        // with a short cap so offline setup is never blocked.
+        await Promise.race([
+          updateOnboarding({ step: 4 }).catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ])
         const company = await createCompany(
           progress.companyName.trim(),
           progress.companyDescription.trim(),

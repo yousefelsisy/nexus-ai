@@ -164,3 +164,19 @@ describe('.chat-area .btn CSS', () => {
     expect(block).toMatch(/overflow-wrap:\s*anywhere/)
   })
 })
+
+// Regression (sweep 2026-12-29 23:54): a Ctrl+K result with a very
+// long label made its row 2065px tall, so the palette showed one
+// giant blank row and hid every other result.
+describe('.palette-item CSS', () => {
+  it('clamps long labels/hints to one ellipsized line', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const block = css.match(/\.palette-item strong,\.palette-item small\{[^}]*\}/)?.[0] ?? ''
+    expect(block).toMatch(/min-width:\s*0/)
+    expect(block).toMatch(/overflow:\s*hidden/)
+    expect(block).toMatch(/text-overflow:\s*ellipsis/)
+    expect(block).toMatch(/white-space:\s*nowrap/)
+    expect(css).toMatch(/\.palette-item \.badge\{flex-shrink:0\}/)
+  })
+})

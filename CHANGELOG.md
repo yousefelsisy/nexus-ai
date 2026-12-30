@@ -3,6 +3,155 @@
 All notable changes to NEXUS AI. Versions follow Semantic Versioning;
 desktop/backend/frontend versions are kept in lockstep.
 
+## [0.11.5] - 2026-12-30
+
+Hourly real-use sweep fixes after v0.11.4: server-side session
+revocation on sign-out, wizard resume across reloads and devices,
+concurrent-delete claims, provider/MCP secret leak hardening, memory
+secret-detection coverage, board-card and focus/keyboard fixes, and
+tap-target/sidebar polish. README screenshots refreshed with clean
+English-default captures.
+
+### Fixed
+- Passwords are NFC-normalized: the same visible password sent in
+  decomposed (NFD) form by another device/keyboard now signs in
+  instead of being refused; HEAD requests answer like GET without a
+  body instead of 405 (uptime/LAN health probes, `curl -I`); and
+  visual-memory images send an ETag with private caching and honor
+  If-None-Match (304) and Range (206/416) instead of re-downloading
+  whole on every phone view, while a double-extension upload name
+  (`photo.png.exe`) is no longer stored as `photo.png.png` (hourly
+  real-use sweep 2026-12-30 12:54, backend).
+- A client that hangs up mid-request-body (phone dropping off Wi-Fi
+  during an upload or sign-in) no longer logs an unhandled-exception
+  500 traceback: the JSON body guard and the global error handler now
+  treat a disconnect while reading the body as a quiet 400 (hourly
+  real-use sweep 2026-12-30 11:54, backend).
+- Memory secret detection no longer freezes the server on very
+  large text: the URL-password pattern rescanned its scheme at
+  every offset of a long word-character run (a 2 MB provider reply
+  blocked the whole server, health checks included, for ~63 s in
+  the task auto-capture scan), and the Set-Cookie pattern rescanned
+  to end-of-line per mention. Both patterns are now bounded and
+  linear; what they detect is unchanged (hourly real-use sweep
+  2026-12-30 10:54, backend).
+- Text link buttons (e.g. "View all" on the dashboard) are now at
+  least 32px tall tap targets instead of ~18px, and a long Arabic
+  company name in the sidebar now truncates from its start with the
+  ellipsis at the correct end instead of showing only its tail
+  (hourly real-use sweep 2026-12-30 08:54, frontend).
+- Memory secret detection also refuses GitLab runner/deploy/SCIM/
+  CI-job/agent tokens (`glrt-…`, `gldt-…`, `glsoat-…`, `glcbt-…`,
+  `glagent-…`, beside the existing `glpat-…`) and a labeled crypto
+  recovery phrase (`seed phrase: <12 words>`); prose about a seed
+  phrase without an assignment still passes (hourly real-use sweep
+  2026-12-30 08:54, backend).
+- Closing the Ctrl+K search palette (Escape, backdrop, or choosing
+  a result) now returns keyboard focus to the element that had it
+  before the palette opened, instead of dropping it to the page
+  body (hourly real-use sweep 2026-12-30 07:54, frontend).
+- Closing the create-company, create-provider or create-task form
+  with Escape, or the employee create/edit modal, now returns
+  keyboard focus to the button that opened it (focus used to drop
+  to the page body, losing a keyboard user's place), and those
+  create-form toggle buttons report `aria-expanded` (hourly
+  real-use sweep 2026-12-30 06:54, frontend).
+- Memory secret detection now refuses `private_key` /
+  `private_key_id` assignments (e.g. a GCP service-account JSON
+  fragment): the bare 40-hex value used to pass as a git-SHA-shaped
+  reference. A hex digest explicitly labeled as a checksum
+  (`sha256 …`, `md5 …`, `checksum=…`, release SHA256SUMS style) is
+  now accepted instead of being rejected as a generic long token;
+  the same digest unlabeled is still refused (hourly real-use
+  sweep 2026-12-30 06:54, backend).
+- Opening the create-company, create-provider or create-task form
+  now focuses its first field (like employees/departments already
+  did): focus used to stay on the toggle button outside the form,
+  so typing went nowhere and Escape did nothing in real use. The
+  provider and task create forms also close with Escape now,
+  matching the company form (hourly real-use sweep 2026-12-30
+  05:54, frontend).
+- Deleting a skill that is assigned to an employee works again: the
+  concurrent-delete claim ran before the assignment/usage rows were
+  flushed, so every delete of a skill in use failed with a conflict
+  (hourly real-use sweep 2026-12-30 05:54, backend).
+- Provider and MCP secrets containing line breaks or other control
+  characters are refused instead of being stored: such a secret made
+  the HTTP client raise an error quoting the whole Authorization
+  header, leaking the secret into stored task errors, MCP discover
+  results and database exports. Transport error messages are also
+  redacted as defense in depth (hourly real-use sweep 2026-12-30
+  05:54, backend).
+- Memory secret detection also refuses Square access tokens
+  (`sq0atp-…`) and OAuth secrets (hourly real-use sweep 2026-12-30
+  05:54, backend).
+- Concurrent deletes of the same row no longer all report success:
+  employee, task, company, board card, skill (and skill unassign),
+  MCP server, tool grant, notification, hiring request and member
+  removal/leave now claim the row, so exactly one parallel DELETE
+  succeeds and the rest get 404 instead of every caller being told
+  it deleted the row (with per-caller side effects such as secret
+  purges and duplicate audit rows) (hourly real-use sweep
+  2026-12-30 04:54, backend).
+- Memory secret detection also refuses empty-user URL passwords
+  (`redis://:password@host`) and Sentry DSNs, and no longer rejects
+  a benign git commit SHA (40-char hex) as a generic long token
+  (hourly real-use sweep 2026-12-30 04:54, backend).
+- Getting Started wizard cross-device resume: resuming past the
+  company step on a device without local wizard progress no longer
+  strands the CEO step on "create a company first" when the company
+  created earlier exists on the server; the wizard adopts the
+  existing active company so setup can continue (hourly real-use
+  sweep 2026-12-30 03:54, frontend).
+- Skill ZIP import no longer mistakes the macOS `__MACOSX/._SKILL.md`
+  AppleDouble sidecar (or names like `notskill.md`) for the skill
+  file: only an exact `SKILL.md` basename qualifies and a root copy
+  wins over nested ones, so a Mac-created zip imports the real skill
+  instead of a blank one named "skill" (hourly real-use sweep
+  2026-12-30 03:54, backend).
+- Memory secret detection also refuses PyPI tokens, mod-97-valid
+  IBANs, AWS-secret-shaped tokens, Azure `AccountKey=` connection
+  strings, Slack webhook URLs, JDBC `?password=` parameters and
+  `Set-Cookie` session values (hourly real-use sweep 2026-12-30
+  03:54, backend).
+- Board card footer buttons (move/edit/delete) wrap inside the card
+  instead of spilling past its border in narrow columns
+  (hourly real-use sweep 2026-12-30 01:54, frontend).
+- Memory secret detection covers more shapes and stops false alarms:
+  OPENSSH/PGP/ENCRYPTED private-key headers, passwords embedded in
+  URLs (`postgres://user:pass@host`), HTTP Basic headers, GitLab
+  PATs, Stripe-style keys, `pwd`/`passwd`/`passphrase` and dotted
+  `api.key` assignments, and Luhn-valid payment-card numbers are now
+  refused on memory write; benign UUIDs and long hyphenated filename
+  slugs are no longer rejected as secrets (hourly real-use sweep
+  2026-12-30 01:54, backend).
+- Sign-out now revokes the session on the server (`POST
+  /auth/logout`): a copied refresh/access token stops working after
+  logout instead of staying valid until expiry; other devices stay
+  signed in, and the UI clears local tokens immediately even offline
+  (extra real-use sweep 2026-12-29 late).
+- A manual board card linked to a task can be edited and deleted
+  again (it was refused as "task-generated" even though generated
+  entries are synthetic); deleting the card never touches the task
+  (extra real-use sweep 2026-12-29 late, backend).
+- The Getting Started wizard resumes after a reload mid-setup:
+  creating the company before the step synced used to auto-complete
+  onboarding on the server, so the wizard vanished. The step is now
+  recorded before company creation and an explicit progress update
+  past the company step no longer auto-completes (extra real-use
+  sweep 2026-12-29 late).
+- `POST /auth/logout` with an empty JSON body or a null refresh
+  token answers `{"ok": true}` again instead of 422, matching its
+  always-ok contract for clients that already cleared their tokens
+  (hourly real-use sweep 2026-12-30 00:54, backend).
+- Board cards can be edited from the UI (new Edit button with an
+  inline title/description form), and a manual card that links a
+  task now shows its move/edit/delete buttons again: they were
+  keyed on `task_id`, so linked manual cards looked task-generated
+  and were stuck even after the backend allowed editing/deleting
+  them. Only synthetic `task_<id>` entries hide the buttons now
+  (hourly real-use sweep 2026-12-30 00:54, frontend).
+
 ## [0.11.4] - 2026-12-29
 
 Archived companies are now truly frozen, plus hourly real-use sweep
@@ -12,6 +161,42 @@ confirmations, and backend validation hardening). README screenshots
 refreshed with clean English-default captures.
 
 ### Fixed
+- Ctrl+K search results with a very long label (e.g. a company named
+  with a repeated phrase) no longer render as one giant blank row
+  thousands of pixels tall hiding every other result: labels and
+  hints are clamped to a single ellipsized line (hourly real-use
+  sweep 2026-12-29 23:54, frontend).
+- Memory secret detection no longer misses common secret shapes:
+  quoted assignments (`api_key = '...'`), the prose form ("my
+  password is ..."), a split keyword ("pass word: ..."), AWS access
+  key ids (AKIA/ASIA), Google API keys, GitHub fine-grained PATs and
+  JWTs are now refused on memory write like other secrets, instead of
+  being stored and later injected into prompts; ordinary notes and
+  documentation phrasing ("password is required") stay allowed
+  (real-use sweep 2026-12-29 23:54, backend).
+- Importing a skill ZIP that is not a zip file (or any other failed
+  skill import) no longer banners the raw API error JSON — including
+  the correlation id — which also pushed the Skills page wider than
+  a phone screen: the clean server message ("File is not a zip
+  file") is shown instead, and the message card wraps long words
+  (real-use sweep 2026-12-29 22:54, frontend).
+- Probing an archived (frozen) company without signing in, or as a
+  signed-in outsider, no longer reveals that the company exists and
+  is archived: the freeze guard used to answer 409 before any
+  authentication or membership check (the same applied to backup
+  import/restore, where non-admins got the freeze message instead
+  of an auth error). Unauthenticated callers now get 401, outsiders
+  the normal 403/404, and only members, instance admins and
+  signed-in invite holders see the frozen response; authorized
+  frozen writes are still refused with 409 (real-use sweep
+  2026-12-29 22:54, backend).
+- Importing an empty skill no longer creates a blank skill literally
+  named "skill" with zero instructions: an empty or whitespace-only
+  SKILL.md, frontmatter with no body (zip, markdown paste, GitHub and
+  marketplace installs), whitespace-only manual instructions, and
+  editing a skill's instructions down to empty are all refused with a
+  clear message, matching what manual creation already required
+  (real-use sweep 2026-12-29 21:54, backend).
 - The new-meeting participant picker is now searchable when a company
   has more than eight employees (before it was one long checkbox list
   with no way to find a person); already-selected participants stay

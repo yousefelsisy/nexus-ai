@@ -51,6 +51,8 @@ export function CompaniesSection({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
+  const createToggleRef = useRef<HTMLButtonElement>(null)
+  const closeCreateForm = () => { setShowCreateForm(false); createToggleRef.current?.focus() }
   const [showArchived, setShowArchived] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [companyDraft, setCompanyDraft, companyDraftMeta] = useDraftState(
@@ -265,6 +267,7 @@ export function CompaniesSection({
               <input
                 id={`company-edit-name-${company.id}`}
                 type="text"
+                autoFocus
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
               />
@@ -380,7 +383,7 @@ export function CompaniesSection({
               {showArchived ? t("إخفاء") : t("إظهار المؤرشفة")} ({archived.length})
             </button>
           )}
-          <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
+          <button type="button" ref={createToggleRef} aria-expanded={showCreateForm} className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
             {showCreateForm ? t("إلغاء") : t("إنشاء شركة جديدة")}
           </button>
         </div>
@@ -395,13 +398,14 @@ export function CompaniesSection({
 
       {showCreateForm && (
         <form className="card company-create-form" onSubmit={(e) => { e.preventDefault(); handleCreateCompany() }}
-          onKeyDown={(e) => { if (e.key === 'Escape') setShowCreateForm(false) }}>
+          onKeyDown={(e) => { if (e.key === 'Escape') closeCreateForm() }}>
           <h3>{t("إنشاء شركة جديدة")}</h3>
           <div className="form-group">
             <label htmlFor="company-name">{t("اسم الشركة")}</label>
             <input
               id="company-name"
               type="text"
+              autoFocus
               value={newCompanyName}
               maxLength={255}
               onChange={(e) => setNewCompanyName(e.target.value)}

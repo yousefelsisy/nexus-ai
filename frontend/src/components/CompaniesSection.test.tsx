@@ -189,8 +189,17 @@ describe('CompaniesSection owner controls', () => {
     await screen.findByText('Mine')
     fireEvent.click(screen.getByRole('button', { name: 'إنشاء شركة جديدة' }))
     const nameInput = await screen.findByLabelText('اسم الشركة')
+    // Regression (sweep 2026-12-30 05:54): focus stayed on the toggle
+    // button outside the form, so Escape (and typing) did nothing in
+    // real use even though the form has an Escape handler.
+    expect(document.activeElement).toBe(nameInput)
     fireEvent.keyDown(nameInput, { key: 'Escape' })
     expect(screen.queryByLabelText('اسم الشركة')).toBeNull()
+    // Regression (sweep 2026-12-30 06:54): closing with Escape dropped
+    // keyboard focus to <body>; it must return to the toggle button.
+    const toggle = screen.getByRole('button', { name: 'إنشاء شركة جديدة' })
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(screen.getAllByRole('button', { name: 'تعديل' })[0])
     const editInput = await screen.findByLabelText('اسم الشركة')
     fireEvent.keyDown(editInput, { key: 'Escape' })

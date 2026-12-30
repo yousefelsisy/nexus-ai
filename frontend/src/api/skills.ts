@@ -2,7 +2,19 @@ import { apiFetch, getAccessToken } from './auth'
 export interface Skill { id:string; company_id:string|null; name:string; display_name:string|null; description:string|null; instructions:string|null; source:string; source_url:string|null; version:string; vetting_status:string; enabled:boolean; is_builtin:boolean }
 export interface EmployeeSkill { id:string; employee_id:string; skill_id:string; enabled:boolean; skill:Skill }
 export interface McpServer { id:string; name:string; transport:string; command:string|null; args:string|null; url:string|null; employee_id:string|null; discovered_tools:string|null; health_status:string; has_secret:boolean; enabled:boolean }
-const j = async (r:Response)=>{ if(!r.ok) throw new Error((await r.text()).slice(0,300)); return r.json() }
+// Parse the API error envelope instead of showing raw JSON (sweep
+// 2026-12-29 22:54: importing a non-zip skill file bannered the whole
+// {"detail":...,"correlation_id":...} body and overflowed phone width).
+// apiFetch already throws parsed errors; this covers the raw-fetch zip
+// upload, which bypasses it.
+const j = async (r:Response)=>{
+  if(!r.ok){
+    let msg = `Request failed ${r.status}`
+    try { const e = await r.json(); msg = e?.error?.message || e?.detail || msg } catch { /* keep generic */ }
+    throw Object.assign(new Error(typeof msg === 'string' ? msg : `Request failed ${r.status}`), { status: r.status })
+  }
+  return r.json()
+}
 export const listSkills=(cid:string)=>apiFetch(`/skills?company_id=${cid}`).then(j)
 export const createSkill=(b:any)=>apiFetch(`/skills`,{method:'POST',body:JSON.stringify(b)}).then(j)
 export const importSkill=(b:any)=>apiFetch(`/skills/import`,{method:'POST',body:JSON.stringify(b)}).then(j)

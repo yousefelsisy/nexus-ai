@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import time
+import unicodedata
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -109,6 +110,10 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def _password_policy(cls, v: str) -> str:
+        # NFC-normalize so the same visible password typed on a device
+        # that sends decomposed (NFD) accents still matches (real-use
+        # sweep 2026-12-30 12:54: NFD login was refused).
+        v = unicodedata.normalize("NFC", v)
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
         if len(v.encode()) > 72:
@@ -120,15 +125,25 @@ class UserCreate(BaseModel):
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    try:
-        return bcrypt.checkpw(plain_password.encode(), hashed_password.encode())
-    except Exception:
-        return False
+    # Hashes are stored over the NFC form; fall back to the raw form so
+    # accounts registered before normalization (hash of an NFD password)
+    # can still sign in.
+    candidates = [unicodedata.normalize("NFC", plain_password)]
+    if candidates[0] != plain_password:
+        candidates.append(plain_password)
+    for candidate in candidates:
+        try:
+            if bcrypt.checkpw(candidate.encode(), hashed_password.encode()):
+                return True
+        except Exception:
+            return False
+    return False
 
 
 def get_password_hash(password: str) -> str:
     salt = bcrypt.gensalt(rounds=settings.Bcrypt_ROUNDS)
-    return bcrypt.hashpw(password.encode(), salt).decode()
+    normalized = unicodedata.normalize("NFC", password)
+    return bcrypt.hashpw(normalized.encode(), salt).decode()
 
 
 async def verify_password_async(plain_password: str, hashed_password: str) -> bool:

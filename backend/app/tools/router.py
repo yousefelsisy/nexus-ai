@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app import db
@@ -21,7 +21,7 @@ from app.models.employee import Employee
 from app.models.mcp_server import McpServer
 from app.models.tool_execution import ToolExecution
 from app.models.tool_grant import ToolGrant
-from app.text_validation import clean_display_name
+from app.text_validation import clean_display_name, clean_secret_value
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
 from app.tools.registry import get_manifest, list_manifests
@@ -189,6 +189,11 @@ class McpServerCreate(BaseModel):
     def validate_command_no_nul(cls, v):
         return _reject_nul(v, "Command")
 
+    @field_validator("secret_value")
+    @classmethod
+    def validate_secret_value(cls, v: str | None) -> str | None:
+        return clean_secret_value(v)
+
 
 class McpServerUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -216,6 +221,11 @@ class McpServerUpdate(BaseModel):
     @classmethod
     def validate_command_no_nul(cls, v):
         return _reject_nul(v, "Command") if v is not None else v
+
+    @field_validator("secret_value")
+    @classmethod
+    def validate_secret_value(cls, v: str | None) -> str | None:
+        return clean_secret_value(v)
 
     command: str | None = Field(default=None, max_length=4096)
     args: list[str] | None = Field(default=None, max_length=100)
@@ -717,7 +727,17 @@ async def delete_grant(
         if not grant:
             raise NotFoundError("Grant not found")
 
-        await session.delete(grant)
+        # Claim the row: concurrent deletes must not all report
+        # success for a grant only one of them removed.
+        result = await session.execute(
+            delete(ToolGrant).where(
+                ToolGrant.id == grant_id,
+                ToolGrant.company_id == company_id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Grant not found")
         await session.commit()
 
     return {"message": "Grant deleted"}
@@ -1087,7 +1107,15 @@ async def delete_mcp_server(
         if (server.transport == "stdio" or server.secret_ref) and not getattr(user, "is_admin", False):
             raise ValidationError("Deleting stdio/secret-bearing MCP servers requires the instance admin")
         _secret_ref = server.secret_ref
-        await session.delete(server)
+        result = await session.execute(
+            delete(McpServer).where(
+                McpServer.id == server_id,
+                McpServer.company_id == company_id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("MCP server not found")
         await session.commit()
         if _secret_ref:
             from app.secret_store import delete_secret

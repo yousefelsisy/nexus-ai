@@ -8,7 +8,7 @@ from typing import Annotated
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
@@ -631,8 +631,17 @@ async def remove_member(
         if user_id == user.id:
             raise ValidationError("Use /leave endpoint to leave the company")
 
-        # Delete membership
-        await session.delete(target_membership)
+        # Delete membership (claim the row so concurrent removals
+        # do not all report success / write duplicate audit rows)
+        result = await session.execute(
+            delete(CompanyMembership).where(
+                CompanyMembership.company_id == company_id,
+                CompanyMembership.user_id == user_id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Member not found")
 
         # Audit log
         await log_membership_event(
@@ -677,8 +686,17 @@ async def leave_company(
         if not membership:
             raise NotFoundError("You are not a member of this company")
 
-        # Delete membership
-        await session.delete(membership)
+        # Delete membership (claim: concurrent leaves must not all
+        # succeed / duplicate the audit row)
+        result = await session.execute(
+            delete(CompanyMembership).where(
+                CompanyMembership.company_id == company_id,
+                CompanyMembership.user_id == user.id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("You are not a member of this company")
 
         # Audit log
         await log_membership_event(

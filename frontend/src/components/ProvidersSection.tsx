@@ -18,6 +18,8 @@ export function ProvidersSection() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ msg: string; retry: boolean } | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
+  const createToggleRef = useRef<HTMLButtonElement>(null)
+  const closeCreateForm = () => { setShowCreateForm(false); createToggleRef.current?.focus() }
   const [newProviderName, setNewProviderName] = useState('')
   const [newProviderBaseUrl, setNewProviderBaseUrl] = useState('')
   const [newProviderSecret, setNewProviderSecret] = useState('')
@@ -149,7 +151,7 @@ export function ProvidersSection() {
     <section className="section">
       <div className="section-header">
         <h2>{t("مزودو الخدمة")}</h2>
-        <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
+        <button type="button" ref={createToggleRef} aria-expanded={showCreateForm} className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
           {showCreateForm ? t("إلغاء") : t("إنشاء مزود جديد")}
         </button>
       </div>
@@ -162,13 +164,15 @@ export function ProvidersSection() {
       )}
 
       {showCreateForm && (
-        <div className="card">
+        <div className="card"
+          onKeyDown={(e) => { if (e.key === 'Escape') closeCreateForm() }}>
           <h3>{t("إنشاء مزود خدمة جديد")}</h3>
           <div className="form-group">
             <label htmlFor="provider-name">{t("اسم المزود")}</label>
             <input
               id="provider-name"
               type="text"
+              autoFocus
               value={newProviderName}
               onChange={(e) => setNewProviderName(e.target.value)}
               placeholder={t("مثال: OpenAI, Azure")}

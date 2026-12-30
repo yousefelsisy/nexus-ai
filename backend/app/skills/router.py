@@ -6,7 +6,7 @@ from datetime import datetime
 import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 
 from app import db
 from app.auth import get_current_user
@@ -78,6 +78,13 @@ class SkillPatch(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     instructions: str | None = Field(default=None, max_length=200_000)
 
+    @field_validator("instructions")
+    @classmethod
+    def _instructions(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Skill instructions must not be empty")
+        return v
+
 
 class AssignIn(BaseModel):
     company_id: str
@@ -99,6 +106,11 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
         display = clean_display_name(display or name, "Name")
     except ValueError as e:
         raise ValidationError(str(e)) from None
+    # An empty/whitespace SKILL.md (or frontmatter with no body) used to
+    # import as a blank skill named "skill" with zero instructions;
+    # manual creation already requires instructions, imports must too.
+    if not (instr or "").strip():
+        raise ValidationError("Skill instructions must not be empty")
     report = vet_skill(" ".join([name or "", display or "", desc or "", instr or "", extra_text]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
@@ -298,7 +310,17 @@ async def delete_skill(skill_id: str, company_id: str = Query(...), user: User =
             (await session.execute(select(SkillUsage).where(SkillUsage.skill_id == skill_id))).scalars().all()
         ):
             await session.delete(usage)
-        await session.delete(s)
+        # Flush the child deletes before the bulk claim below: the
+        # bulk DELETE does not order itself after pending ORM deletes,
+        # so an assigned skill hit the EmployeeSkill FK and every
+        # delete of a skill in use failed 409 (04:54 regression).
+        await session.flush()
+        result = await session.execute(
+            delete(Skill).where(Skill.id == skill_id, Skill.company_id == company_id)
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Skill not found")
         await session.commit()
         return {"message": "deleted"}
 
@@ -410,7 +432,16 @@ async def unassign_skill(
         ).scalar_one_or_none()
         if not es:
             raise NotFoundError("Assignment not found")
-        await session.delete(es)
+        result = await session.execute(
+            delete(EmployeeSkill).where(
+                EmployeeSkill.employee_id == employee_id,
+                EmployeeSkill.skill_id == skill_id,
+                EmployeeSkill.company_id == company_id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Assignment not found")
         await session.commit()
         return {"message": "unassigned"}
 

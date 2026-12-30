@@ -1496,6 +1496,12 @@ html[dir="rtl"] .nav-group.collapsed .nav-group-chevron { transform: rotate(90de
 .palette-item{display:flex;gap:10px;align-items:center;width:100%;padding:11px 12px;border:0;background:none;border-radius:10px;cursor:pointer;font:inherit;text-align:start}
 .palette-item.active{background:#fdf3e0}
 .palette-item small{color:#718096}
+/* Sweep 2026-12-29 23:54: a very long result label (e.g. a company
+   named with a repeated phrase) made its row thousands of px tall,
+   so the palette showed one giant blank row and hid every other
+   result. Clamp label/hint to one ellipsized line. */
+.palette-item .badge{flex-shrink:0}
+.palette-item strong,.palette-item small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .palette-empty{padding:18px;text-align:center;color:#718096}
 .palette-footer{padding:9px 16px;border-top:1px solid #eef2f7;color:#8494a9;font-size:.8rem;direction:ltr;text-align:center}
 .toast-stack{position:fixed;bottom:20px;inset-inline-start:20px;z-index:300;display:flex;flex-direction:column;gap:10px}
@@ -3121,7 +3127,7 @@ body { background: var(--bg); color: var(--text); }
 .btn.btn-danger { background: #fdf0f0; color: #b32626; border-color: #f0cccc; }
 :root[data-theme="dark"] .btn.btn-danger { background: rgba(214, 69, 69, .14); color: #f2a3a3; border-color: rgba(214, 69, 69, .4); }
 .btn.btn-sm { padding: 7px 13px; min-height: 36px; font-size: .87rem; }
-.link-button { color: var(--amber-dark); font-weight: 650; background: none; border: none; cursor: pointer; font-family: inherit; font-size: .92rem; }
+.link-button { color: var(--amber-dark); font-weight: 650; background: none; border: none; cursor: pointer; font-family: inherit; font-size: .92rem; padding: 7px 6px; margin: -7px -6px; min-height: 32px; }
 .link-button:hover { text-decoration: underline; }
 input[type="text"], input[type="email"], input[type="password"], input[type="number"],
 input[type="url"], input[type="search"], select, textarea,

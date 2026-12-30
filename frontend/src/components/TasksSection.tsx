@@ -30,6 +30,8 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
+  const createToggleRef = useRef<HTMLButtonElement>(null)
+  const closeCreateForm = () => { setShowCreateForm(false); createToggleRef.current?.focus() }
   // Autosave draft (feature 6): restored per company+user, cleared on
   // successful create or explicit discard.
   const [draft, setDraft, draftMeta] = useDraftState<TaskDraft>(
@@ -256,7 +258,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
     <section className="section">
       <div className="section-header">
         <h2>{t("المهام")}</h2>
-        <button className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
+        <button type="button" ref={createToggleRef} aria-expanded={showCreateForm} className="btn btn-secondary" onClick={() => setShowCreateForm(!showCreateForm)}>
           {showCreateForm ? t("إلغاء") : t("إنشاء مهمة جديدة")}
         </button>
       </div>
@@ -264,11 +266,12 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
       {error && <ErrorState message={error} onRetry={loadTasks} />}
 
       {showCreateForm && (
-        <div className="card create-task-form">
+        <div className="card create-task-form"
+          onKeyDown={(e) => { if (e.key === 'Escape' && !preview) closeCreateForm() }}>
           <h3>{t("إنشاء مهمة جديدة")}</h3>
           <div className="form-group">
             <label htmlFor="task-title">{t("عنوان المهمة")}</label>
-            <input id="task-title" required aria-required="true" ref={titleRef}
+            <input id="task-title" required aria-required="true" ref={titleRef} autoFocus
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}

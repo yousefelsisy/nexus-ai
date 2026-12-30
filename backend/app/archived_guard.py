@@ -205,6 +205,66 @@ def _is_allowed_company_action(method: str, path: str, body) -> bool:
     return False
 
 
+async def _caller(request: Request) -> tuple[str, bool] | None:
+    """(user_id, is_admin) for a valid access token, else None.
+
+    The freeze 409 must not leak that an archived company exists to
+    callers who could not otherwise see it: unauthenticated requests
+    and non-members fall through to the routers, which answer with
+    their normal 401/403/404. Only members (and instance admins, who
+    can see every company) get the frozen response.
+    """
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return None
+    try:
+        from app.auth import decode_token
+
+        payload = decode_token(auth[7:].strip())
+    except Exception:
+        return None
+    if payload.get("type") != "access":
+        return None
+    user_id = payload.get("sub")
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    async with db.async_session_factory() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT is_admin FROM users "
+                    "WHERE id = :id AND is_active = 1"
+                ),
+                {"id": user_id},
+            )
+        ).first()
+    if row is None:
+        return None
+    return user_id, bool(row[0])
+
+
+async def _may_see_frozen(request: Request, frozen_ids: set[str]) -> bool:
+    caller = await _caller(request)
+    if caller is None:
+        return False
+    user_id, is_admin = caller
+    if is_admin:
+        return True
+    if not frozen_ids:
+        return False
+    async with db.async_session_factory() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT 1 FROM company_memberships "
+                    "WHERE user_id = :uid AND company_id IN :ids LIMIT 1"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"uid": user_id, "ids": list(frozen_ids)},
+            )
+        ).first()
+    return row is not None
+
+
 async def archived_company_guard(request: Request, call_next):
     if request.method not in _MUTATING:
         return await call_next(request)
@@ -226,7 +286,10 @@ async def archived_company_guard(request: Request, call_next):
     # along with everything else; require unarchive/delete first.
     # Backup creation (export) is a read and stays allowed.
     if path in ("/updates/import", "/updates/restore-local"):
-        if await _any_archived_company():
+        # Only instance admins may import/restore at all; everyone
+        # else gets the router's 401/403, not a freeze hint.
+        caller = await _caller(request)
+        if caller is not None and caller[1] and await _any_archived_company():
             return _frozen_response()
         return await call_next(request)
 
@@ -237,12 +300,15 @@ async def archived_company_guard(request: Request, call_next):
     if body is not None:
         _collect_ids(body, found)
 
-    frozen = bool(await _archived_company_ids(found)) if found else False
-    if not frozen and path == "/companies/invites/join" and isinstance(body, dict):
-        token = body.get("token") or body.get("invite_token") or body.get("code") or ""
-        frozen = await _invite_company_archived(str(token))
-    if frozen:
+    frozen_ids = await _archived_company_ids(found) if found else set()
+    if frozen_ids and await _may_see_frozen(request, frozen_ids):
         return _frozen_response()
+    if not frozen_ids and path == "/companies/invites/join" and isinstance(body, dict):
+        token = body.get("token") or body.get("invite_token") or body.get("code") or ""
+        # The invite holder already knows the company; any signed-in
+        # caller gets the frozen answer, anonymous gets 401.
+        if await _invite_company_archived(str(token)) and await _caller(request):
+            return _frozen_response()
     return await call_next(request)
 
 

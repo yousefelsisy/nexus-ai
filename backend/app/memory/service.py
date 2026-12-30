@@ -18,22 +18,168 @@ from app.models.task import Task
 logger = structlog.get_logger()
 
 # Secret patterns to reject on write
+_KEYWORD = (
+    r"(api[._-]?key|apikey|secret|pass\s*word|passwd|passphrase|pwd|token|"
+    r"auth[_-]?token|access[_-]?token|bearer|account[_-]?key|"
+    r"shared[_-]?access[_-]?key)"
+)
 SECRET_PATTERNS = [
+    re.compile(_KEYWORD + r"[\s=:]+[\"']?[\w\-]{12,}", re.IGNORECASE),
+    # "my password is <long value>" prose form (long value avoids
+    # matching "password is required ..." documentation text)
+    re.compile(_KEYWORD + r"\s+is\s+[\"']?[\w\-]{12,}", re.IGNORECASE),
+    # Any PEM private-key header: RSA/EC/DSA/OPENSSH/PGP/ENCRYPTED/...
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----", re.IGNORECASE),
+    re.compile(r"sk-[a-zA-Z0-9]{32,}"),  # OpenAI-style keys
+    re.compile(r"\b(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}"),  # Stripe-style
+    re.compile(r"xox[baprs]-[a-zA-Z0-9\-]{10,}"),  # Slack tokens
+    re.compile(r"gh[pousr]_[a-zA-Z0-9]{36,}"),  # GitHub tokens
+    re.compile(r"github_pat_[a-zA-Z0-9_]{20,}"),  # GitHub fine-grained PAT
+    re.compile(r"\bglpat-[a-zA-Z0-9_\-]{16,}"),  # GitLab PAT
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),  # AWS access key id
+    re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),  # Google API key
+    re.compile(r"\beyJ[a-zA-Z0-9_\-]{10,}\.[a-zA-Z0-9_\-]{10,}\."),  # JWT
+    # Password embedded in a URL: scheme://user:password@host, and
+    # the empty-user form scheme://:password@host (Redis style).
+    # The lookbehind + bounded scheme/userinfo keep this linear: the
+    # unbounded form rescanned the scheme at every offset of a long
+    # word-character run, so a 2 MB provider reply froze the whole
+    # server for ~60 s in the auto-capture secret scan (2026-12-30
+    # 10:54 sweep).
     re.compile(
-        r"(api[_-]?key|apikey|secret|password|token|auth[_-]?token|access[_-]?token|bearer)[\s=:]+[\w\-]{16,}",
+        r"(?<![A-Za-z0-9+.\-])[a-zA-Z][a-zA-Z0-9+.\-]{0,31}://"
+        r"[^\s/:@]{0,128}:[^\s/@]{6,512}@"
+    ),
+    # Sentry DSN: the key in the userinfo slot allows submitting
+    # events against the project's quota.
+    re.compile(r"https://[0-9a-f]{32}@[^\s/]*sentry\.io/", re.IGNORECASE),
+    # HTTP Basic credentials header
+    re.compile(r"authorization\s*:\s*basic\s+[a-zA-Z0-9+/=]{12,}", re.IGNORECASE),
+    re.compile(r"\bpypi-[a-zA-Z0-9_\-]{16,}"),  # PyPI API token
+    # Square access token (sq0atp- + 22 chars; too short for the
+    # generic long-token rule) and OAuth secret.
+    re.compile(r"\bsq0(?:atp|csp)-[a-zA-Z0-9_\-]{16,}"),
+    # Slack incoming-webhook URL (the path itself is the credential)
+    re.compile(r"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[a-zA-Z0-9]{16,}"),
+    # Password as a URL query parameter (JDBC/connection strings):
+    # "...?user=root&password=<value>" — shorter values count here
+    # because the parameter name is unambiguous.
+    re.compile(r"[?&;](?:password|passwd|pwd)=[^\s&;]{6,}", re.IGNORECASE),
+    # Session cookie in a Set-Cookie header. The bounded lazy span
+    # keeps many "set-cookie:" mentions on one long line linear
+    # (unbounded it rescanned to end-of-line per mention).
+    re.compile(
+        r"set-cookie\s*:[^\n]{0,1024}?(?:session|token|auth)[\w\-]*=[\w\-]{12,}",
         re.IGNORECASE,
     ),
-    re.compile(r"[a-zA-Z0-9_\-]{32,}", re.IGNORECASE),  # Generic long strings
-    re.compile(r"-----BEGIN (RSA |EC |DSA )?PRIVATE KEY-----", re.IGNORECASE),
-    re.compile(r"sk-[a-zA-Z0-9]{32,}"),  # OpenAI-style keys
-    re.compile(r"xox[baprs]-[a-zA-Z0-9\-]{10,}"),  # Slack tokens
-    re.compile(r"ghp_[a-zA-Z0-9]{36,}"),  # GitHub PAT
+    # private_key / private_key_id assignment (e.g. a GCP service
+    # account JSON fragment). The bare 40-hex value would otherwise
+    # pass as a git-SHA-shaped reference; the label makes it a
+    # credential identifier. Prose like "private key is in the
+    # vault" has no [:=] assignment and still passes.
+    re.compile(
+        r"private[\s_-]?key(?:[\s_-]?id)?\s*[\"']?\s*[:=]\s*[\"']?[\w\-]{8,}",
+        re.IGNORECASE,
+    ),
+    # Other GitLab token families beside glpat-: runner auth (glrt-),
+    # deploy token (gldt-), SCIM (glsoat-), CI job (glcbt-), agent
+    # (glagent-). The runner token found in the 2026-12-30 08:54
+    # sweep was short enough to slip under the generic long-token
+    # rule.
+    re.compile(r"\bgl(?:rt|dt|soat|cbt|agent)-[a-zA-Z0-9_\-]{16,}"),
+    # Labeled crypto recovery phrase: the label plus a run of 8+
+    # short lowercase words. Prose ("the seed phrase is in the
+    # vault") has no [:=] assignment and still passes.
+    re.compile(
+        r"(?:seed\s*phrase|mnemonic(?:\s*phrase)?|recovery\s*phrase)"
+        r"\s*[:=]\s*(?:[a-z]{3,8}\s+){7,}[a-z]{3,8}",
+        re.IGNORECASE,
+    ),
 ]
+
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
+# AWS secret access key shape: exactly 40 base64-ish chars including a
+# "/" or "+", mixed case. The lookarounds keep it from
+# matching a slice of a longer token or a URL path segment.
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])")
+
+
+def _iban_ok(candidate: str) -> bool:
+    compact = candidate.replace(" ", "")
+    if not (15 <= len(compact) <= 34):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    numeric = "".join(
+        ch if ch.isdigit() else str(ord(ch) - 55) for ch in rearranged
+    )
+    return int(numeric) % 97 == 1
+
+_GENERIC_LONG = re.compile(r"[a-zA-Z0-9_\-]{32,}")
+_UUID = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+# Lowercase hyphenated slug / filename stem, e.g.
+# "quarterly-business-review-presentation-final-v2" — words, not a token.
+_SLUG = re.compile(r"^[a-z]+(?:-[a-z]+)+(?:-[a-z]?\d{1,3})?$")
+_CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
+
+
+def _luhn_ok(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch)
+        if i % 2 == 1:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        total += d
+    return total % 10 == 0
 
 
 def contains_secret(text: str) -> bool:
     """Check if text contains potential secrets."""
-    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+    if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+        return True
+    # Payment-card numbers (Luhn-valid, so order/phone numbers pass).
+    for match in _CARD.finditer(text):
+        digits = re.sub(r"\D", "", match.group())
+        if 13 <= len(digits) <= 19 and _luhn_ok(digits):
+            return True
+    # IBANs (mod-97 valid, so lookalike references pass).
+    if any(_iban_ok(m.group()) for m in _IBAN.finditer(text)):
+        return True
+    # AWS-secret-shaped standalone tokens.
+    for match in _AWS_SECRET.finditer(text):
+        candidate = match.group()
+        if (
+            ("/" in candidate or "+" in candidate)
+            and any(ch.isupper() for ch in candidate)
+            and any(ch.islower() for ch in candidate)
+        ):
+            return True
+    # Generic long token-like strings, minus UUIDs, word slugs and
+    # 40-char hex digests (git commit SHAs are references, not
+    # credentials; longer hex such as 64-char private keys still
+    # counts).
+    for match in _GENERIC_LONG.finditer(text):
+        candidate = match.group()
+        if _UUID.match(candidate) or _SLUG.match(candidate):
+            continue
+        if len(candidate) == 40 and all(
+            ch in "0123456789abcdefABCDEF" for ch in candidate
+        ):
+            continue
+        # A hex digest explicitly labeled as a checksum (release
+        # SHA256SUMS, file md5) is a reference, not a credential;
+        # the same 64-hex unlabeled still counts (private keys).
+        if len(candidate) in (32, 64) and all(
+            ch in "0123456789abcdefABCDEF" for ch in candidate
+        ):
+            prefix = text[max(0, match.start() - 24) : match.start()].lower()
+            if re.search(
+                r"(sha-?256|sha-?1|md5|checksum|digest)[\s:=]{0,4}$", prefix
+            ):
+                continue
+        return True
+    return False
 
 
 class MemoryService:

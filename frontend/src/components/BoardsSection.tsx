@@ -26,6 +26,13 @@ interface BoardsSectionProps {
 }
 
 const canManage = (role: string) => role === 'owner' || role === 'admin' || role === 'member'
+// Task-generated board entries are synthetic "task_<id>" cards; every
+// real board_cards row is a manual card, even one that links a task
+// (task_id set). Manual cards stay movable/editable/deletable — the
+// backend fix (extra sweep 2026-12-29 late) allows it, and hiding the
+// buttons for any task_id left linked manual cards stuck in the UI
+// (sweep 2026-12-30 00:54).
+const isTaskGenerated = (card: BoardCardPublic) => card.id.startsWith('task_')
 const canApprove = (role: string) => role === 'owner' || role === 'admin'
 
 export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
@@ -69,6 +76,11 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const [addCardBody, setAddCardBody] = useState('')
   const [addCardError, setAddCardError] = useState<string | null>(null)
   const [creatingCard, setCreatingCard] = useState(false)
+  // Inline edit for manual cards (incl. ones linked to a task)
+  const [editingCardId, setEditingCardId] = useState<string | null>(null)
+  const [editCardTitle, setEditCardTitle] = useState('')
+  const [editCardBody, setEditCardBody] = useState('')
+  const [savingCard, setSavingCard] = useState(false)
 
   // Employee options for memory board filter
   useEffect(() => {
@@ -220,6 +232,29 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
       setAddCardError(friendlyError(err, t("فشل إنشاء البطاقة")))
     } finally {
       setCreatingCard(false)
+    }
+  }
+
+  const handleSaveCardEdit = async (card: BoardCardPublic) => {
+    if (savingCard || !editCardTitle.trim()) return
+    setSavingCard(true)
+    try {
+      const updated = await updateBoardCard(companyId, card.id, {
+        title: editCardTitle.trim(),
+        body: editCardBody.trim(),
+      })
+      setTaskBoard(prev => prev ? {
+        ...prev,
+        columns: prev.columns.map(col => ({
+          ...col,
+          cards: col.cards.map(c => c.id === card.id ? { ...c, ...updated } : c),
+        })),
+      } : prev)
+      setEditingCardId(null)
+    } catch (err) {
+      setTaskBoardError(friendlyError(err, t("فشل تحديث البطاقة")))
+    } finally {
+      setSavingCard(false)
     }
   }
 
@@ -397,11 +432,30 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                       boxShadow: 'var(--shadow-sm)',
                       animation: `fadeSlideIn 0.3s ease-out ${index * 0.03}s both`,
                     }}>
-                      <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
-                      {card.body && (
-                        <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
-                          {card.body}
-                        </p>
+                      {editingCardId === card.id ? (
+                        <div>
+                          <div className="form-group">
+                            <label htmlFor={`edit-card-title-${card.id}`}>{t("العنوان *")}</label>
+                            <input id={`edit-card-title-${card.id}`} type="text" value={editCardTitle} onChange={e => setEditCardTitle(e.target.value)} autoFocus />
+                          </div>
+                          <div className="form-group">
+                            <label htmlFor={`edit-card-body-${card.id}`}>{t("الوصف")}</label>
+                            <textarea id={`edit-card-body-${card.id}`} value={editCardBody} onChange={e => setEditCardBody(e.target.value)} rows={3} />
+                          </div>
+                          <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>
+                            <button className="btn btn-primary" disabled={savingCard || !editCardTitle.trim()} onClick={() => handleSaveCardEdit(card)} style={{ fontSize: '0.82rem', padding: '2px 8px' }}>{t("حفظ")}</button>
+                            <button className="btn btn-secondary" onClick={() => setEditingCardId(null)} style={{ fontSize: '0.82rem', padding: '2px 8px' }}>{t("إلغاء")}</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <h5 style={{ margin: '0 0 var(--spacing-xs)', fontSize: '0.875rem' }}>{card.title}</h5>
+                          {card.body && (
+                            <p style={{ margin: '0 0 var(--spacing-sm)', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                              {card.body}
+                            </p>
+                          )}
+                        </>
                       )}
                       {card.task_id && (
                         <span className="status-badge status-warning" style={{ fontSize: '0.82rem' }}>{t("مهمة حقيقية")}</span>
@@ -410,6 +464,8 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 'var(--spacing-xs)',
                         marginTop: 'var(--spacing-sm)',
                         paddingTop: 'var(--spacing-sm)',
                         borderTop: '1px solid var(--color-border)',
@@ -417,13 +473,17 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                         color: 'var(--color-text-secondary)',
                       }}>
                         {card.employee_id && <span>{employees.find(e => e.id === card.employee_id)?.name || t("الموظف")}</span>}
-                        <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
+                        {/* Wrap: two move buttons + Edit + Delete are
+                            wider than a narrow column card and used to
+                            spill past the card border (sweep
+                            2026-12-30 01:54). */}
+                        <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>
                           {/* Task-generated cards follow the task's status;
                               the backend rejects moving them (sweep
                               2026-12-28: move PATCH 404'd on task_<id>).
                               Only manual cards get move buttons, like
                               delete below. */}
-                          {!card.task_id && getColumnOrder().filter(c => c !== card.column).map(col => (
+                          {!isTaskGenerated(card) && getColumnOrder().filter(c => c !== card.column).map(col => (
                             <button
                               key={col}
                               className="btn btn-secondary"
@@ -433,7 +493,16 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                               → {getColumnTitle(col)}
                             </button>
                           ))}
-                          {!card.task_id && canManage(myRole) && (
+                          {!isTaskGenerated(card) && canManage(myRole) && editingCardId !== card.id && (
+                            <button
+                              className="btn btn-secondary"
+                              onClick={() => { setEditingCardId(card.id); setEditCardTitle(card.title); setEditCardBody(card.body || '') }}
+                              style={{ fontSize: '0.82rem', padding: '2px 8px' }}
+                            >
+                              {t("تعديل")}
+                            </button>
+                          )}
+                          {!isTaskGenerated(card) && canManage(myRole) && (
                             <button
                               className="btn btn-danger"
                               onClick={() => handleDeleteCard(card)}

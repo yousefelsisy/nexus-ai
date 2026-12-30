@@ -450,7 +450,10 @@ async def delete_hiring_request(
         from sqlalchemy import delete
 
         stmt = delete(HiringRequest).where(HiringRequest.id == hr_id)
-        await session.execute(stmt)
+        result = await session.execute(stmt)
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Hiring request not found")
         await session.commit()
 
     logger.info("hiring_request_deleted", hr_id=hr_id, user_id=user.id)

@@ -16,6 +16,19 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
   const [sel, setSel] = useState(0)
   const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const prevFocusRef = useRef<HTMLElement | null>(null)
+
+  // Closing the palette (Escape, backdrop, or choosing a result) must
+  // return keyboard focus to whatever had it before Ctrl+K, instead
+  // of dropping it to the page body.
+  useEffect(() => {
+    if (open) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    } else if (prevFocusRef.current?.isConnected) {
+      prevFocusRef.current.focus()
+      prevFocusRef.current = null
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return

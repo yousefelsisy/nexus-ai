@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { BoardsSection } from './BoardsSection'
-import { createBoardCard } from '../api/boards'
+import { createBoardCard, updateBoardCard } from '../api/boards'
 
 vi.mock('../api/boards', () => ({
   getTaskBoard: vi.fn().mockResolvedValue({
@@ -10,6 +10,12 @@ vi.mock('../api/boards', () => ({
         id: 'm1', company_id: 'c1', board: 'tasks', column: 'planned',
         title: 'Manual card', body: '', task_id: null, memory_id: null,
         employee_id: null, position: 0, created_by_user_id: 'u1',
+        created_at: '', updated_at: '',
+      }, {
+        // Manual card that merely LINKS a task (real id, task_id set)
+        id: 'm-linked', company_id: 'c1', board: 'tasks', column: 'planned',
+        title: 'Linked manual card', body: 'note', task_id: 't9', memory_id: null,
+        employee_id: null, position: 1, created_by_user_id: 'u1',
         created_at: '', updated_at: '',
       }] },
       {
@@ -56,9 +62,46 @@ describe('BoardsSection task board', () => {
     expect(screen.getByText('Real task')).toBeTruthy()
     // Manual card (planned) can move to running/done; the real task
     // card (done) must not offer moves to planned/running.
-    expect(screen.getByRole('button', { name: '→ running' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '→ done' })).toBeTruthy()
+    // Both planned manual cards (plain + task-linked) offer moves;
+    // the synthetic task card offers none.
+    expect(screen.getAllByRole('button', { name: '→ running' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '→ done' })).toHaveLength(2)
     expect(screen.queryByRole('button', { name: '→ planned' })).toBeNull()
+  })
+
+  // Sweep 2026-12-30 00:54: a manual card linked to a task had no
+  // Edit/Delete/move in the UI (buttons keyed on task_id), even
+  // though the backend allows editing/deleting it.
+  it('linked manual card can be edited and deleted from the UI', async () => {
+    vi.mocked(updateBoardCard).mockResolvedValue({
+      id: 'm-linked', company_id: 'c1', board: 'tasks', column: 'planned',
+      title: 'Linked card renamed', body: 'note2', task_id: 't9', memory_id: null,
+      employee_id: null, position: 1, created_by_user_id: 'u1',
+      created_at: '', updated_at: '',
+    } as never)
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    expect(await screen.findByText('Linked manual card')).toBeTruthy()
+    // Edit + Delete exist for the two manual cards, not the task card
+    expect(screen.getAllByRole('button', { name: /^(Edit|تعديل)$/ })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^(Delete|حذف)$/ })).toHaveLength(2)
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Edit|تعديل)$/ })[1])
+    const title = await screen.findByDisplayValue('Linked manual card')
+    fireEvent.change(title, { target: { value: 'Linked card renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: /^(Save|حفظ)$/ }))
+    expect(await screen.findByText('Linked card renamed')).toBeTruthy()
+    expect(updateBoardCard).toHaveBeenCalledWith('c1', 'm-linked',
+      expect.objectContaining({ title: 'Linked card renamed' }))
+  })
+
+  // Sweep 2026-12-30 01:54: a manual card's footer buttons (two
+  // moves + Edit + Delete) spilled past the card border in a narrow
+  // column because neither flex row could wrap.
+  it('card footer buttons can wrap inside the card', async () => {
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    expect(await screen.findByText('Manual card')).toBeTruthy()
+    const del = screen.getAllByRole('button', { name: /^(Delete|حذف)$/ })[0]
+    expect((del.parentElement as HTMLElement).style.flexWrap).toBe('wrap')
+    expect((del.parentElement?.parentElement as HTMLElement).style.flexWrap).toBe('wrap')
   })
 
   // Sweep 2026-12-29 09:54: the column count badge set a dark

@@ -544,6 +544,13 @@ async def delete_company(company_id: str, user: User = Depends(get_current_user)
             raise NotFoundError("Company not found")
         snapshot = _company_public(company, membership.role)
         counts, secret_refs = await _delete_company_cascade(session, company_id)
+        if counts.get("companies", 0) != 1:
+            # A concurrent delete already removed the company after
+            # our membership/existence checks; only the request that
+            # actually deletes the company row may report success
+            # (and purge its secrets).
+            await session.rollback()
+            raise NotFoundError("Company not found")
         await session.commit()
 
     # Secrets go only after the DB commit succeeds.

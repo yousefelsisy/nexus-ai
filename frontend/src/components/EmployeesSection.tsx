@@ -57,6 +57,12 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
+  // Captured during first render, before autoFocus moves focus into
+  // the modal: the element that opened it.
+  const openerRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null,
+  )
+
   // Large modal: Esc closes, page behind it does not scroll.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -66,6 +72,10 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prevOverflow
+      // Return keyboard focus to whatever opened the modal instead of
+      // dropping it to <body> on close (sweep 2026-12-30 06:54).
+      const previouslyFocused = openerRef.current
+      if (previouslyFocused?.isConnected) previouslyFocused.focus()
     }
   }, [onClose])
 

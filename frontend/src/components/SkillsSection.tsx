@@ -70,7 +70,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
     <div className="skills-section">
       <div className="section-header"><h2>{t("المهارات وMCP لكل موظف")}</h2></div>
       <p>{t("كل موظف له مهاراته الخاصة وخوادم MCP المرتبطة به وحده. الأسرار تُحفظ مشفرة ولا تظهر أبدًا.")}</p>
-      {msg && <div className="card" role="status" style={{ padding: '14px 18px', marginBottom: 16 }}>{msg}</div>}
+      {msg && <div className="card" role="status" style={{ padding: '14px 18px', marginBottom: 16, overflowWrap: 'anywhere' }}>{msg}</div>}
       {loadError && (
         <div className="error-message error-state" role="alert">
           <span>{loadError}</span>

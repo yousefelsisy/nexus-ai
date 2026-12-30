@@ -19,6 +19,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.netenv import proxy_kwargs
+from app.text_validation import redact_secret
 from app.version import APP_VERSION
 
 
@@ -286,7 +287,7 @@ class HttpMcpSession:
                 session_id = response.headers.get("mcp-session-id")
                 body = b"".join(chunks).decode("utf-8", "replace")
         except httpx.HTTPError as e:
-            raise McpConnectionError(f"HTTP error: {e}") from e
+            raise McpConnectionError(f"HTTP error: {redact_secret(str(e), self.secret)}") from e
         if session_id:
             self._session_id = session_id
         return self._parse_body(body)

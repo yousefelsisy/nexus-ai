@@ -352,7 +352,7 @@ function App() {
   // Autosaved drafts stay on the device for after re-login.
   useEffect(() => {
     const onExpired = () => {
-      logout()
+      void logout()
       setUser(null)
       setSelectedCompany(null)
       setCompanyName(null)
@@ -760,7 +760,7 @@ function App() {
   }
 
   const handleLogout = () => {
-    logout()
+    void logout()
     setUser(null)
     // Per-account selection stays stored for this account's next
     // login; the next account must not inherit it in memory.
@@ -906,7 +906,7 @@ function App() {
           {!sidebarCollapsed && (
             <>
               <span className="company-switcher-text">
-                <strong>{companyName || t("الشركات")}</strong>
+                <strong dir="auto">{companyName || t("الشركات")}</strong>
                 <small><span className={`health-dot ${healthStatus}`} aria-hidden="true" />{t("مساحة عمل محلية")}</small>
               </span>
             </>

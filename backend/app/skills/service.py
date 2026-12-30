@@ -174,7 +174,19 @@ def extract_zip_skill(data: bytes):
     # matching backup import ("Backup contains duplicate entries").
     if len(set(names)) != len(names):
         raise ValueError("Skill ZIP contains duplicate entries")
-    md = [n for n in names if n.lower().endswith("skill.md")]
+    # The skill file is an entry whose basename is exactly SKILL.md.
+    # A suffix match also caught "__MACOSX/._SKILL.md" (the AppleDouble
+    # sidecar macOS adds to every zip) and names like "notskill.md";
+    # when the sidecar came first it was imported instead of the real
+    # skill, yielding a blank skill named "skill". Prefer the
+    # shallowest candidate so a root SKILL.md wins over nested copies.
+    md = [
+        n
+        for n in names
+        if n.rsplit("/", 1)[-1].lower() == "skill.md"
+        and "__MACOSX" not in n.split("/")
+    ]
+    md.sort(key=lambda n: (n.count("/"), n))
     if not md:
         raise ValueError("No SKILL.md in zip")
     if z.getinfo(md[0]).file_size > 1_000_000:
@@ -183,7 +195,7 @@ def extract_zip_skill(data: bytes):
     extra = []
     extra_total = 0
     for n in names:
-        if n != md[0] and n.lower().endswith((".py", ".sh", ".js", ".md", ".txt")) and z.getinfo(n).file_size < 200000:
+        if n != md[0] and "__MACOSX" not in n.split("/") and n.lower().endswith((".py", ".sh", ".js", ".md", ".txt")) and z.getinfo(n).file_size < 200000:
             extra_total += z.getinfo(n).file_size
             if extra_total > 2_000_000:
                 break

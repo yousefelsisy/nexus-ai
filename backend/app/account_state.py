@@ -235,7 +235,11 @@ async def update_onboarding(
         if fresh is None:  # account deleted mid-session; report done
             return OnboardingPublic(status=ONBOARDING_COMPLETED, should_show=False, path=PATH_DONE)
         companies = await accessible_companies(session, str(user.id))
-        await _maybe_auto_complete(session, fresh, bool(companies))
+        # An explicit progress update past the company step means the
+        # wizard itself created the company and is still running;
+        # auto-completing before applying it would kill resume.
+        if step is None or int(step) <= _COMPANY_STEP:
+            await _maybe_auto_complete(session, fresh, bool(companies))
 
         current = getattr(fresh, "onboarding_status", None)
         legacy = current not in ONBOARDING_STATUSES
