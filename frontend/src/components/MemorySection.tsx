@@ -96,7 +96,13 @@ export function MemorySection({ companyId }: { companyId: string }) {
   }
 
   const handleSubmit = async () => {
-    if (!title.trim() || !content.trim()) { setError({ msg: t("املأ جميع الحقول المطلوبة"), retry: false }); return }
+    if (!title.trim() || !content.trim()) {
+      setError({ msg: t("املأ جميع الحقول المطلوبة"), retry: false })
+      // Land on the first empty field, not the Add button, so the
+      // user can fix it without hunting (sweep 2026-12-31 07:54).
+      document.getElementById(!title.trim() ? 'memory-title' : 'memory-content')?.focus()
+      return
+    }
     setError(null)
     try {
       if (editing) {
@@ -191,6 +197,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
         <h3>{editing ? t("تعديل ذاكرة") : t("ذاكرة جديدة")}</h3>
         <div className="memory-form-grid">
           <input
+            id="memory-title"
             type="text"
             aria-label={t("العنوان")}
             placeholder={t("العنوان")}
@@ -198,6 +205,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
             onChange={(e) => setTitle(e.target.value)}
           />
           <textarea
+            id="memory-content"
             aria-label={t("المحتوى")}
             placeholder={t("المحتوى")}
             rows={3}

@@ -102,6 +102,28 @@ describe('CommandPalette focus', () => {
     }
   })
 
+  // Sweep 2026-12-31 04:54: opened by Ctrl+K while focus was on
+  // <body>, Escape dropped focus back to the body. It must land on
+  // the search trigger instead.
+  it('Escape lands on the search trigger when opened from body focus', async () => {
+    const onClose = vi.fn()
+    const tree = (open: boolean) => (
+      <>
+        <button type="button" className="search-trigger">Global search</button>
+        <CommandPalette open={open} onClose={onClose} companyId={null}
+          onNavigate={vi.fn()} onSelectCompany={vi.fn()} />
+      </>
+    )
+    const { rerender } = render(tree(false))
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(document.activeElement).toBe(document.body)
+    rerender(tree(true))
+    const input = await screen.findByRole('textbox')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    rerender(tree(false))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Global search' }))
+  })
+
   it('closes on Escape even after Tab moved focus to a result', async () => {
     const onClose = vi.fn()
     render(

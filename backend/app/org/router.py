@@ -16,7 +16,7 @@ from app.errors import (
 from app.models.company import Company
 from app.models.department import Department
 from app.models.employee import Employee
-from app.text_validation import clean_display_name
+from app.text_validation import OptionalMultilineText, clean_display_name
 
 logger = structlog.get_logger()
 
@@ -33,7 +33,7 @@ class DepartmentCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
-    description: str | None = Field(default=None, max_length=5000)
+    description: OptionalMultilineText = Field(default=None, max_length=5000)
     color: str | None = Field(default=None, max_length=7)
     head_employee_id: str | None = None
 
@@ -65,7 +65,7 @@ class DepartmentUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, max_length=255)
-    description: str | None = Field(default=None, max_length=5000)
+    description: OptionalMultilineText = Field(default=None, max_length=5000)
     color: str | None = Field(default=None, max_length=7)
     head_employee_id: str | None = None
 

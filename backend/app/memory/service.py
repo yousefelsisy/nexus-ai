@@ -425,6 +425,15 @@ SECRET_PATTERNS = [
         r"[^\s\"'\u00ab\u00bb]{4,}",
         re.IGNORECASE,
     ),
+    # sshpass with an inline password and htpasswd/crypt password
+    # hashes (real-use sweep 2026-12-31 05:54 backend): both were
+    # stored verbatim. "sshpass is a tool" (no -p value) and prose
+    # about htpasswd files still pass.
+    re.compile(r"\bsshpass\s+-p\s*[^\s]{4,}"),
+    re.compile(
+        r"\$(?:apr1|1|5|6|7|y)\$(?:rounds=\d+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{10,}"
+        r"|\{SHA\}[A-Za-z0-9+/=]{20,}"
+    ),
 ]
 
 # Arabic diacritics (tashkeel) and tatweel: «كلمة السرّ» / «كلمةـ

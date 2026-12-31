@@ -5,6 +5,246 @@ desktop/backend/frontend versions are kept in lockstep.
 
 ## [Unreleased]
 
+## [0.11.8] - 2026-12-31
+
+### Fixed
+- Manual board cards could only move between columns via footer
+  buttons; dragging a card with the mouse did nothing. Manual
+  cards are now draggable onto another column (with a drop
+  highlight), while task-generated cards stay put. Getting
+  Started validation (company/provider/CEO/LAN port) showed its
+  error without focusing the offending field; renaming a company
+  to whitespace silently did nothing; employee duplicate-name
+  and missing-model errors left focus on Save; and clearing a
+  board card's edit title silently disabled Save. All now focus
+  or explain the field (real-use sweep 2026-12-31 08:36,
+  frontend cycle 3).
+- Validation errors in the department, provider (create and
+  edit), board add-card/hiring, and task create/plan-preview
+  forms left keyboard focus on the submit button instead of the
+  first empty or invalid field (duplicate-name and bad-URL
+  errors included); they now focus the offending field like the
+  company/employee forms already did. With no employees in the
+  company, Skills assign/link buttons sat silently disabled
+  beside an empty employee picker; a hint now says to add an
+  employee first (real-use sweep 2026-12-31 08:36, frontend
+  cycle 2).
+- NAT64 URLs embedding a private address
+  (https://[64:ff9b::127.0.0.1]/v1, dotted spelling) were
+  accepted for plain users as provider, MCP-server and push
+  endpoints because the address reads as "global"; every NAT64
+  (well-known and local-use) and transition form embedding a
+  loopback/LAN/metadata IPv4 now counts as local in all outbound
+  URL checks, including web.fetch. MCP servers answering with a
+  deeply nested, empty or result-less reply (or stdio
+  notifications with no initialize answer) read as a silent
+  success: discovery returned no tools and no error, wiped the
+  previously discovered tools and marked the server healthy;
+  those replies are now clear errors and a failed discovery
+  keeps the previous tools. Sandboxed code could connect to
+  ::ffff:127.0.0.1 and :: past the private-address guard;
+  IPv4-mapped, unspecified and every loopback/private spelling
+  are blocked (real-use sweep 2026-12-31 08:44, backend cycle).
+- A whitespace-only project name silently disabled "Add project"
+  with nothing saying why; a hint now explains the field cannot be
+  blank. The expected-tokens and office resize width/depth number
+  fields snapped a cleared value to 0, so typing produced "05"
+  (and an empty office resize blur shrank the item to one cell);
+  they can be cleared while typing and an empty blur keeps the
+  size. A whitespace schedule title/prompt round-tripped to a
+  generic server error with focus on the page heading; it is
+  rejected locally and focuses the first blank field (the
+  marketplace skill-URL form likewise). Grant/MCP validation
+  errors left focus on the submit button instead of the first
+  empty field, and a whitespace MCP name/command/URL passed the
+  empty check; both dialogs now focus the offending field
+  (real-use sweep 2026-12-31 08:36, frontend cycle 1).
+- A short Arabic company name in the LTR sidebar hugged the far
+  edge, leaving a gap after the avatar (dir="auto" made the name's
+  start the right side); it now aligns to the UI's inline start
+  while long names still truncate at their logical end. Avatar
+  initials were a single raw character: an emoji-first employee
+  rendered a broken half-glyph, "(Paren) Person" showed "(", and a
+  lone Arabic initial read like a Latin "i"; initials now take the
+  first letter/number of the first two words (Arabic initials
+  separated so they do not ligature) across presence, chat,
+  employees, dashboard, and the sidebar. The invite, tool-grant,
+  MCP-server, and new-chat dialogs opened without moving focus,
+  invite/new-chat ignored Escape, and closing dropped focus to the
+  page body; they now take focus on open, close on Escape, and
+  return focus to their trigger (MCP form labels are associated
+  with their inputs too). Creating a memory or meeting with an
+  empty/whitespace title showed a generic error and left focus on
+  the Add button or page heading; it now focuses the first empty
+  field (simulations likewise). The invite expiry/max-uses number
+  fields snapped a cleared value to 0, so typing produced "05";
+  they can be cleared while typing and out-of-range values focus
+  the offending field (real-use sweep 2026-12-31 07:54, frontend
+  cycle).
+- A restricted filesystem grant on /proc/self (or any full grant)
+  could read /proc/<pid>/environ, leaking the server process
+  environment, and /sys and /dev (raw disks) were equally open;
+  all three are now always blocked for filesystem tools, grant
+  creation, and sandboxed code. MCP PATCH could switch a server
+  http->stdio without a command (or blank a stdio command),
+  storing a server that only failed at discover time; the merged
+  state is validated like create. Visual memory accepted
+  truncated images on magic bytes alone (8-byte PNG header,
+  3-byte JPEG), storing broken images; each format's structure
+  and terminator are now required. Intervening in a meeting then
+  running it overwrote the transcript and lost the owner's
+  turns; user turns now carry over. Provider status
+  inactive/disabled was accepted but never checked, so tasks,
+  chat, and meetings kept spending through a "disabled"
+  provider; execution now refuses it (real-use sweep
+  2026-12-31 07:54, backend cycle).
+- Future IP-literal hosts (https://[v7.a]/v1) were accepted and
+  stored as public provider/MCP URLs (push endpoints too); no HTTP
+  stack can connect to them and provider probe answered 503
+  "Invalid IPv6 address" — bracketed hosts must now be real IP
+  literals. Office layout item ids accepted empty/NUL/bidi-override
+  values while the names/labels beside them were guarded. Board
+  cards accepted a link that does not match their board (a
+  memory-board card carrying task_id, a tasks-board card carrying
+  memory_id), storing a link no board renders (real-use sweep
+  2026-12-31 06:54, backend cycle).
+- An expanded presence strip on a phone stretched one chip to
+  1225px for a very long unbroken employee name (the chip's
+  max-width was relative to an unconstrained list item), clipping
+  the name with no ellipsis; the item is capped too. The dashboard
+  "Export report" button with a download arrow only opened the
+  last-day report modal and never downloaded anything; it now says
+  "View report". Archiving a company was one click with no confirm
+  and its toast had no Undo, unlike every other reversible action;
+  the toast now offers Undo, which restores and reselects the
+  company. Visual-memory Save sat silently disabled until an image
+  was picked; a hint now says to choose an image first. A denied
+  browser-notification permission read "Rejected" and the Enable
+  button stayed clickable even though browsers never re-prompt
+  after a denial; it now reads "Blocked", explains where to
+  unblock, and disables Enable (real-use sweep 2026-12-31 06:54,
+  frontend cycle).
+- A wrong-password login dropped keyboard focus to the page body
+  (the inputs disable while loading) and the error was not
+  announced; focus now returns to the password field, selected,
+  and the error is a live alert (register server errors refocus
+  the email field the same way). "Explore models" on a provider
+  disabled its own button while probing and never gave focus
+  back; it now refocuses after the probe. The Budgets usage
+  tables were squeezed into 61-76px columns on phones (rows up
+  to 180px tall, one word per line); they keep natural column
+  widths and scroll sideways inside their wrap instead. Small
+  touch targets on phones (presence toggle 30px, office canvas
+  tools 33px, presence pills 28-38px, small buttons 32-36px)
+  grow to at least 40px on coarse pointers. Creating a skill
+  with an empty name/instructions showed the banner but left
+  focus on the Create button; it now focuses the first empty
+  field (real-use sweep 2026-12-31 05:54, frontend cycle).
+- Percent-encoded hosts were still accepted and stored on
+  provider create/PATCH and push-subscribe endpoints
+  (`%31%32%37.0.0.1` is 127.0.0.1) while plain loopback is
+  refused for non-admins; they now refuse `%` in the host like
+  MCP URLs already did. Register `remember_me` silently coerced
+  `"yes"`/`1`/`0`, choosing a session lifetime instead of
+  refusing like every other JSON toggle; it is now strict.
+  Memory secret detection stored sshpass inline passwords and
+  htpasswd/crypt password hashes verbatim; both shapes are now
+  refused (prose about the tools still passes). Decision
+  note/reason fields (approval reason/reviewer note,
+  proposal-decide note, admin-board note) stored NUL and
+  bidi-override characters; they now reject them. Executing an
+  approved agent-action proposal bypassed the multiline text
+  guard, storing a NUL department description, task prompt and
+  hire role verbatim; execution now validates like the direct
+  APIs (real-use sweep 2026-12-31 05:54, backend cycle).
+- A memory card whose title is one long unbroken string
+  (auto-captured task titles) stretched the card past the viewport:
+  page-level horizontal scroll on tablets, clipped title and body
+  on phones and in Arabic RTL; titles now wrap inside the card.
+  The Budgets by-employee table was ~1339px wide inside its scroll
+  wrap on a 390px phone, so only the first column showed; it now
+  fits with wrapping cells. A long project name pushed the status
+  badge half outside its card edge on phone/tablet; the card head
+  wraps and the badge stays whole. Closing Ctrl+K with Escape
+  after opening it while focus sat on the page body dropped focus
+  back to the body; it now lands on the search trigger. When the
+  backend died mid-use, a lazy section's failed CSS preload showed
+  the raw internal asset URL ("Unable to preload CSS for …"); it
+  now shows the friendly retry line and reloads on Retry
+  (real-use sweep 2026-12-31 04:54, frontend cycle).
+- Chat messages and meeting interventions accepted and stored NUL,
+  ESC and bidi-override characters verbatim while other text
+  fields reject them; multiline text now rejects control/bidi
+  characters (Arabic, emoji, tabs and newlines still pass).
+  Intervening in a meeting after its action items were approved
+  appended turns and spent provider calls after the final state;
+  it now conflicts (draft/completed intervene still works).
+  Onboarding silently coerced `used_before: "yes"` and
+  `step: "2"` instead of refusing them; both are now strict.
+  Office room/zone names and desk labels accepted blank and
+  control/bidi names; they now follow the same name rules as
+  everywhere else. A detected room's head employee was not
+  validated, so a nonexistent or other-company employee could be
+  stored as head; it is now checked like desk assignments
+  (real-use sweep 2026-12-31 03:54, backend cycle).
+- A task drawer with a long unbroken title clipped the title and
+  blanked the drawer body; titles and details now wrap. Escape
+  did not close the board add-card modal (every other modal
+  closes) and Cancel dropped focus to the body; Escape closes
+  and focus returns to the column's + Card button. The Overview
+  Recent runs table stretched to ~3000px on one long task title,
+  pushing employee/duration/status off-screen; it now fits with
+  wrapping titles. Office 2D width/depth steppers had no
+  accessible names and the depth row was labeled "Height"; they
+  are now named Decrease/Increase width/depth and labeled Depth.
+  An invalid provider URL claimed the name/URL were missing even
+  when both were filled; it now says the URL is not valid
+  (real-use sweep 2026-12-31 03:54, frontend cycle).
+- The chat control/bidi guard had not reached the other multiline
+  fields: task prompts, company/project/department descriptions,
+  employee system prompts, meeting agendas, simulation scenarios
+  and options, memory, skill instructions/descriptions (including
+  markdown import), board card text, hiring justifications,
+  schedule task templates, plan-preview goals and visual-memory
+  captions all stored NUL/ESC/bidi-override characters verbatim;
+  they now reject them (Arabic, emoji, tabs, newlines still pass).
+  Toggle fields silently coerced `enabled`/`pinned`/`archived`/
+  `requires_approval`/`include_system_prompt`/LAN `https` values
+  like `"yes"`/`"no"`/`1`/`0`; they are now strict booleans like
+  `can_hire` already was. Office layout coordinates accepted
+  `x: true` (stored as 1) and `x: "3"` (stored as 3); coordinates,
+  sizes and the layout version are now strict integers (unknown
+  layout keys stay lenient and are stripped before storing, so a
+  newer client's extra keys cannot break saving). A
+  percent-encoded outbound host (`%31%32%37.0.0.1`, `127.0.0.1%09`)
+  was accepted for MCP/provider URLs while plain loopback is
+  refused for non-admins; percent-encoded hosts are now refused.
+  Integer request fields (board position, task priority/retries,
+  invite expiry/uses, LAN port, plan token counts) silently
+  coerced numeric strings; they are now strict integers
+  (real-use sweep 2026-12-31 04:54, backend cycle).
+- Skill size limits depended on the door: manual create/patch
+  capped instructions at 200,000 characters, but markdown, GitHub,
+  ZIP and marketplace imports stored up to ~1M (and descriptions
+  past the manual 2,000 cap); one stored cap now applies to every
+  path, with a clear error naming the limit. Visual memories could
+  never be deleted (DELETE returned 404), so a mistaken upload
+  stayed until the company was deleted; the creator or a company
+  admin/owner can now delete one (row and file), viewers and
+  strangers cannot, and archived companies stay frozen.
+  `provider_model_id` stored zero-width/NBSP invisibles inside the
+  id and sent them to the provider, which failed opaquely; they
+  are rejected at the boundary. Display names stored BOM and soft
+  hyphen, making invisible twins of existing entries; both are
+  rejected while Arabic, emoji-ZWJ and Persian-ZWNJ names still
+  pass. A provider in "error" state still executed tasks, chat and
+  meetings, and probing never recorded the result (status stayed
+  "untested" forever unless edited by hand); the probe now records
+  active/error (a manually disabled provider stays off), "error"
+  blocks execution with a message naming the recovery, and
+  "untested" still runs so a new provider can prove itself on
+  first use (real-use sweep 2026-12-31 08:36, backend cycle).
+
 ## [0.11.7] - 2026-12-31
 
 ### Fixed

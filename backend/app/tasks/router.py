@@ -12,11 +12,10 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
-from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,8 +46,9 @@ from app.models.employee import Employee
 from app.models.provider_connection import ProviderConnection
 from app.models.task import Task, TaskStatus
 from app.models.tool_grant import ToolGrant
-from app.number_validation import MoneyOrNone, reject_bool
+from app.number_validation import MoneyOrNone
 from app.secret_store import retrieve_secret
+from app.text_validation import MultilineText, OptionalMultilineText
 from app.tools.execution import execute_tool
 from app.tools.mcp_client import discover_tools as mcp_discover_tools
 from app.tools.mcp_client import sanitize_discovered_tools
@@ -138,12 +138,12 @@ class TaskCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str = Field(min_length=1, max_length=255)
-    prompt: str = Field(min_length=1, max_length=100_000)
+    prompt: MultilineText = Field(min_length=1, max_length=100_000)
     employee_id: str
-    priority: Annotated[int, BeforeValidator(reject_bool)] = Field(default=0, ge=-100, le=100)
-    requires_approval: bool = False
+    priority: StrictInt = Field(default=0, ge=-100, le=100)
+    requires_approval: StrictBool = False
     estimated_cost_usd: MoneyOrNone
-    max_retries: Annotated[int, BeforeValidator(reject_bool)] = Field(default=2, ge=0, le=5)
+    max_retries: StrictInt = Field(default=2, ge=0, le=5)
 
     @field_validator("title")
     @classmethod
@@ -167,7 +167,7 @@ class TaskUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
-    prompt: str | None = Field(default=None, min_length=1, max_length=100_000)
+    prompt: OptionalMultilineText = Field(default=None, min_length=1, max_length=100_000)
     status: str | None = Field(default=None, max_length=32)
 
     @field_validator("title")
@@ -206,7 +206,7 @@ class TaskPublic(BaseModel):
     requires_approval: bool = False
     priority: int = 0
     retry_count: int = 0
-    max_retries: Annotated[int, BeforeValidator(reject_bool)] = Field(default=2, ge=0, le=5)
+    max_retries: int = Field(default=2, ge=0, le=5)
     dead_letter: bool = False
     approval_request_id: str | None = None
     injected_memory_ids: str | None = None
@@ -623,6 +623,23 @@ async def run_task(
         provider = (await session.execute(prov_stmt)).scalar_one_or_none()
         if not provider:
             return await _fail_task_at_gate(session, task, company_id, user.id, "Provider connection not found")
+        # A disabled/inactive provider must not spend: the status
+        # was accepted by PATCH but never checked anywhere, so
+        # disabling a provider changed nothing (real-use sweep
+        # 2026-12-31 07:54 backend). "error" blocks too (sweep
+        # 2026-12-31 08:36): it means the last probe failed, so
+        # executing would only burn retries against a known-broken
+        # endpoint and fail opaquely; the gate message names the
+        # recovery (re-test/fix settings). "untested" still runs —
+        # first use is how a new provider proves itself. The probe
+        # endpoint now maintains active/error so the flag is truthful
+        # instead of a stale manual label.
+        if provider.status in ("inactive", "disabled", "error"):
+            return await _fail_task_at_gate(
+                session, task, company_id, user.id,
+                "Provider connection is disabled" if provider.status != "error"
+                else "Provider connection is in error state; test it (Explore models) or fix its settings, then retry",
+            )
 
         # Call-time SSRF re-check (legacy row / DNS changed since create).
         from app.netenv import provider_call_blocked_reason

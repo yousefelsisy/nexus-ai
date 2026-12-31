@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import select
 
 from app import db
@@ -30,10 +30,10 @@ class StartRequest(BaseModel):
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    port: int | None = Field(default=None, ge=MIN_PORT, le=MAX_PORT)
+    port: StrictInt | None = Field(default=None, ge=MIN_PORT, le=MAX_PORT)
     # None keeps the saved choice; True serves TLS with the stored
     # self-signed certificate, False plain HTTP.
-    https: bool | None = None
+    https: StrictBool | None = None
 
 
 @router.get("/status")

@@ -88,6 +88,22 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
   const [addCardBody, setAddCardBody] = useState('')
   const [addCardError, setAddCardError] = useState<string | null>(null)
   const [creatingCard, setCreatingCard] = useState(false)
+  const [dragCardId, setDragCardId] = useState<string | null>(null)
+  const [dropColumn, setDropColumn] = useState<string | null>(null)
+  // Sweep 2026-12-31 03:54: Escape did not close the add-card modal
+  // (every other modal closes), and Cancel/backdrop dropped focus
+  // to <body>. Close like the others and hand focus back to the
+  // column's + Card button.
+  const closeAddCard = useCallback(() => {
+    setShowAddCard(false)
+    focusAfterRender(`[data-add-card-column="${addCardColumn}"]`)
+  }, [addCardColumn])
+  useEffect(() => {
+    if (!showAddCard) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeAddCard() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showAddCard, closeAddCard])
   // Inline edit for manual cards (incl. ones linked to a task)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editCardTitle, setEditCardTitle] = useState('')
@@ -214,7 +230,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
     // request lands, so a second click used to create a twin card
     // (sweep 2026-12-28 20:54, reproduced live).
     if (creatingCard) return
-    if (!addCardTitle.trim()) { setAddCardError(t("أدخل عنوان البطاقة")); return }
+    if (!addCardTitle.trim()) { setAddCardError(t("أدخل عنوان البطاقة")); document.getElementById('add-card-title-input')?.focus(); return }
     setCreatingCard(true)
     try {
       setAddCardError(null)
@@ -312,7 +328,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
   // HR Board Actions
   const handleCreateHiringRequest = async () => {
-    if (!hiringTitle.trim() || !hiringRole.trim()) { setHiringError(t("أدخل عنوان طلب التوظيف والدور")); return }
+    if (!hiringTitle.trim() || !hiringRole.trim()) { setHiringError(t("أدخل عنوان طلب التوظيف والدور")); document.getElementById(!hiringTitle.trim() ? 'hiring-title' : 'hiring-role')?.focus(); return }
     try {
       setHiringError(null)
       const hr = await createHiringRequest(companyId, {
@@ -384,7 +400,19 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           const column = taskBoard.columns.find(c => c.column === columnKey)
           if (!column) return null
           return (
-            <div key={columnKey} className="board-column" style={{
+            <div key={columnKey} className="board-column" data-board-column={columnKey}
+              onDragOver={e => { if (dragCardId) { e.preventDefault(); setDropColumn(columnKey) } }}
+              onDragLeave={() => setDropColumn(prev => prev === columnKey ? null : prev)}
+              onDrop={e => {
+                e.preventDefault()
+                const cardId = e.dataTransfer.getData('text/plain') || dragCardId
+                setDragCardId(null); setDropColumn(null)
+                const card = taskBoard.columns.flatMap(c => c.cards).find(c => c.id === cardId)
+                if (card && !isTaskGenerated(card) && card.column !== columnKey) void handleMoveCard(card, columnKey)
+              }}
+              style={{
+              outline: dropColumn === columnKey ? '2px dashed var(--color-primary)' : undefined,
+              outlineOffset: -2,
               flex: '1 0 min(300px, 82vw)',
               minWidth: 'min(280px, 82vw)',
               backgroundColor: 'var(--color-bg-secondary)',
@@ -445,7 +473,13 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                   </div>
                 ) : (
                   column.cards.map((card, index) => (
-                    <div key={card.id} className="board-card" data-card-id={card.id} tabIndex={-1} style={{
+                    <div key={card.id} className="board-card" data-card-id={card.id} tabIndex={-1}
+                      draggable={!isTaskGenerated(card) && editingCardId !== card.id}
+                      onDragStart={e => { setDragCardId(card.id); e.dataTransfer.setData('text/plain', card.id); e.dataTransfer.effectAllowed = 'move' }}
+                      onDragEnd={() => { setDragCardId(null); setDropColumn(null) }}
+                      style={{
+                      cursor: isTaskGenerated(card) ? undefined : 'grab',
+                      opacity: dragCardId === card.id ? 0.55 : undefined,
                       backgroundColor: 'var(--color-bg-primary)',
                       border: '1px solid var(--color-border)',
                       borderRadius: 'var(--border-radius)',
@@ -457,7 +491,13 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
                         <div>
                           <div className="form-group">
                             <label htmlFor={`edit-card-title-${card.id}`}>{t("العنوان *")}</label>
-                            <input id={`edit-card-title-${card.id}`} type="text" value={editCardTitle} onChange={e => setEditCardTitle(e.target.value)} autoFocus />
+                            <input id={`edit-card-title-${card.id}`} type="text" value={editCardTitle} onChange={e => setEditCardTitle(e.target.value)} autoFocus
+                              aria-describedby={!editCardTitle.trim() ? `edit-card-title-hint-${card.id}` : undefined} />
+                            {!editCardTitle.trim() && (
+                              <p id={`edit-card-title-hint-${card.id}`} className="muted" role="status" style={{ margin: '6px 0 0' }}>
+                                {t("لا يمكن ترك هذا الحقل فارغًا.")}
+                              </p>
+                            )}
                           </div>
                           <div className="form-group">
                             <label htmlFor={`edit-card-body-${card.id}`}>{t("الوصف")}</label>
@@ -887,7 +927,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
 
       {/* Add Card Modal */}
       {showAddCard && (
-        <div className="modal-overlay" onClick={() => setShowAddCard(false)} role="dialog" aria-modal="true" aria-labelledby="add-card-title">
+        <div className="modal-overlay" onClick={closeAddCard} role="dialog" aria-modal="true" aria-labelledby="add-card-title">
           <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
             <h3 id="add-card-title">{t("إضافة بطاقة يدوية")}</h3>
             {addCardError && <div className="error-message small">{addCardError}</div>}
@@ -908,7 +948,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
               <textarea id="add-card-body" value={addCardBody} onChange={e => setAddCardBody(e.target.value)} rows={3} placeholder={t("تفاصيل البطاقة")} />
             </div>
             <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setShowAddCard(false)}>{t("إلغاء")}</button>
+              <button className="btn btn-secondary" onClick={closeAddCard}>{t("إلغاء")}</button>
               <button className="btn btn-primary" onClick={handleCreateCard} disabled={creatingCard}>{t("إضافة")}</button>
             </div>
           </div>

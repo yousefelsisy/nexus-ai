@@ -54,17 +54,18 @@ export function ProvidersSection() {
 
   const handleCreateProvider = async () => {
     if (submitting) return
-    if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    if (!newProviderName.trim() || !newProviderBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); document.getElementById(!newProviderName.trim() ? 'provider-name' : 'provider-url')?.focus(); return }
     // Two providers with the same name are indistinguishable in the
     // employee provider dropdown — block instead of silently creating a twin.
     if (providers.some(p => p.name.trim().toLowerCase() === newProviderName.trim().toLowerCase())) {
       setError({ msg: t("يوجد مزود بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      document.getElementById('provider-name')?.focus()
       return
     }
     try {
       const u = new URL(newProviderBaseUrl.trim())
       if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
-    } catch { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    } catch { setError({ msg: t("رابط المزود غير صالح. أدخل رابطًا يبدأ بـ http:// أو https://"), retry: false }); document.getElementById('provider-url')?.focus(); return }
     setSubmitting(true)
 
     try {
@@ -82,7 +83,7 @@ export function ProvidersSection() {
   }
 
   const handleUpdateProvider = async (id: string) => {
-    if (!editName.trim() || !editBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    if (!editName.trim() || !editBaseUrl.trim()) { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); document.getElementById(!editName.trim() ? `provider-edit-name-${id}` : `provider-edit-url-${id}`)?.focus(); return }
     if (providers.some(p => p.id !== id && p.name.trim().toLowerCase() === editName.trim().toLowerCase())) {
       setError({ msg: t("يوجد مزود بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
       return
@@ -90,7 +91,7 @@ export function ProvidersSection() {
     try {
       const u = new URL(editBaseUrl.trim())
       if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol')
-    } catch { setError({ msg: t("أدخل اسم المزود ورابطه"), retry: false }); return }
+    } catch { setError({ msg: t("رابط المزود غير صالح. أدخل رابطًا يبدأ بـ http:// أو https://"), retry: false }); return }
     try {
       // Blank secret field = keep the stored secret (never send '').
       const updated = await updateProvider(id, {
@@ -145,6 +146,12 @@ export function ProvidersSection() {
       setError({ msg: friendlyError(err, t("فشل استكشاف المزود")), retry: true })
     } finally {
       setProbingId(null)
+      // Sweep 2026-12-31 05:54: the probe button is disabled while
+      // probing, so clicking it dropped focus to <body> and it never
+      // came back. Refocus it once re-enabled.
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-provider-probe="${id}"]`)?.focus()
+      })
     }
   }
 
@@ -281,6 +288,7 @@ export function ProvidersSection() {
                 </button>
                 <button
                   className="btn btn-secondary"
+                  data-provider-probe={provider.id}
                   onClick={() => handleProbeProvider(provider.id)}
                   disabled={probingId === provider.id}
                 >

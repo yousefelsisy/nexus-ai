@@ -14,6 +14,8 @@ import { listEmployees, EmployeePublic } from '../api/employees'
 import { executeAgentAction } from '../api/actions'
 import { t, formatTime } from '../i18n'
 import { draftKey, saveDraft, useDraftState } from '../shared/drafts'
+import { avatarInitials } from '../shared/initials'
+import { useModalFocus } from '../shared/modalFocus'
 
 interface ChatSectionProps {
   companyId: string
@@ -43,6 +45,15 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
   )
   const [employees, setEmployees] = useState<EmployeePublic[]>([])
   const [showNewChat, setShowNewChat] = useState(false)
+  const newChatOverlayRef = useModalFocus(showNewChat)
+
+  // Escape closes the new-chat dialog like the other sections' modals.
+  useEffect(() => {
+    if (!showNewChat) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowNewChat(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showNewChat])
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null)
 
   const activeThreadRef = useRef<ChatThreadPublic | null>(null)
@@ -421,7 +432,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
                     return (
                     <div key={msg.id} className={`chat-bubble ${msg.role}`}>
                       <span className="bubble-sender">
-                        <span className="bubble-avatar" aria-hidden="true">{senderName.slice(0, 1)}</span>
+                        <span className="bubble-avatar" aria-hidden="true">{avatarInitials(senderName)}</span>
                         {senderName}
                       </span>
                       <p className="bubble-content">{msg.content}</p>
@@ -515,7 +526,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
 
       {/* New Chat Modal */}
       {showNewChat && (
-        <div className="modal-overlay" onClick={() => setShowNewChat(false)} role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
+        <div ref={newChatOverlayRef} className="modal-overlay" onClick={() => setShowNewChat(false)} role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
           <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px' }}>
             <h3 id="new-chat-title">{t("محادثة جديدة")}</h3>
             <p style={{ color: 'var(--color-text-secondary)', marginBottom: 'var(--spacing-md)' }}>{t("اختر موظفًا لبدء محادثة خاصة:")}</p>

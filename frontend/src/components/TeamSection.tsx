@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import { copyText } from '../shared/clipboard'
+import { useModalFocus } from '../shared/modalFocus'
 import {
   listMembers,
   createInvite,
@@ -58,8 +59,11 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   // Invite form state
   const [showInviteForm, setShowInviteForm] = useState(false)
   const [inviteRole, setInviteRole] = useState('member')
-  const [inviteExpiryHours, setInviteExpiryHours] = useState(72)
-  const [inviteMaxUses, setInviteMaxUses] = useState(1)
+  // Kept as text so the field can be cleared while typing; a numeric
+  // state snapped a cleared field to 0 and typing then made "05"
+  // (real-use sweep 2026-12-31 07:54). Validated on create.
+  const [inviteExpiryHours, setInviteExpiryHours] = useState('72')
+  const [inviteMaxUses, setInviteMaxUses] = useState('1')
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [newInviteCode, setNewInviteCode] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -106,13 +110,35 @@ export function TeamSection({ companyId }: TeamSectionProps) {
     loadData()
   }, [companyId])
 
+  const inviteOverlayRef = useModalFocus(showInviteForm)
+
+  // Escape closes the invite dialog like the other sections' modals.
+  useEffect(() => {
+    if (!showInviteForm) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowInviteForm(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showInviteForm])
+
   const handleCreateInvite = async () => {
+    const expiryHours = Number(inviteExpiryHours)
+    const maxUses = Number(inviteMaxUses)
+    if (!Number.isInteger(expiryHours) || expiryHours < 1 || expiryHours > 8760) {
+      setInviteError(t("القيمة يجب أن تكون بين {min} و{max}.", { min: 1, max: 8760 }))
+      document.getElementById('invite-expiry')?.focus()
+      return
+    }
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) {
+      setInviteError(t("القيمة يجب أن تكون بين {min} و{max}.", { min: 1, max: 100 }))
+      document.getElementById('invite-max-uses')?.focus()
+      return
+    }
     try {
       setInviteError(null)
       const data: InviteCreate = {
         role: inviteRole,
-        expiry_hours: inviteExpiryHours,
-        max_uses: inviteMaxUses,
+        expiry_hours: expiryHours,
+        max_uses: maxUses,
       }
       const result = await createInvite(companyId, data)
       notify('success', t("تم إنشاء الدعوة"))
@@ -120,8 +146,8 @@ export function TeamSection({ companyId }: TeamSectionProps) {
       setNewInviteCode(result.code)
       setShowInviteForm(false)
       setInviteRole('member')
-      setInviteExpiryHours(72)
-      setInviteMaxUses(1)
+      setInviteExpiryHours('72')
+      setInviteMaxUses('1')
     } catch (err) {
       setInviteError(friendlyError(err, t("فشل إنشاء الدعوة")))
     }
@@ -359,10 +385,10 @@ export function TeamSection({ companyId }: TeamSectionProps) {
         </div>
 
         {showInviteForm && (
-          <div className="modal-overlay" onClick={() => setShowInviteForm(false)} role="dialog" aria-modal="true" aria-label={t("إنشاء دعوة جديدة")}>
+          <div ref={inviteOverlayRef} className="modal-overlay" onClick={() => setShowInviteForm(false)} role="dialog" aria-modal="true" aria-label={t("إنشاء دعوة جديدة")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{t("إنشاء دعوة جديدة")}</h3>
-              {inviteError && <div className="error-message small">{inviteError}</div>}
+              {inviteError && <div className="error-message small" role="alert">{inviteError}</div>}
               <div className="form-group">
                 <label htmlFor="invite-role">{t("الدور")}</label>
                 <select
@@ -384,7 +410,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                   min="1"
                   max="8760"
                   value={inviteExpiryHours}
-                  onChange={e => setInviteExpiryHours(Number(e.target.value))}
+                  onChange={e => setInviteExpiryHours(e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -395,7 +421,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
                   min="1"
                   max="100"
                   value={inviteMaxUses}
-                  onChange={e => setInviteMaxUses(Number(e.target.value))}
+                  onChange={e => setInviteMaxUses(e.target.value)}
                 />
               </div>
               <div className="modal-actions">

@@ -9,6 +9,16 @@ from sqlalchemy import select
 
 from app.models.skill import EmployeeSkill, Skill, SkillUsage
 
+# One stored-size cap for every creation path (manual, markdown,
+# GitHub, ZIP, marketplace): manual create/patch already limited
+# instructions to 200k characters, but imports stored up to ~1M, so
+# the same skill was legal or illegal depending on the door it came
+# through (real-use sweep 2026-12-31 08:36 backend). Transport caps
+# (1MB fetch/ZIP entry) stay as download guards; what is STORED is
+# capped here.
+MAX_SKILL_INSTRUCTIONS = 200_000
+MAX_SKILL_DESCRIPTION = 2_000
+
 BUILTINS = [
     (
         "arabic-copywriting",

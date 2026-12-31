@@ -27,6 +27,27 @@ describe('ErrorBoundary chunk-load failure (sweep 2026-12-30 18:54)', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  // Sweep 2026-12-31 04:54: backend died mid-use and the lazy
+  // section's CSS preload failed with Vite's "Unable to preload
+  // CSS for <url>", leaking the internal asset URL verbatim.
+  it('hides the CSS preload URL and reloads on Retry', () => {
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      value: { ...window.location, reload },
+      writable: true,
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <ErrorBoundary>
+        <Boom message="Unable to preload CSS for http://127.0.0.1:19354/assets/officePeople-abc.css" />
+      </ErrorBoundary>,
+    )
+    expect(screen.queryByText(/preload CSS/)).toBeNull()
+    expect(screen.queryByText(/officePeople/)).toBeNull()
+    fireEvent.click(screen.getByRole('button'))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
   it('still shows other error messages and resets on Retry', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let shouldThrow = true

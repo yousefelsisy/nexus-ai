@@ -47,6 +47,7 @@ from app.db import User
 from app.errors import InternalError, NotFoundError, PermissionDeniedError, ValidationError
 from app.models.membership import CompanyRole
 from app.models.project import Project, ProjectStatus
+from app.text_validation import OptionalMultilineText
 
 logger = structlog.get_logger()
 
@@ -202,7 +203,7 @@ class ProjectCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
-    description: str | None = Field(default=None, max_length=10000)
+    description: OptionalMultilineText = Field(default=None, max_length=10000)
     status: ProjectStatusLiteral = ProjectStatus.ACTIVE.value
     company_id: str | None = None
     folder_path: str | None = Field(default=None, max_length=_MAX_FOLDER_PATH)
@@ -222,7 +223,7 @@ class ProjectUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = Field(default=None, max_length=10000)
+    description: OptionalMultilineText = Field(default=None, max_length=10000)
     status: ProjectStatusLiteral | None = None
     company_id: str | None = None
     folder_path: str | None = Field(default=None, max_length=_MAX_FOLDER_PATH)

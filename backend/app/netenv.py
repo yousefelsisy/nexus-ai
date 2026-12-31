@@ -33,6 +33,57 @@ def literal_ip(host: str):
     return None
 
 
+# IPv6 transition/translation forms that embed an IPv4 address.
+# ipaddress reports e.g. 64:ff9b::127.0.0.1 (NAT64 well-known
+# prefix, RFC 6052) and ::127.0.0.1 (IPv4-compatible) as
+# is_global=True, so a plain is_global check classified them as
+# public and a non-admin could store them as provider/MCP/push
+# URLs pointing at loopback/LAN through a NAT64 translator
+# (sweep 2026-12-31 08:44 backend). The dotted form slipped past
+# while the hex form (64:ff9b::7f00:1) was caught only by accident
+# (no dot -> single-label rule).
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def embedded_ipv4(ip):
+    """IPv4 embedded in a transition/translation IPv6, or None."""
+    if getattr(ip, "version", None) != 6:
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64_WELL_KNOWN or ip in _IPV4_COMPATIBLE:
+        return ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
+    return None
+
+
+def _embedded_is_nonpublic(ip) -> bool:
+    """True when an embedded IPv4 is not a public address.
+
+    198.18.0.0/15 stays allowed: fake-IP proxy DNS legitimately
+    answers there (see _NONPUBLIC_NETS note below), including via
+    DNS64 synthesis.
+    """
+    embedded = embedded_ipv4(ip)
+    if embedded is None or embedded.is_global:
+        return False
+    return embedded not in ipaddress.ip_network("198.18.0.0/15")
+
+
+def ip_is_local(ip) -> bool:
+    """Literal-IP local/private classification incl. embedded forms."""
+    if ip in _NAT64_LOCAL_USE or ip in _IPV4_COMPATIBLE:
+        # Local-use NAT64 is never a public target; the compatible
+        # range is reserved (covers :: and ::1 too).
+        return True
+    return not ip.is_global or _embedded_is_nonpublic(ip)
+
+
 # Public wildcard-DNS names that always resolve to loopback
 # (lvh.me / localtest.me and every subdomain). The resolved-host
 # check cannot see them behind a fake-IP proxy DNS, which answers
@@ -116,6 +167,13 @@ def _embedded_ip_host(host: str):
 
 def is_local_host(host: str | None) -> bool:
     host = (host or "").lower().rstrip(".")
+    # Literal IPs first: a public IPv6 literal has no dot and must
+    # not fall into the single-label-hostname rule below, and
+    # NAT64/compatible forms embedding loopback/LAN must count as
+    # local in every spelling (dotted or hex).
+    _literal = literal_ip(host) if host else None
+    if _literal is not None:
+        return ip_is_local(_literal)
     # *.localhost is loopback too (RFC 6761): sub.localhost was
     # classified public, so a non-admin could create an https
     # provider for it and the server connected to the local service
@@ -151,8 +209,8 @@ def is_local_host(host: str | None) -> bool:
         or host.endswith(tuple("." + s for s in _LOOPBACK_ALIAS_SUFFIXES))
     ):
         return True
-    ip = literal_ip(host) or _embedded_ip_host(host)
-    return ip is not None and not ip.is_global
+    ip = _embedded_ip_host(host)
+    return ip is not None and ip_is_local(ip)
 
 
 def url_host_is_local(url: str) -> bool:
@@ -165,6 +223,26 @@ def url_host_is_local(url: str) -> bool:
     except ValueError:  # malformed IPv6 literal
         return False
     return bool(host) and is_local_host(host)
+
+
+def invalid_bracketed_host(parsed) -> bool:
+    """True for a bracketed host that is not a valid IP literal.
+
+    RFC 3986 reserves [...] for IP literals, but urlparse happily
+    accepts the future-IP-literal form (https://[v7.a]/v1): the host
+    classified as a public name, was stored for providers/MCP, and
+    only failed at call time ("Invalid IPv6 address" 503 on probe).
+    No HTTP stack can ever connect to it (sweep 2026-12-31 06:54).
+    """
+    netloc = parsed.netloc or ""
+    host_part = netloc.rsplit("@", 1)[-1]
+    if not host_part.startswith("["):
+        return False
+    try:
+        ipaddress.ip_address(parsed.hostname or "")
+    except ValueError:
+        return True
+    return False
 
 
 def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> str | None:
@@ -184,6 +262,16 @@ def outbound_url_error(url: str, *, allow_local: bool, label: str = "URL") -> st
     except ValueError:  # malformed IPv6 literal raised a 500 (sweep 2026-12-30 13:54)
         return f"{label} must be an http(s) URL with a host"
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return f"{label} must be an http(s) URL with a host"
+    # A percent-encoded host (%31%32%37.0.0.1, 127.0.0.1%09) is not
+    # a valid hostname; httpx/DNS here refuse it, but a proxy or
+    # another HTTP stack may percent-decode it to loopback, so the
+    # plain-loopback refusal must not be bypassable by encoding
+    # (sweep 2026-12-31 04:54 backend). Real hostnames never
+    # contain '%'; IPv6 zone ids (%25eth0) are local-only anyway.
+    if "%" in parsed.hostname:
+        return f"{label} host must not be percent-encoded"
+    if invalid_bracketed_host(parsed):
         return f"{label} must be an http(s) URL with a host"
     if parsed.username or parsed.password:
         return f"{label} must not contain embedded credentials"
@@ -222,14 +310,27 @@ _NONPUBLIC_NETS = [
         "172.16.0.0/12",
         "192.168.0.0/16",
         "::1/128",
+        "::/128",
         "fc00::/7",
         "fe80::/10",
+        # Local-use NAT64: never a public target, whatever IPv4
+        # spelling it embeds (RFC 6052 /48 embedding or naive
+        # low-32-bits form).
+        "64:ff9b:1::/48",
     )
 ]
 
 
 def _ip_is_nonpublic(ip) -> bool:
-    return any(ip.version == net.version and ip in net for net in _NONPUBLIC_NETS)
+    if any(ip.version == net.version and ip in net for net in _NONPUBLIC_NETS):
+        return True
+    # Resolved answers in transition form (NAT64/mapped/6to4/
+    # Teredo/compatible embedding loopback/LAN) are nonpublic even
+    # though the outer address matches no net above and ipaddress
+    # may call it global.
+    if getattr(ip, "version", None) == 6 and ip in _IPV4_COMPATIBLE:
+        return True
+    return _embedded_is_nonpublic(ip)
 
 
 async def resolved_host_is_nonpublic(url: str) -> bool:

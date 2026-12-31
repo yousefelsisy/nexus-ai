@@ -2129,6 +2129,10 @@ input[type="text"],input[type="email"],input[type="password"],input[type="number
   .sidebar-tools{min-width:0}
   /* Presence chips were clipped mid-name; wrap them fully visible */
   .presence-list{flex-wrap:wrap;overflow-x:visible}
+  /* max-width:100% on the chip alone did nothing: the <li> grew to
+     the unbroken name (1225px chip on a 390px phone, name clipped
+     with no ellipsis). Cap the list item too. */
+  .presence-list li{max-width:100%;min-width:0}
   .presence-chip{max-width:100%}
   /* Members table forced a 560px scroll with the role badge cut off and no
      visible scrollbar; fit it to the phone instead */
@@ -2889,6 +2893,12 @@ body { background: var(--bg); color: var(--text); }
 :root[data-theme="dark"] .company-avatar { background: #453723; color: #e8cf9e; }
 .company-switcher-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .company-switcher-text strong { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The name keeps dir="auto" so a long Arabic name truncates at its
+   logical end (start visible, ellipsis on the left), but a short
+   Arabic name in an LTR UI hugged the far edge, leaving a gap after
+   the avatar. Align to the UI's inline start, not the name's. */
+.app[dir="ltr"] .company-switcher-text strong { text-align: left; }
+.app[dir="rtl"] .company-switcher-text strong { text-align: right; }
 .company-switcher-text small { color: var(--muted); font-size: .78rem; display: flex; align-items: center; gap: 6px; }
 .company-chevron { margin-inline-start: auto; color: var(--muted); flex: none; }
 .health-dot { width: 7px; height: 7px; border-radius: 50%; background: #22a06b; flex: none; display: inline-block; }
@@ -4601,3 +4611,81 @@ fieldset.form-group, .form-group { min-width: 0; }
 /* Mega hunt 2026-12-31: the topbar bell shrank to 22px wide on
    phones (width:auto layer), below a usable touch target. */
 .topbar .notif-wrap > .nav_button { min-width: 40px; min-height: 40px; }
+
+/* Sweep 2026-12-31 03:54: a task/employee drawer whose title is one
+   long unbroken word overflowed the drawer head (flex min-content),
+   clipping the title at the edge and pushing the drawer body out of
+   view. Let the title and detail values wrap inside the drawer. */
+.drawer-head h3 { min-width: 0; overflow-wrap: anywhere; }
+.drawer-body { min-width: 0; overflow-wrap: anywhere; }
+.detail-list dd { min-width: 0; overflow-wrap: anywhere; }
+.drawer-text, .drawer-pre, .drawer-role { overflow-wrap: anywhere; }
+
+/* Sweep 2026-12-31 03:54: one long unbroken task title widened the
+   dashboard Recent runs table to ~3000px inside its scroll wrap, so
+   employee/duration/status sat far off-screen. Fixed layout + wrap. */
+.runs-table { table-layout: fixed; width: 100%; }
+.runs-table th:nth-child(1), .runs-table td:nth-child(1) { width: 44%; }
+.runs-table th:nth-child(2), .runs-table td:nth-child(2) { width: 22%; }
+.runs-table th:nth-child(3), .runs-table td:nth-child(3) { width: 14%; }
+.runs-table th:nth-child(4), .runs-table td:nth-child(4) { width: 20%; }
+.runs-table td { overflow-wrap: anywhere; }
+.runs-table td .status-pill { white-space: nowrap; }
+
+/* Sweep 2026-12-31 04:54 (frontend cycle): a memory card whose title
+   is one long unbroken string (auto-captured task titles) stretched
+   the card past the viewport — page-level horizontal scroll on
+   tablets, clipped title/body on phones and in Arabic RTL. The
+   grid children and the title must be allowed to shrink and wrap. */
+.memory-grid > * { min-width: 0; }
+.memory-card { min-width: 0; }
+.memory-card-head strong { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.memory-card .status-badge { flex: none; }
+
+/* Sweep 2026-12-31 04:54: a long project name pushed the status
+   badge half outside the card edge on phone/tablet. Let the head
+   wrap and keep the badge whole inside the card. */
+.project-card-head { flex-wrap: wrap; }
+.project-card-head h3 { flex: 1 1 180px; min-width: 0; }
+.project-card-head .status-badge { flex: none; }
+
+/* Sweep 2026-12-31 04:54: the Budgets by-employee table was ~1339px
+   wide inside its scroll wrap on a 390px phone (one long unbroken
+   employee name + the shared-budget sentence), so only the first
+   column was visible. Fixed layout + wrapping cells on small
+   screens, like the Recent runs table fix above. */
+.budgets-section .ux-table td { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .budgets-section .ux-table { table-layout: fixed; width: 100%; font-size: .82rem; }
+  .budgets-section .ux-table th, .budgets-section .ux-table td { padding: 9px 7px; overflow-wrap: anywhere; }
+}
+
+/* Sweep 2026-12-31 05:54: the 04:54 fixed-layout budget tables
+   squeezed 4-5 columns into a 390px phone (61-76px cells, rows
+   134-180px tall, "Shared company budget: Unspecified" wrapping
+   one word per line) — unreadable. Keep natural column widths with
+   a minimum table width and let the wrap scroll sideways instead;
+   long names still wrap inside their capped cell. */
+@media (max-width: 720px) {
+  .budgets-section .ux-table { table-layout: auto; width: 100%; min-width: 560px; font-size: .85rem; }
+  .budgets-section .ux-table th, .budgets-section .ux-table td {
+    padding: 10px 12px; overflow-wrap: anywhere; max-width: 200px;
+  }
+}
+
+/* Sweep 2026-12-31 05:54: small touch targets on phones — presence
+   toggle 30px, office canvas tools 33px, presence pills/summary
+   28-38px, small buttons 32-36px, sidebar group headers 38px.
+   Grow them to at least 40px on coarse pointers only, so desktop
+   density is unchanged. */
+@media (pointer: coarse) {
+  .presence-toggle { width: 40px; height: 40px; }
+  .canvas-bar-btn { width: 40px; height: 40px; }
+  .presence-pill, .presence-summary { min-height: 40px; }
+  .btn.btn-sm, .link-button { min-height: 40px; }
+  .nav-group-header { min-height: 40px; }
+}
+@media (pointer: coarse) {
+  .canvas-bar-btn { flex: none; }
+  .overview-panel-foot { min-height: 40px; }
+}

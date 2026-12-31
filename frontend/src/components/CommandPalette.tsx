@@ -48,9 +48,16 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
         else if (attempt < 6) window.setTimeout(() => land(attempt + 1), 100)
       }
       requestAnimationFrame(() => land(0))
-    } else if (prevFocusRef.current?.isConnected) {
+    } else if (prevFocusRef.current?.isConnected && prevFocusRef.current !== document.body) {
       prevFocusRef.current.focus()
       prevFocusRef.current = null
+    } else {
+      // Opened by Ctrl+K while focus sat on <body> (e.g. right after
+      // hash navigation): Escape used to drop focus back to the body,
+      // losing the keyboard user's place (sweep 2026-12-31 04:54).
+      // Land on the search trigger instead.
+      prevFocusRef.current = null
+      document.querySelector<HTMLElement>('.search-trigger')?.focus()
     }
   }, [open])
 

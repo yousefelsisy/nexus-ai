@@ -542,4 +542,55 @@ describe('ToolsSection', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('true')
   })
+
+  // Sweep 2026-12-31 07:54: grant/MCP dialogs opened without moving
+  // focus (it stayed on the covered trigger), and the MCP form's
+  // labels were not associated with their inputs.
+  it('grant and MCP dialogs take focus; MCP labels are associated', async () => {
+    for (let i = 0; i < 5; i++) mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] })
+    render(<ToolsSection companyId={companyId} />)
+    const grantOpen = await screen.findByRole('button', { name: 'منح أداة' })
+    grantOpen.focus()
+    fireEvent.click(grantOpen)
+    const employeeSelect = await screen.findByLabelText('الموظف')
+    await waitFor(() => expect(document.activeElement).toBe(employeeSelect))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(grantOpen)
+
+    const mcpOpen = screen.getByRole('button', { name: 'إضافة خادم' })
+    mcpOpen.focus()
+    fireEvent.click(mcpOpen)
+    const nameInput = await screen.findByLabelText('الاسم')
+    await waitFor(() => expect(document.activeElement).toBe(nameInput))
+    expect(screen.getByLabelText('نوع النقل')).toBeInTheDocument()
+    expect(screen.getByLabelText('الأمر')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(mcpOpen)
+  })
+
+
+  // Sweep 2026-12-31 08:36: grant/MCP validation errors left focus
+  // on the submit button instead of the first empty field; a
+  // whitespace MCP name passed the empty check entirely.
+  it('focuses the first empty grant/MCP field on submit error', async () => {
+    for (let i = 0; i < 5; i++) mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] })
+    render(<ToolsSection companyId={companyId} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'منح أداة' }))
+    const employeeSelect = await screen.findByLabelText('الموظف')
+    fireEvent.click(screen.getByRole('button', { name: 'منح' }))
+    expect(await screen.findByText('اختر موظفاً وأداة')).toBeTruthy()
+    expect(document.activeElement).toBe(employeeSelect)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'إضافة خادم' }))
+    const nameInput = await screen.findByLabelText('الاسم')
+    fireEvent.change(nameInput, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء' }))
+    expect(await screen.findByText('املأ جميع الحقول المطلوبة')).toBeTruthy()
+    expect(document.activeElement).toBe(nameInput)
+  })
+
 })

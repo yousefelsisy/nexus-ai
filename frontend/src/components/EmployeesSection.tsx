@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import './officePeople.css'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { avatarInitials } from '../shared/initials'
 import { requestCountsRefresh } from '../shared/countsRefresh'
 import {
   listEmployees,
@@ -112,9 +113,10 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
     if (allEmployees.some(e => e.id !== employee?.id
       && e.name.trim().toLowerCase() === name.trim().toLowerCase())) {
       setError(t("يوجد موظف بنفس الاسم بالفعل في هذه الشركة. اختر اسمًا مختلفًا."))
+      document.getElementById('employee-name')?.focus()
       return
     }
-    if (providerId && !modelIdInput.trim()) { setError(t("أدخل معرف النموذج")); return }
+    if (providerId && !modelIdInput.trim()) { setError(t("أدخل معرف النموذج")); document.getElementById('employee-model')?.focus(); return }
     if (loading) return
 
     setLoading(true)
@@ -444,7 +446,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
             const department = departments.find(d => d.id === employee.department_id)
             const provider = employee.provider_connection_id ? providers.find(p => p.id === employee.provider_connection_id) : null
             const isWorking = workingIds.has(employee.id)
-            const initials = employee.name.split(' ').slice(0, 2).map(n => [...n][0]).join('').toUpperCase()
+            const initials = avatarInitials(employee.name)
 
             return (
               <div key={employee.id} className="employee-card card clickable" role="button" tabIndex={0} onClick={() => setProfile(employee)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setProfile(employee) } }}>

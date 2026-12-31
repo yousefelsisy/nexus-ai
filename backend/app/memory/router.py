@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import select
 
 from app import db
@@ -18,7 +18,7 @@ from app.memory.service import MemoryService
 from app.models.employee import Employee
 from app.models.memory import MemoryScope, MemorySource
 from app.models.task import Task
-from app.text_validation import clean_display_name, clean_optional_display_name
+from app.text_validation import MultilineText, OptionalMultilineText, clean_display_name, clean_optional_display_name
 
 logger = structlog.get_logger()
 
@@ -43,12 +43,12 @@ class MemoryCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str = Field(min_length=1, max_length=255)
-    content: str = Field(min_length=1, max_length=100_000)
+    content: MultilineText = Field(min_length=1, max_length=100_000)
     scope: str = Field(max_length=32)
     company_id: str | None = None
     employee_id: str | None = None
     task_id: str | None = None
-    pinned: bool = False
+    pinned: StrictBool = False
     expires_at: datetime | None = None
 
     @field_validator("expires_at")
@@ -95,9 +95,9 @@ class MemoryUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
-    content: str | None = Field(default=None, max_length=100_000)
-    pinned: bool | None = None
-    archived: bool | None = None
+    content: OptionalMultilineText = Field(default=None, max_length=100_000)
+    pinned: StrictBool | None = None
+    archived: StrictBool | None = None
     expires_at: datetime | None = None
 
     @field_validator("expires_at")
@@ -147,7 +147,7 @@ class MemorySearchRequest(BaseModel):
     scope: str | None = None
     company_id: str | None = None
     employee_id: str | None = None
-    limit: int = Field(default=20, ge=1, le=100)
+    limit: StrictInt = Field(default=20, ge=1, le=100)
 
 
 class MemorySearchResponse(BaseModel):

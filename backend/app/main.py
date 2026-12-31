@@ -1,14 +1,13 @@
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
 
 import structlog
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from starlette.requests import ClientDisconnect
 
 from app import db
@@ -53,7 +52,6 @@ from app.lan.router import router as lan_router
 from app.logging import CorrelationIdMiddleware, configure_logging
 from app.memory.router import router as memory_router
 from app.netenv import rate_limit_host
-from app.number_validation import reject_bool
 from app.office.router import router as office_router
 from app.org.router import router as org_router
 from app.pairing.router import router as pairing_router
@@ -925,11 +923,14 @@ class OnboardingUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     status: str | None = Field(default=None, max_length=20)
-    # reject_bool: JSON true must not coerce to step 1.
-    step: Annotated[int | None, BeforeValidator(reject_bool)] = Field(
-        default=None, ge=0, le=64
-    )
-    used_before: bool | None = None
+    # StrictInt: JSON true/"2" must not coerce to a step (the
+    # reject_bool BeforeValidator alone still accepted "2").
+    step: StrictInt | None = Field(default=None, ge=0, le=64)
+    # StrictBool: "yes"/1 silently coerced (and then read back as
+    # used_before=false/null), the same silent-success lie
+    # extra="forbid" exists to prevent (sweep 2026-12-31 03:54
+    # backend). The wizard only ever sends a real boolean.
+    used_before: StrictBool | None = None
 
 
 @app.patch("/auth/me/onboarding")

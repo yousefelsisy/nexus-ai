@@ -3,11 +3,10 @@
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, StrictInt, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,7 +32,6 @@ from app.models.membership import (
     CompanyRole,
     MembershipEvent,
 )
-from app.number_validation import reject_bool
 
 logger = structlog.get_logger()
 
@@ -69,8 +67,8 @@ class InviteCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     role: str = CompanyRole.MEMBER.value
-    expiry_hours: Annotated[int, BeforeValidator(reject_bool)] = 72
-    max_uses: Annotated[int, BeforeValidator(reject_bool)] = 1
+    expiry_hours: StrictInt = 72
+    max_uses: StrictInt = 1
 
     @field_validator("role")
     @classmethod

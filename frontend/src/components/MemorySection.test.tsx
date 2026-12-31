@@ -149,6 +149,8 @@ describe('MemorySection validation error', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'إضافة' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('املأ جميع الحقول المطلوبة')
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
+    // Sweep 2026-12-31 07:54: focus lands on the first empty field.
+    expect(document.activeElement).toBe(document.getElementById('memory-title'))
   })
 })
 

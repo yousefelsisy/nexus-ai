@@ -15,7 +15,7 @@ from app.errors import (
     ValidationError,
 )
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
-from app.netenv import is_local_host
+from app.netenv import invalid_bracketed_host, is_local_host
 from app.secret_store import delete_secret, retrieve_secret, store_secret
 from app.text_validation import clean_display_name, clean_secret_value
 
@@ -152,6 +152,18 @@ def validate_provider_url(url: str, user: User) -> str:
         # itself; that used to escape as a 500 (sweep 2026-12-30 13:54).
         raise ValidationError("Base URL must be an http(s) URL with a host") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValidationError("Base URL must be an http(s) URL with a host")
+    # Percent-encoded host (%31%32%37.0.0.1 = 127.0.0.1): the MCP /
+    # outbound check rejects '%', but this hand-rolled copy did not,
+    # so a non-admin could store an encoded-loopback provider on
+    # create and PATCH while plain loopback was refused (real-use
+    # sweep 2026-12-31 05:54 backend). Real hostnames never contain
+    # '%'; IPv6 zone ids (%25eth0) are local-only anyway.
+    if "%" in parsed.hostname:
+        raise ValidationError("Base URL host must not be percent-encoded")
+    if invalid_bracketed_host(parsed):
+        # Future IP literal (https://[v7.a]/v1): stored as a public
+        # host, unconnectable, probe 503 (sweep 2026-12-31 06:54).
         raise ValidationError("Base URL must be an http(s) URL with a host")
     if parsed.username or parsed.password:
         raise ValidationError("Base URL must not contain embedded credentials")
@@ -444,8 +456,22 @@ async def probe_provider(provider_id: str, user: User = Depends(get_current_user
     )
     adapter = OpenAIAdapter(config)
 
+    async def _record_probe_result(ok: bool) -> None:
+        # The probe is the only thing that learns whether the
+        # endpoint actually works, but it never recorded it:
+        # status stayed "untested" forever unless PATCHed by hand,
+        # so "error" was a stale manual label (sweep 2026-12-31
+        # 08:36 backend). Record active/error now; a manually
+        # disabled/inactive provider stays off either way.
+        async with db.async_session_factory() as session:
+            row = await session.get(ProviderConnection, provider_id)
+            if row and row.status not in ("inactive", "disabled"):
+                row.status = "active" if ok else "error"
+                await session.commit()
+
     try:
         models = await adapter.probe_models(secret_value)
+        await _record_probe_result(True)
         return [
             ModelInfo(
                 id=m.id,
@@ -456,4 +482,5 @@ async def probe_provider(provider_id: str, user: User = Depends(get_current_user
             for m in models
         ]
     except Exception as e:
+        await _record_probe_result(False)
         raise ProviderUnavailableError(f"Failed to probe provider: {e!s}") from e

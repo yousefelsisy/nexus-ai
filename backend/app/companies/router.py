@@ -29,7 +29,7 @@ from app.errors import NotFoundError, ValidationError
 from app.models.company import Company, CompanyStatus
 from app.models.membership import CompanyMembership, CompanyRole
 from app.number_validation import MoneyOrNone
-from app.text_validation import clean_display_name
+from app.text_validation import OptionalMultilineText, clean_display_name
 
 logger = structlog.get_logger()
 
@@ -48,7 +48,7 @@ class CompanyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     # Same cap as CompanyUpdate: create previously accepted unbounded
     # descriptions (200k chars stored) that update then rejected.
-    description: str | None = Field(default=None, max_length=5000)
+    description: OptionalMultilineText = Field(default=None, max_length=5000)
     # Accepted at create too: sending it used to be silently ignored,
     # so the company started uncapped (cycle hunt 2026-12-30 23:33).
     monthly_budget_usd: MoneyOrNone
@@ -73,7 +73,7 @@ class CompanyUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, max_length=255)
-    description: str | None = Field(default=None, max_length=5000)
+    description: OptionalMultilineText = Field(default=None, max_length=5000)
     status: str | None = Field(default=None, max_length=32)
     monthly_budget_usd: MoneyOrNone
 

@@ -24,7 +24,7 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy import update as sql_update
@@ -34,7 +34,7 @@ from app import db
 from app.auth import get_current_user
 from app.collab.permissions import CompanyRole, require_company_role
 from app.db import User
-from app.errors import ConflictError, NotFoundError, ValidationError
+from app.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.features7.models import (
     Meeting,
     Notification,
@@ -52,10 +52,21 @@ from app.models.membership import CompanyMembership
 from app.models.skill import Skill
 from app.models.task import Task, TaskStatus
 from app.netenv import proxy_kwargs
-from app.skills.service import github_raw_candidates, parse_skill_md, slugify
+from app.skills.service import (
+    MAX_SKILL_DESCRIPTION,
+    MAX_SKILL_INSTRUCTIONS,
+    github_raw_candidates,
+    parse_skill_md,
+    slugify,
+)
 from app.skills.store import search_skills_store
 from app.skills.vetting import vet_skill
-from app.text_validation import clean_display_name, clean_optional_display_name
+from app.text_validation import (
+    MultilineText,
+    clean_display_name,
+    clean_multiline_text,
+    clean_optional_display_name,
+)
 
 logger = structlog.get_logger()
 
@@ -187,7 +198,7 @@ class MeetingCreate(BaseModel):
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     title: str = Field(min_length=1, max_length=255)
-    agenda: str = Field(default="", max_length=10_000)
+    agenda: MultilineText = Field(default="", max_length=10_000)
     participant_ids: list[str] = Field(min_length=1, max_length=20)
 
     @field_validator("title")
@@ -213,7 +224,10 @@ class InterveneIn(BaseModel):
         # cycle F).
         if not v.strip():
             raise ValueError("Message cannot be empty")
-        return v.strip()
+        # Same control/bidi guard as chat content: the turn is
+        # stored verbatim in the transcript (sweep 2026-12-31
+        # 03:54 backend).
+        return clean_multiline_text(v, "Message").strip()
 
 
 def _meeting_public(m: Meeting) -> dict:
@@ -290,7 +304,7 @@ async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: l
         from app.secret_store import retrieve_secret
 
         provider = await session.get(ProviderConnection, employee.provider_connection_id)
-        if not provider:
+        if not provider or provider.status in ("inactive", "disabled", "error"):
             return None
         # Call-time SSRF re-check (legacy row / DNS changed since create).
         from app.netenv import provider_call_blocked_reason
@@ -443,7 +457,15 @@ async def _run_meeting_claimed(session, company_id: str, meeting: Meeting):
             )
             if e.status not in ("inactive", "archived")
         ]
-        transcript: list[dict] = []
+        # Preserve owner interventions: intervening on a draft (or
+        # completed) meeting then running it used to overwrite the
+        # transcript and silently lose the owner's turns (real-use
+        # sweep 2026-12-31 07:54 backend). Employee turns are
+        # regenerated; user turns carry over once.
+        transcript: list[dict] = [
+            t for t in _loads(meeting.transcript, [])
+            if isinstance(t, dict) and t.get("kind") == "user"
+        ]
         for employee in participants:
             text = await _provider_turn(session, employee, meeting, transcript)
             transcript.append(
@@ -496,6 +518,17 @@ async def intervene_meeting(
         meeting = await _get_meeting(session, company_id, meeting_id)
         if meeting.status == "running":
             raise ConflictError("Meeting is running; wait for it to finish before intervening")
+        if meeting.status == "actions_approved":
+            # Terminal state: the action items already became tasks.
+            # Appending turns (and spending provider quota on a
+            # reply) after approval left the transcript contradicting
+            # the approved decisions/tasks (sweep 2026-12-31 03:54
+            # backend). Intervening on a merely completed meeting
+            # stays allowed: run -> intervene -> approve-actions is
+            # the designed lifecycle (test_features7).
+            raise ConflictError(
+                "Meeting actions already approved; create a new meeting to continue"
+            )
         participants = await _employees_in_company(session, company_id, _loads(meeting.participant_ids, []))
         transcript = _loads(meeting.transcript, [])
         transcript.append(
@@ -642,7 +675,9 @@ def _validate_task_template(v):
             raise ValueError("task_template must be at most 10000 characters")
         if v and not v.strip():
             raise ValueError("task_template cannot be blank")
-        return v
+        # Control/bidi chars would land verbatim in the created
+        # task's prompt (sweep 2026-12-31 04:54 backend).
+        return clean_multiline_text(v, "Text")
     if isinstance(v, dict):
         if len(json.dumps(v, ensure_ascii=False, default=str)) > 20_000:
             raise ValueError("task_template is too large")
@@ -670,6 +705,8 @@ def _validate_task_template(v):
             # blank checks (mega sweep 2026-12-31, cycle F).
             if isinstance(v.get(_k), str) and v[_k] and not v[_k].strip():
                 raise ValueError(f"task_template.{_k} cannot be blank")
+            if isinstance(v.get(_k), str):
+                clean_multiline_text(v[_k], "Text")
     return v
 
 
@@ -693,7 +730,7 @@ class ScheduleCreate(BaseModel):
         return _validate_task_template(v)
 
     employee_id: str
-    enabled: bool = True
+    enabled: StrictBool = True
 
 
 class SchedulePatch(BaseModel):
@@ -717,7 +754,7 @@ class SchedulePatch(BaseModel):
         return _validate_task_template(v)
 
     employee_id: str | None = None
-    enabled: bool | None = None
+    enabled: StrictBool | None = None
 
 
 def _cron_field_values(part: str, lo: int, hi: int) -> set[int]:
@@ -1276,6 +1313,16 @@ async def marketplace_install_skill(
     slug, display, desc, instructions = parse_skill_md(fetched_text)
     if not (instructions or "").strip():
         raise ValidationError("Skill instructions must not be empty")
+    # Same stored-size caps as every other skill door (sweep
+    # 2026-12-31 08:36 backend).
+    if len(instructions) > MAX_SKILL_INSTRUCTIONS:
+        raise ValidationError(
+            f"Skill instructions too long (max {MAX_SKILL_INSTRUCTIONS} characters)"
+        )
+    if desc and len(desc) > MAX_SKILL_DESCRIPTION:
+        raise ValidationError(
+            f"Skill description too long (max {MAX_SKILL_DESCRIPTION} characters)"
+        )
     report = vet_skill(" ".join([display or "", desc or "", instructions or ""]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")
@@ -1373,11 +1420,32 @@ _IMAGE_MAGIC = [
 
 
 def _detect_image(data: bytes) -> tuple[str, str] | None:
-    for magic, content_type, ext in _IMAGE_MAGIC:
-        if data.startswith(magic):
-            return content_type, ext
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp", ".webp"
+    # Magic bytes alone stored truncated/corrupt files (an 8-byte
+    # PNG header, a 3-byte JPEG) that render as broken images for
+    # every viewer; require each format's minimal structure and
+    # terminator too (real-use sweep 2026-12-31 07:54 backend).
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        # IHDR must be the first chunk and IEND the last.
+        if (
+            len(data) >= 45
+            and data[12:16] == b"IHDR"
+            and data[-12:] == b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        ):
+            return "image/png", ".png"
+        return None
+    if data.startswith(b"\xff\xd8\xff"):
+        if len(data) >= 10 and data.endswith(b"\xff\xd9"):
+            return "image/jpeg", ".jpg"
+        return None
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        if len(data) >= 14 and data.endswith(b"\x3b"):
+            return "image/gif", ".gif"
+        return None
+    if len(data) >= 20 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        riff_size = int.from_bytes(data[4:8], "little")
+        if riff_size == len(data) - 8 and data[12:15] == b"VP8":
+            return "image/webp", ".webp"
+        return None
     return None
 
 
@@ -1401,7 +1469,7 @@ class VisualMemoryCreate(BaseModel):
     # silently ignored while a default takes its place
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
-    caption: str = Field(default="", max_length=2000)
+    caption: MultilineText = Field(default="", max_length=2000)
     employee_id: str | None = None
     task_id: str | None = None
     image_data_url: str | None = None
@@ -1583,6 +1651,47 @@ async def get_visual_memory_image(
                 headers={**headers, "Content-Range": f"bytes {start}-{end}/{total}"},
             )
         return Response(content=data, media_type=record.content_type, headers=headers)
+
+
+@router.delete("/companies/{company_id}/visual-memories/{memory_id}")
+async def delete_visual_memory(
+    company_id: str, memory_id: str, user: User = Depends(get_current_user)
+):
+    # There was no way to remove a visual memory at all (DELETE
+    # 404'd): a mistakenly uploaded image stayed until the whole
+    # company was deleted (real-use sweep 2026-12-31 08:36 backend).
+    # Creator or company admin/owner may delete; viewers cannot.
+    # Archived companies are frozen by the archived-guard
+    # middleware (DELETE under /companies/{id}/... -> 409).
+    async with db.async_session_factory() as session:
+        membership = await require_company_role(
+            session, company_id, user, CompanyRole.MEMBER
+        )
+        record = await session.get(VisualMemory, memory_id)
+        if not record or record.company_id != company_id:
+            raise NotFoundError("Visual memory not found")
+        if record.created_by != user.id and membership.role not in ("admin", "owner"):
+            raise PermissionDeniedError(
+                "Only the creator or a company admin can delete this visual memory"
+            )
+        storage_path = record.storage_path
+        result = await session.execute(
+            sql_delete(VisualMemory).where(
+                VisualMemory.id == memory_id,
+                VisualMemory.company_id == company_id,
+            )
+        )
+        if result.rowcount != 1:
+            await session.rollback()
+            raise NotFoundError("Visual memory not found")
+        await session.commit()
+    # Row is gone; remove the file too (best effort, same traversal
+    # guard as the image read).
+    base = visual_memory_dir().resolve()
+    target = (base / storage_path).resolve()
+    if base in target.parents:
+        target.unlink(missing_ok=True)
+    return {"message": "deleted"}
 
 
 # ------------------------------------------- generic retail COD template
@@ -1892,6 +2001,17 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
         _parsed = _up(endpoint)
     except ValueError:  # malformed IPv6 literal raised a 500 (sweep 2026-12-30 13:54)
         raise ValidationError("Push endpoint must be an https URL") from None
+    if "%" in (_parsed.hostname or ""):
+        # Percent-encoded host (%31%32%37.0.0.1) slipped past the
+        # local-host check below while plain loopback was refused
+        # (real-use sweep 2026-12-31 05:54 backend).
+        raise ValidationError("Push endpoint host must not be percent-encoded")
+    from app.netenv import invalid_bracketed_host as _invalid_bracketed
+
+    if _invalid_bracketed(_parsed):
+        # Future IP literal (https://[v7.a]/push) is not a real host
+        # (sweep 2026-12-31 06:54, same hole as provider/MCP URLs).
+        raise ValidationError("Push endpoint must be an https URL")
     if _parsed.username or _parsed.password:
         # Credentials embedded in the endpoint would be stored and echoed
         # back in API responses; real push endpoints never carry them.
@@ -1973,7 +2093,7 @@ class SimulationCreate(BaseModel):
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     title: str = Field(min_length=1, max_length=255)
-    scenario: str = Field(default="", max_length=10000)
+    scenario: MultilineText = Field(default="", max_length=10000)
 
     @field_validator("title")
     @classmethod
@@ -1997,6 +2117,7 @@ class SimulationCreate(BaseModel):
         allowed = {"name", "title", "description", "estimated_cost_usd"}
         for option in v:
             if isinstance(option, str):
+                clean_multiline_text(option, "Text")
                 continue
             if not isinstance(option, dict):
                 raise ValueError("each simulation option must be a string or an object")
@@ -2009,6 +2130,8 @@ class SimulationCreate(BaseModel):
             for field in ("name", "title", "description"):
                 if field in option and not isinstance(option[field], str):
                     raise ValueError(f"simulation option {field} must be a string")
+                if isinstance(option.get(field), str):
+                    clean_multiline_text(option[field], "Text")
             cost = option.get("estimated_cost_usd")
             if cost is not None and (
                 isinstance(cost, bool)

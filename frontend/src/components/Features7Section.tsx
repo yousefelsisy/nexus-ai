@@ -329,8 +329,21 @@ export function Features7Section({ companyId, onCompanyCreated }: {
         <div>
           <form className="card" style={{ marginBottom: 20 }} onSubmit={e => {
             e.preventDefault()
+            // Validate here so a whitespace-only title focuses the
+            // title field instead of sending a doomed request whose
+            // generic error landed focus on the page heading
+            // (real-use sweep 2026-12-31 07:54).
+            if (!mTitle.trim()) {
+              setError({ msg: t("املأ جميع الحقول المطلوبة"), retry: false })
+              document.getElementById('f7-m-title')?.focus()
+              return
+            }
+            if (!mParts.length) {
+              setError({ msg: t("اختر مشاركًا واحدًا على الأقل"), retry: false })
+              document.querySelector<HTMLElement>('.features7-section fieldset input[type="checkbox"]')?.focus()
+              return
+            }
             void act(async () => {
-              if (!mParts.length) throw new Error(t("اختر مشاركًا واحدًا على الأقل"))
               await createMeeting(companyId, {
                 title: mTitle, agenda: mAgenda, participant_ids: mParts,
               })
@@ -411,11 +424,16 @@ export function Features7Section({ companyId, onCompanyCreated }: {
         <div>
           <form className="card" style={{ marginBottom: 20 }} onSubmit={e => {
             e.preventDefault()
+            if (!schTitle.trim() || !schPrompt.trim()) {
+              setError({ msg: t("لا يمكن ترك هذا الحقل فارغًا."), retry: false })
+              document.getElementById(!schTitle.trim() ? 'f7-sch-title' : 'f7-sch-prompt')?.focus()
+              return
+            }
             void act(async () => {
               if (!schEmployee) throw new Error(t("اختر الموظف المسؤول"))
               await createSchedule(companyId, {
-                name: schTitle, cron_or_time: schTime,
-                task_template: { title: schTitle, prompt: schPrompt },
+                name: schTitle.trim(), cron_or_time: schTime,
+                task_template: { title: schTitle.trim(), prompt: schPrompt.trim() },
                 employee_id: schEmployee, enabled: true,
               })
               setSchTitle(''); setSchPrompt(''); await load('workday')
@@ -577,6 +595,11 @@ export function Features7Section({ companyId, onCompanyCreated }: {
           </section>
           <form className="card" style={{ marginBottom: 20 }} onSubmit={e => {
             e.preventDefault()
+            if (!skillUrl.trim()) {
+              setError({ msg: t("لا يمكن ترك هذا الحقل فارغًا."), retry: false })
+              document.getElementById('f7-skill-url')?.focus()
+              return
+            }
             void act(async () => {
               await installSkillFromUrl(companyId, skillUrl.trim()); setSkillUrl('')
               await load('marketplace')
@@ -633,7 +656,11 @@ export function Features7Section({ companyId, onCompanyCreated }: {
                 onChange={e => onPickImage(e.target.files?.[0] ?? null)} /></div>
             {vPreview && <img src={vPreview} alt={t("معاينة الصورة")}
               style={{ maxWidth: 320, maxHeight: 240, borderRadius: 12, display: 'block', marginBottom: 12 }} />}
-            <button className="btn btn-primary" disabled={busy || !vFile}>{t("حفظ الذاكرة البصرية")}</button>
+            {/* Save stays disabled until an image is picked; say why instead
+                of leaving a silently dead button (sweep 2026-12-31 06:54). */}
+            {!vFile && <p id="f7-v-hint" className="muted" style={{ margin: '0 0 12px' }}>{t("اختر صورة أولًا")}</p>}
+            <button className="btn btn-primary" disabled={busy || !vFile}
+              aria-describedby={!vFile ? 'f7-v-hint' : undefined}>{t("حفظ الذاكرة البصرية")}</button>
           </form>
           {visuals.length === 0 && <p className="empty-state">{t("لا توجد ذكريات بصرية بعد")}</p>}
           <div style={grid}>
@@ -674,10 +701,16 @@ export function Features7Section({ companyId, onCompanyCreated }: {
           <div className="card" style={{ marginBottom: 20 }}>
             <h3>{t("إشعارات المتصفح")}</h3>
             <p>{t("إذن الإشعارات")}: {permission === 'granted' ? t("ممنوح")
-              : permission === 'denied' ? t("مرفوض") : permission === 'unsupported'
+              : permission === 'denied' ? t("متوقف") : permission === 'unsupported'
                 ? t("المتصفح لا يدعم الإشعارات") : t("لم يُطلب بعد")}</p>
+            {/* Once denied, requestPermission() returns 'denied' without
+                prompting, so Enable can never work again from here; say
+                where to unblock instead (sweep 2026-12-31 06:54). */}
+            {permission === 'denied' && (
+              <p className="muted">{t("الإشعارات محظورة من إعدادات المتصفح. اسمح بها من إعدادات الموقع في المتصفح ثم حدّث الصفحة.")}</p>
+            )}
             <div style={row}>
-              <button className="btn btn-secondary" disabled={busy || permission === 'granted'}
+              <button className="btn btn-secondary" disabled={busy || permission === 'granted' || permission === 'denied'}
                 onClick={() => void enableNotifications()}>{t("تفعيل إشعارات المتصفح")}</button>
               <button className="btn btn-secondary" disabled={busy}
                 onClick={() => void subscribePush()}>{t("الاشتراك في إشعارات الدفع")}</button>
@@ -709,9 +742,21 @@ export function Features7Section({ companyId, onCompanyCreated }: {
         <div>
           <form className="card" style={{ marginBottom: 20 }} onSubmit={e => {
             e.preventDefault()
+            const options = simOptions.split('\n').map(o => o.trim()).filter(Boolean)
+            const emptySimField = !simTitle.trim() ? 'f7-sim-title'
+              : !simScenario.trim() ? 'f7-sim-scenario'
+              : !options.length ? 'f7-sim-options' : null
+            if (emptySimField) {
+              setError({
+                msg: emptySimField === 'f7-sim-options'
+                  ? t("اكتب خيارًا واحدًا على الأقل")
+                  : t("املأ جميع الحقول المطلوبة"),
+                retry: false,
+              })
+              document.getElementById(emptySimField)?.focus()
+              return
+            }
             void act(async () => {
-              const options = simOptions.split('\n').map(o => o.trim()).filter(Boolean)
-              if (!options.length) throw new Error(t("اكتب خيارًا واحدًا على الأقل"))
               await createSimulation(companyId, {
                 title: simTitle, scenario: simScenario,
                 options: options.map(name => ({ name })),

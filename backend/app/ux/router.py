@@ -33,7 +33,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import structlog
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import and_, func, or_, select
 
 from app import db
@@ -51,6 +51,7 @@ from app.models.provider_connection import ProviderConnection
 from app.models.sync_tombstone import SyncTombstone
 from app.models.task import Task, TaskStatus
 from app.office.router import build_presence_snapshot
+from app.text_validation import OptionalMultilineText
 
 logger = structlog.get_logger()
 
@@ -700,10 +701,10 @@ class PlanStepIn(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
-    prompt: str | None = Field(default=None, max_length=100_000)
+    prompt: OptionalMultilineText = Field(default=None, max_length=100_000)
     employee_id: str | None = None
-    expected_completion_tokens: int | None = Field(default=None, ge=0, le=200_000)
-    context_chars: int | None = Field(default=None, ge=0, le=1_000_000)
+    expected_completion_tokens: StrictInt | None = Field(default=None, ge=0, le=200_000)
+    context_chars: StrictInt | None = Field(default=None, ge=0, le=1_000_000)
 
 
 class PlanPreviewIn(BaseModel):
@@ -713,15 +714,15 @@ class PlanPreviewIn(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
-    goal: str | None = Field(default=None, max_length=100_000)
-    prompt: str | None = Field(default=None, max_length=100_000)
+    goal: OptionalMultilineText = Field(default=None, max_length=100_000)
+    prompt: OptionalMultilineText = Field(default=None, max_length=100_000)
     employee_ids: list[str] = Field(default_factory=list, max_length=50)
     steps: list[PlanStepIn] = Field(default_factory=list, max_length=50)
-    expected_completion_tokens_per_step: int = Field(
+    expected_completion_tokens_per_step: StrictInt = Field(
         default=DEFAULT_COMPLETION_TOKENS, ge=0, le=200_000
     )
-    context_chars_per_step: int = Field(default=0, ge=0, le=1_000_000)
-    include_system_prompt: bool = True
+    context_chars_per_step: StrictInt = Field(default=0, ge=0, le=1_000_000)
+    include_system_prompt: StrictBool = True
 
 
 def _estimate_prompt_tokens(chars: int) -> int:

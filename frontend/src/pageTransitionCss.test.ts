@@ -247,3 +247,61 @@ describe('--muted contrast', () => {
     expect(ratio).toBeGreaterThanOrEqual(4.5)
   })
 })
+
+// Regression (sweep 2026-12-31 03:54): a drawer title that is one
+// long unbroken word overflowed the drawer head and clipped, and a
+// long task title widened the dashboard Recent runs table to
+// ~3000px inside its scroll wrap.
+describe('drawer + runs-table long-word CSS', () => {
+  it('wraps drawer titles/details and fixes runs-table layout', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.drawer-head h3 \{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.detail-list dd \{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.runs-table \{ table-layout: fixed; width: 100%; \}/)
+    expect(css).toMatch(/\.runs-table td \{ overflow-wrap: anywhere; \}/)
+  })
+})
+
+// Regression (sweep 2026-12-31 04:54): a memory card title that is
+// one long unbroken string stretched the card past the viewport
+// (tablet page scroll, phone clip); a long project name pushed the
+// status badge half outside its card; the Budgets by-employee
+// table was ~1339px wide on a 390px phone.
+describe('memory/project/budget long-word CSS', () => {
+  it('shrinks and wraps memory cards, project heads, budget tables', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.memory-grid > \* \{ min-width: 0; \}/)
+    expect(css).toMatch(/\.memory-card-head strong \{[^}]*overflow-wrap: anywhere/)
+    expect(css).toMatch(/\.project-card-head \{ flex-wrap: wrap; \}/)
+    expect(css).toMatch(/\.project-card-head \.status-badge \{ flex: none; \}/)
+    expect(css).toMatch(/\.budgets-section \.ux-table \{ table-layout: fixed;/)
+    expect(css).toMatch(/\.budgets-section \.ux-table td \{ overflow-wrap: anywhere; \}/)
+  })
+})
+
+// Regression (sweep 2026-12-31 06:54): on phones the presence chip's
+// max-width:100% was relative to an unconstrained <li>, so a very
+// long unbroken employee name made a 1225px chip on a 390px phone.
+describe('.presence-list mobile CSS', () => {
+  it('caps the list item so the chip ellipsis can engage', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.presence-list li\{max-width:100%;min-width:0\}/)
+  })
+})
+
+// Regression (real-use sweep 2026-12-31 07:54): a short Arabic
+// company name in the LTR sidebar hugged the far edge (dir="auto"
+// makes text-align:start the right side), leaving a ~70px gap after
+// the avatar. Align to the UI direction; dir="auto" stays so long
+// names still truncate at their logical end.
+describe('.company-switcher-text strong CSS', () => {
+  it('aligns the company name to the UI inline start', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.app\[dir="ltr"\] \.company-switcher-text strong \{ text-align: left; \}/)
+    expect(css).toMatch(/\.app\[dir="rtl"\] \.company-switcher-text strong \{ text-align: right; \}/)
+  })
+})

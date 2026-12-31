@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { notify } from './Toasts'
+import { notify, notifyAction } from './Toasts'
 import { friendlyError } from '../shared/errors'
 import { requestCountsRefresh } from '../shared/countsRefresh'
 import {
@@ -150,9 +150,15 @@ export function CompaniesSection({
   }
 
   const handleUpdateCompany = async (id: string) => {
-    if (!editName.trim() || busyId) return
+    if (busyId) return
+    if (!editName.trim()) {
+      setError({ msg: t("أدخل اسم الشركة"), retry: false })
+      document.getElementById(`company-edit-name-${id}`)?.focus()
+      return
+    }
     if (companies.some(c => c.id !== id && c.name.trim().toLowerCase() === editName.trim().toLowerCase())) {
       setError({ msg: t("توجد شركة بنفس الاسم بالفعل. اختر اسمًا مختلفًا."), retry: false })
+      document.getElementById(`company-edit-name-${id}`)?.focus()
       return
     }
     setBusyId(id)
@@ -182,7 +188,18 @@ export function CompaniesSection({
     setBusyId(company.id)
     try {
       const archivedCompany = await archiveCompany(company.id)
-      notify('success', t("تمت أرشفة الشركة"))
+      const wasSelected = selectedCompanyId === company.id
+      // Archiving is one click with no confirm; give it the same Undo
+      // every other reversible action gets (sweep 2026-12-31 06:54).
+      notifyAction(t("تمت أرشفة الشركة"), t("تراجع"), () => {
+        restoreCompany(company.id).then(restored => {
+          setCompanies(prev => prev.map(c => c.id === company.id ? restored : c))
+          if (wasSelected) {
+            onSelectedRemoved?.(company.id)
+            onRenamed?.(company.id, restored.name)
+          }
+        }).catch(() => notify('error', t("تعذر التراجع عن التعديل.")))
+      }, 'success')
       setError(null)
       const next = companies.map(c => c.id === company.id ? archivedCompany : c)
       setCompanies(next)

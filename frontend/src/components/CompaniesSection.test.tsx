@@ -89,6 +89,38 @@ describe('CompaniesSection owner controls', () => {
     await waitFor(() => expect(screen.queryByText('Mine')).toBeNull())
   })
 
+  // Sweep 2026-12-31 06:54: archiving is one click, no confirm, and
+  // its toast had no Undo unlike every other reversible action.
+  it('archive toast offers Undo that restores and reselects', async () => {
+    vi.mocked(archiveCompany).mockResolvedValue(
+      company({ id: 'own', name: 'Mine', status: 'archived', my_role: 'owner' }),
+    )
+    vi.mocked(restoreCompany).mockResolvedValue(
+      company({ id: 'own', name: 'Mine', status: 'active', my_role: 'owner' }),
+    )
+    const onSelectedRemoved = vi.fn()
+    const toasts: Array<{ actionLabel?: string; onAction?: () => void }> = []
+    const onToast = (e: Event) => toasts.push((e as CustomEvent).detail)
+    window.addEventListener('nexus-toast', onToast)
+    try {
+      render(
+        <CompaniesSection userId="u1" selectedCompanyId="own"
+          onSelectedRemoved={onSelectedRemoved} />,
+      )
+      await screen.findByText('Mine')
+      fireEvent.click(screen.getAllByRole('button', { name: 'أرشفة' })[0])
+      await waitFor(() => expect(screen.queryByText('Mine')).toBeNull())
+      const undo = toasts.find(x => x.actionLabel === 'تراجع')
+      expect(undo).toBeTruthy()
+      undo?.onAction?.()
+      await waitFor(() => expect(restoreCompany).toHaveBeenCalledWith('own'))
+      expect(await screen.findByText('Mine')).toBeInTheDocument()
+      expect(onSelectedRemoved).toHaveBeenLastCalledWith('own')
+    } finally {
+      window.removeEventListener('nexus-toast', onToast)
+    }
+  })
+
   it('hard delete needs confirm; cancelling does nothing', async () => {
     vi.mocked(window.confirm).mockReturnValue(false)
     render(<CompaniesSection userId="u1" selectedCompanyId="own" />)

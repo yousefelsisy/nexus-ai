@@ -1,3 +1,4 @@
+import unicodedata
 from datetime import datetime
 
 import structlog
@@ -22,7 +23,7 @@ from app.errors import (
 )
 from app.models.employee import Employee, EmployeeRank, EmployeeTaskScope
 from app.number_validation import MoneyOrNone
-from app.text_validation import clean_display_name
+from app.text_validation import OptionalMultilineText, clean_display_name
 
 logger = structlog.get_logger()
 
@@ -32,10 +33,22 @@ router = APIRouter(prefix="/employees", tags=["employees"])
 def _clean_model_id(v: str | None) -> str | None:
     # Model ids land in a String(255) column and are sent verbatim to
     # the provider; unbounded/control-char values (10k chars, NUL, bidi
-    # overrides) were accepted and stored. Same rules as display names.
+    # overrides) were accepted and stored. Same rules as display names,
+    # plus: a model id is an identifier, not prose — invisible
+    # characters inside it (zero-width space/joiner, BOM, soft hyphen,
+    # NBSP and other non-ASCII spaces) were stored and then sent to
+    # the provider, which rejects the unknown model with an opaque
+    # error (sweep 2026-12-31 08:36 backend). Reject them here with a
+    # clear message instead.
     if v is None:
         return v
-    return clean_display_name(v, "Model")
+    cleaned = clean_display_name(v, "Model")
+    for ch in cleaned:
+        if ch == " ":
+            continue
+        if unicodedata.category(ch) in ("Cf", "Zs", "Zl", "Zp"):
+            raise ValueError("Model cannot contain invisible characters")
+    return cleaned
 
 
 def _clean_action_permissions(v: dict | None) -> dict | None:
@@ -93,7 +106,7 @@ class EmployeeCreate(BaseModel):
 
     name: str = Field(min_length=1, max_length=255)
     role: str = Field(min_length=1, max_length=255)
-    system_prompt: str | None = Field(default=None, max_length=100_000)
+    system_prompt: OptionalMultilineText = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = Field(default=None, max_length=255)
     per_task_cap_usd: MoneyOrNone
@@ -180,7 +193,7 @@ class EmployeeUpdate(BaseModel):
 
     name: str | None = Field(default=None, max_length=255)
     role: str | None = Field(default=None, max_length=255)
-    system_prompt: str | None = Field(default=None, max_length=100_000)
+    system_prompt: OptionalMultilineText = Field(default=None, max_length=100_000)
     provider_connection_id: str | None = None
     provider_model_id: str | None = Field(default=None, max_length=255)
     per_task_cap_usd: MoneyOrNone

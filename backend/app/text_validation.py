@@ -9,6 +9,9 @@ Arabic, emoji ZWJ sequences, combining marks — stays allowed.
 """
 
 import unicodedata
+from typing import Annotated
+
+from pydantic import AfterValidator
 
 # Bidi embedding/override/isolate controls and directional marks.
 _BIDI_CONTROLS = frozenset(
@@ -32,6 +35,14 @@ def clean_display_name(value: str, field: str = "Name") -> str:
             unicodedata.category(ch) == "Cc"
             or ch in _BIDI_CONTROLS
             or 0xE0000 <= ord(ch) <= 0xE007F
+            # BOM (U+FEFF) and soft hyphen (U+00AD) render as
+            # nothing inside a name, making invisible twins of an
+            # existing entry ("Acme" vs "<BOM>Acme") that lists,
+            # search and exports cannot tell apart; neither has a
+            # legitimate use in a display name (sweep 2026-12-31
+            # 08:36 backend). ZWJ/ZWNJ stay allowed: emoji and
+            # Arabic/Persian names need them.
+            or ch in "\ufeff\u00ad"
         ):
             raise ValueError(f"{field} cannot contain control characters")
     cleaned = value.strip()
@@ -59,6 +70,57 @@ _INVISIBLE_CATEGORIES = frozenset({"Cf", "Cc", "Zl", "Zp", "Zs", "Mn", "Me"})
 
 def _is_visible(ch: str) -> bool:
     return ch not in _BLANK_GLYPHS and unicodedata.category(ch) not in _INVISIBLE_CATEGORIES
+
+
+# Bidi embeddings/overrides/isolates (not LRM/RLM, which are
+# legitimate in mixed Arabic/Latin prose).
+_BIDI_OVERRIDES = frozenset(
+    chr(c) for c in (0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069)
+)
+
+
+def clean_multiline_text(value: str, field: str = "Message") -> str:
+    """Reject control/bidi-override characters in free-form text.
+
+    Chat and meeting-intervention messages are stored verbatim,
+    rendered in transcripts and forwarded to providers. NUL, ESC
+    and other C0/C1 controls have no legitimate use there (they
+    corrupt exports/logs and smuggle terminal escapes), and a
+    bidi override (U+202E) makes the stored text display reversed
+    — the same spoofing clean_display_name blocks in names.
+    Newlines, tabs and ordinary Unicode (Arabic, LRM/RLM marks,
+    emoji ZWJ) stay allowed. Returns the value unchanged; callers
+    strip as before.
+    """
+    for ch in value:
+        if ch in "\n\r\t":
+            continue
+        if (
+            unicodedata.category(ch) == "Cc"
+            or ch in _BIDI_OVERRIDES
+            or 0xE0000 <= ord(ch) <= 0xE007F
+        ):
+            raise ValueError(f"{field} cannot contain control characters")
+    return value
+
+
+def clean_optional_multiline_text(value: str | None, field: str = "Text") -> str | None:
+    """Optional-field variant: None passes through, values are cleaned."""
+    if value is None:
+        return None
+    return clean_multiline_text(value, field)
+
+
+# Shared request-field types (sweep 2026-12-31 04:54 backend): the
+# chat/intervene guard from the 03:54 cycle, applied to every other
+# multiline field that was still storing NUL/ESC/bidi-override
+# characters verbatim (task prompt, descriptions, system prompts,
+# agenda, scenario, memory/skill/board/project text, ...). Arabic,
+# emoji, tabs and newlines still pass.
+MultilineText = Annotated[str, AfterValidator(lambda v: clean_multiline_text(v, "Text"))]
+OptionalMultilineText = Annotated[
+    str | None, AfterValidator(lambda v: clean_optional_multiline_text(v, "Text"))
+]
 
 
 def clean_optional_display_name(value: str | None, field: str = "Name") -> str | None:

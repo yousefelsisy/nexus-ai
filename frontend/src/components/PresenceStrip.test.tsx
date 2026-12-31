@@ -78,3 +78,24 @@ describe('PresenceStrip refresh', () => {
     }
   })
 })
+
+describe('PresenceStrip avatar initials (sweep 2026-12-31 07:54)', () => {
+  it('emoji-first and Arabic names get readable two-letter initials', async () => {
+    mockPresence.mockResolvedValue({
+      company_id: 'c1', generated_at: '', active_tasks: [], pending_approvals: [],
+      live: { poll_url: '', events_url: '', recommended_poll_seconds: 5 },
+      summary: { employees_total: 2, employees_active: 2, working: 0, waiting_approval: 0, waiting_input: 0, blocked: 0, idle: 2, tasks_by_status: {}, active_tasks: 0, pending_approvals: 0, unread_notifications: 0 },
+      employees: [
+        { employee_id: 'e1', name: '🚀 Rocket Person', title: 'Analyst', status: 'idle', status_text: 'Available', current_task: null },
+        { employee_id: 'e2', name: 'أحمد محمد السيد', title: 'Manager', status: 'idle', status_text: 'Available', current_task: null },
+      ],
+    } as never)
+    const { container } = render(<PresenceStrip companyId="c1" onNavigate={vi.fn()} />)
+    expect(await screen.findByText('الحضور')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('إظهار شريط الحضور'))
+    await screen.findByText('🚀 Rocket Person')
+    const avatars = [...container.querySelectorAll('.presence-avatar')].map(e => e.textContent)
+    expect(avatars).toContain('RP')
+    expect(avatars).toContain('أ\u200Cم')
+  })
+})

@@ -42,12 +42,19 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
 
     setLoading(true)
 
+    let failed = false
     try {
       onRegisterSuccess(await register(email, password, rememberMe))
     } catch (err) {
+      failed = true
       setErrors([friendlyError(err, t("فشل التسجيل"))])
     } finally {
       setLoading(false)
+      // Same focus loss as LoginForm (sweep 2026-12-31 05:54): the
+      // disabled inputs dropped focus to <body> on a server error.
+      if (failed) requestAnimationFrame(() => {
+        document.getElementById('email-register')?.focus()
+      })
     }
   }
 

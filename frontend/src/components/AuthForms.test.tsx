@@ -121,3 +121,23 @@ describe('email autocomplete (sweep 2026-12-29 17:54)', () => {
     expect(screen.getByLabelText('Email').getAttribute('autocomplete')).toBe('email')
   })
 })
+
+// Sweep 2026-12-31 05:54: a wrong password dropped focus to <body>
+// (inputs disabled while loading) and the error had no live region.
+describe('login failure focus (sweep 2026-12-31 05:54)', () => {
+  it('announces the error and returns focus to the password field', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false, status: 401,
+      json: async () => ({ detail: 'Incorrect email or password' }),
+    })
+    render(<LoginForm onLoginSuccess={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'owner@example.com' } })
+    const pw = screen.getByLabelText('Password')
+    fireEvent.change(pw, { target: { value: 'wrongpass999' } })
+    pw.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Incorrect email or password')
+    await waitFor(() => expect(document.activeElement?.id).toBe('password'))
+  })
+})

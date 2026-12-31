@@ -26,6 +26,7 @@ from app.models.approval_request import (
     ApprovalStatus,
 )
 from app.models.task import Task, TaskStatus
+from app.text_validation import OptionalMultilineText
 
 logger = structlog.get_logger()
 
@@ -58,8 +59,11 @@ class ApprovalAction(BaseModel):
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    reason: str | None = Field(default=None, max_length=2000)
-    reviewer_note: str | None = Field(default=None, max_length=2000)
+    # OptionalMultilineText: a reject reason lands in task.error and
+    # the reviewer note in sync events; NUL/bidi must not be stored
+    # (real-use sweep 2026-12-31 05:54 backend).
+    reason: OptionalMultilineText = Field(default=None, max_length=2000)
+    reviewer_note: OptionalMultilineText = Field(default=None, max_length=2000)
 
 
 async def get_approval_in_company(approval_id: str, company_id: str) -> ApprovalRequest | None:

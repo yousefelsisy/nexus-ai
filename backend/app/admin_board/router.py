@@ -15,6 +15,7 @@ from app.models.employee import Employee
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
 from app.models.proposal import Proposal, ProposalStatus
 from app.models.task import Task, TaskStatus
+from app.text_validation import OptionalMultilineText
 
 router = APIRouter(prefix="/admin-board", tags=["admin-board"])
 
@@ -29,7 +30,9 @@ class ActionIn(BaseModel):
     kind: str = Field(max_length=32)
     item_id: str
     decision: str = Field(max_length=32)
-    note: str | None = Field(default=None, max_length=2000)
+    # OptionalMultilineText: a reply note is appended to the task
+    # prompt; NUL/bidi must not be stored (sweep 2026-12-31 05:54).
+    note: OptionalMultilineText = Field(default=None, max_length=2000)
 
 
 @router.get("")

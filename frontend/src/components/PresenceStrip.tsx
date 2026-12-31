@@ -5,6 +5,7 @@ import {
   type SyncStatus, type WorkStatusSummary,
 } from '../api/ux'
 import { t, formatNumber } from '../i18n'
+import { avatarInitials } from '../shared/initials'
 
 /**
  * Live work-status strip (feature 4): who is working on what, what is
@@ -110,7 +111,6 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
 
   const waitingPeople = people.filter(p => p.status === 'waiting_approval' || p.status === 'waiting_input').length
   const idle = people.filter(p => p.status === 'idle' || p.status === 'paused').length
-  const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase()
 
   return (
     <section className="presence-strip" data-tour="presence" aria-label={t("حالة العمل المباشرة")}>
@@ -137,7 +137,7 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
           {sorted.length > 0 && (
             <span className="avatar-stack" aria-hidden="true">
               {sorted.slice(0, 4).map(p => (
-                <span key={p.employee_id} className={`avatar-stack-item presence-${p.status}`}>{initials(p.name)}</span>
+                <span key={p.employee_id} className={`avatar-stack-item presence-${p.status}`}>{avatarInitials(p.name)}</span>
               ))}
               {sorted.length > 4 && <span className="avatar-stack-item avatar-stack-more">+{sorted.length - 4}</span>}
             </span>
@@ -184,7 +184,7 @@ export function PresenceStrip({ companyId, onNavigate }: { companyId: string; on
                   onClick={() => onNavigate(targetView(p.status))}
                   title={p.current_task ? `${p.name} — ${p.current_task.title}` : p.name}
                 >
-                  <span className="presence-avatar" aria-hidden="true">{p.name.trim().slice(0, 1)}</span>
+                  <span className="presence-avatar" aria-hidden="true">{avatarInitials(p.name)}</span>
                   <span className="presence-meta">
                     <span className="presence-name">{p.name}</span>
                     <span className="presence-state">

@@ -437,4 +437,37 @@ describe('TeamSection', () => {
       confirmSpy.mockRestore()
     }
   })
+
+  // Sweep 2026-12-31 07:54: the invite dialog never took focus,
+  // ignored Escape, dropped focus to <body> on Cancel, and its
+  // number fields snapped a cleared value to 0 (typing made "05").
+  it('invite dialog takes focus, Escape closes and returns focus, numbers clear', async () => {
+    setupDefaultMocks()
+    render(<TeamSection companyId={companyId} />)
+    const open = await screen.findByRole('button', { name: 'إنشاء دعوة جديدة' })
+    open.focus()
+    fireEvent.click(open)
+    const role = await screen.findByLabelText('الدور')
+    await waitFor(() => expect(document.activeElement).toBe(role))
+    const expiry = screen.getByLabelText('انتهاء الصلاحية (ساعات)') as HTMLInputElement
+    fireEvent.change(expiry, { target: { value: '' } })
+    expect(expiry.value).toBe('')
+    fireEvent.change(expiry, { target: { value: '5' } })
+    expect(expiry.value).toBe('5')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(open)
+  })
+
+  it('invite create with out-of-range expiry focuses the field', async () => {
+    setupDefaultMocks()
+    render(<TeamSection companyId={companyId} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'إنشاء دعوة جديدة' }))
+    const expiry = await screen.findByLabelText('انتهاء الصلاحية (ساعات)')
+    fireEvent.change(expiry, { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/بين/)
+    expect(document.activeElement).toBe(expiry)
+  })
+
 })

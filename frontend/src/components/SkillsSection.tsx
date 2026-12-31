@@ -88,9 +88,15 @@ export function SkillsSection({ companyId }: { companyId: string }) {
       {loading && skills.length === 0 && <p className="section-loading" role="status">{t("جاري التحميل...")}</p>}
       <div className="form-group">
         <label htmlFor="skills-employee">{t("الموظف")}</label>
-        <select id="skills-employee" value={empId} onChange={e => setEmpId(e.target.value)}>
+        <select id="skills-employee" value={empId} onChange={e => setEmpId(e.target.value)}
+          aria-describedby={employees.length === 0 ? 'skills-no-employees' : undefined}>
           {employees.map(e => <option key={e.id} value={e.id}>{e.name} — {e.role}</option>)}
         </select>
+        {employees.length === 0 && !loading && (
+          <p id="skills-no-employees" className="muted" role="status" style={{ margin: '6px 0 0' }}>
+            {t("لا موظفين بعد — أضف أول موظف لترى حضور الفريق هنا.")}
+          </p>
+        )}
       </div>
 
       <h3>{t("مكتبة المهارات")}</h3>
@@ -125,7 +131,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
         <div className="form-group"><label htmlFor="skill-name">{t("الاسم")}</label><input id="skill-name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
         <div className="form-group"><label htmlFor="skill-description">{t("الوصف")}</label><input id="skill-description" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
         <div className="form-group"><label htmlFor="skill-instructions">{t("التعليمات")}</label><textarea id="skill-instructions" rows={5} value={form.instructions} onChange={e => setForm({ ...form, instructions: e.target.value })} /></div>
-        <button className="btn btn-primary" onClick={() => { if (!form.name.trim() || !form.instructions.trim()) { setMsg(t("أدخل اسم المهارة وتعليماتها")); return } act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة")) }}>{t("إنشاء")}</button>
+        <button className="btn btn-primary" onClick={() => { if (!form.name.trim() || !form.instructions.trim()) { setMsg(t("أدخل اسم المهارة وتعليماتها")); document.getElementById(!form.name.trim() ? 'skill-name' : 'skill-instructions')?.focus(); return } act(() => api.createSkill({ company_id: companyId, ...form }), t("تم إنشاء المهارة")) }}>{t("إنشاء")}</button>
       </div>
 
       <h3>{t("استيراد مهارة")}</h3>

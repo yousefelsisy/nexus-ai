@@ -435,8 +435,8 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const [unsavedChanges, setUnsavedChanges] = useState(false)
   const [showDetailPanel, setShowDetailPanel] = useState<{ employee: EmployeePresence; deskId: string } | null>(null)
   const [renameInput, setRenameInput] = useState<string | null>(null)
-  const [resizeWidth, setResizeWidth] = useState(0)
-  const [resizeHeight, setResizeHeight] = useState(0)
+  const [resizeWidth, setResizeWidth] = useState('')
+  const [resizeHeight, setResizeHeight] = useState('')
   const [versionConflict, setVersionConflict] = useState(false)
   const [layoutUpdateNotice, setLayoutUpdateNotice] = useState(false)
   const [viewMode, setViewModeState] = useState<'2d' | '3d'>(initialViewMode)
@@ -1309,8 +1309,8 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
     // 2D floor, 3D floor and office_size never disagree.
     if (item.type === 'room' && isMainRoom(layoutData, item.item.id)) {
       resizeOffice(nextW, nextH)
-      setResizeWidth(nextW)
-      setResizeHeight(nextH)
+      setResizeWidth(String(nextW))
+      setResizeHeight(String(nextH))
       return
     }
     const key = itemKey(item.type)
@@ -1325,8 +1325,8 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
         : resized
       return growOfficeToFit(joined, { ...item.item, w: nextW, h: nextH })
     })
-    setResizeWidth(nextW)
-    setResizeHeight(nextH)
+    setResizeWidth(String(nextW))
+    setResizeHeight(String(nextH))
   }
 
   const handleResizeChange = (dimension: 'width' | 'height', delta: number) => {
@@ -1426,8 +1426,8 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
   const selectedW = selected?.item.w
   const selectedH = selected?.item.h
   useEffect(() => {
-    setResizeWidth(selectedW ?? 0)
-    setResizeHeight(selectedH ?? 0)
+    setResizeWidth(selectedW != null ? String(selectedW) : '')
+    setResizeHeight(selectedH != null ? String(selectedH) : '')
   }, [selectedId, selectedW, selectedH])
 
   const building = tool !== 'select' || draggedItem?.type === 'wall' || draggedItem?.type === 'door'
@@ -2523,23 +2523,23 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
               <div className="property-row">
                 <label>{t("العرض:")}</label>
                 <div className="stepper">
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', -1)}>−</button>
+                  <button type="button" className="btn btn-secondary" aria-label={t("تقليل العرض")} onClick={() => handleResizeChange('width', -1)}>−</button>
                   <input type="number" min={1} aria-label={t("العرض")} value={resizeWidth}
-                    onChange={(e) => setResizeWidth(parseInt(e.target.value) || 0)}
-                    onBlur={() => applyResize(resizeWidth, selected.item.h)}
-                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(resizeWidth, selected.item.h)} />
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('width', 1)}>+</button>
+                    onChange={(e) => setResizeWidth(e.target.value)}
+                    onBlur={() => applyResize(parseInt(resizeWidth) || selected.item.w, selected.item.h)}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(parseInt(resizeWidth) || selected.item.w, selected.item.h)} />
+                  <button type="button" className="btn btn-secondary" aria-label={t("زيادة العرض")} onClick={() => handleResizeChange('width', 1)}>+</button>
                 </div>
               </div>
               <div className="property-row">
-                <label>{t("الارتفاع:")}</label>
+                <label>{t("العمق:")}</label>
                 <div className="stepper">
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', -1)}>−</button>
+                  <button type="button" className="btn btn-secondary" aria-label={t("تقليل العمق")} onClick={() => handleResizeChange('height', -1)}>−</button>
                   <input type="number" min={1} aria-label={t("العمق")} value={resizeHeight}
-                    onChange={(e) => setResizeHeight(parseInt(e.target.value) || 0)}
-                    onBlur={() => applyResize(selected.item.w, resizeHeight)}
-                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(selected.item.w, resizeHeight)} />
-                  <button className="btn btn-secondary" onClick={() => handleResizeChange('height', 1)}>+</button>
+                    onChange={(e) => setResizeHeight(e.target.value)}
+                    onBlur={() => applyResize(selected.item.w, parseInt(resizeHeight) || selected.item.h)}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(selected.item.w, parseInt(resizeHeight) || selected.item.h)} />
+                  <button type="button" className="btn btn-secondary" aria-label={t("زيادة العمق")} onClick={() => handleResizeChange('height', 1)}>+</button>
                 </div>
               </div>
             </div>

@@ -119,9 +119,10 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
 
   const handleCreateDepartment = async () => {
     if (creating) return
-    if (!createName.trim()) { setCreateError(t("املأ جميع الحقول المطلوبة")); return }
+    if (!createName.trim()) { setCreateError(t("املأ جميع الحقول المطلوبة")); document.getElementById('dept-name')?.focus(); return }
     if (departments.some(d => d.name.trim().toLowerCase() === createName.trim().toLowerCase())) {
       setCreateError(t("يوجد قسم بنفس الاسم بالفعل في هذه الشركة. اختر اسمًا مختلفًا."))
+      document.getElementById('dept-name')?.focus()
       return
     }
     setCreating(true)

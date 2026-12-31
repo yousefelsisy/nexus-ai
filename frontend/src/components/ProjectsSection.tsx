@@ -168,7 +168,13 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
         <h3>{editing ? t("تعديل مشروع") : t("مشروع جديد")}</h3>
         <div className="form-group">
           <label htmlFor="project-name">{t("اسم المشروع")}</label>
-          <input id="project-name" required value={name} onChange={e => setName(e.target.value)} />
+          <input id="project-name" required value={name} onChange={e => setName(e.target.value)}
+            aria-describedby={name && !name.trim() ? 'project-name-hint' : undefined} />
+          {name && !name.trim() && (
+            <p id="project-name-hint" className="muted" role="status" style={{ margin: '6px 0 0' }}>
+              {t("لا يمكن ترك هذا الحقل فارغًا.")}
+            </p>
+          )}
         </div>
         <div className="form-group">
           <label htmlFor="project-desc">{t("الوصف")}</label>

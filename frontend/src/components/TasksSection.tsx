@@ -47,7 +47,8 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
   const titleRef = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<PlanPreview | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
-  const [expectedTokens, setExpectedTokens] = useState(2000)
+  const [expectedTokens, setExpectedTokens] = useState('2000')
+  const expectedTokensValue = Math.min(200000, Math.max(0, Number(expectedTokens) || 0))
   const [runPreview, setRunPreview] = useState<{ task: TaskPublic; preview: PlanPreview } | null>(null)
   // Escape closes the plan-preview dialog, like the other modals
   // (sweep 2026-12-28: it was the one dialog Esc did nothing on).
@@ -126,7 +127,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
 
   const handleCreateTask = async () => {
     if (submitting) return
-    if (!newTitle.trim() || !newPrompt.trim() || !selectedEmployeeId) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); return }
+    if (!newTitle.trim() || !newPrompt.trim() || !selectedEmployeeId) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); document.getElementById(!newTitle.trim() ? 'task-title' : !newPrompt.trim() ? 'task-prompt' : 'task-employee')?.focus(); return }
     setFormError(null)
     setSubmitting(true)
     try {
@@ -166,7 +167,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
         title: task.title,
         goal: task.prompt,
         employee_ids: task.employee_id ? [task.employee_id] : [],
-        expected_completion_tokens_per_step: expectedTokens,
+        expected_completion_tokens_per_step: expectedTokensValue,
       })
       // A slower preview for another task/company must not replace
       // the one the user asked for last.
@@ -177,7 +178,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
   }
 
   const handlePreviewPlan = async () => {
-    if (!newPrompt.trim()) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); return }
+    if (!newPrompt.trim()) { setFormError(t("املأ العنوان والتوجيه واختر موظفًا")); document.getElementById('task-prompt')?.focus(); return }
     const seq = ++previewSeqRef.current
     const snapshot = { newTitle, newPrompt, selectedEmployeeId, expectedTokens }
     setPreviewBusy(true)
@@ -187,7 +188,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
         title: newTitle.trim() || undefined,
         goal: newPrompt.trim(),
         employee_ids: selectedEmployeeId ? [selectedEmployeeId] : [],
-        expected_completion_tokens_per_step: expectedTokens,
+        expected_completion_tokens_per_step: expectedTokensValue,
       })
       // Discard if the draft changed while the preview was loading:
       // the estimate no longer describes what is in the form.
@@ -304,7 +305,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
           <div className="form-group advanced-only">
             <label>{t("رموز الإخراج المتوقعة لكل خطوة")}</label>
             <input type="number" min={0} max={200000} step={100} value={expectedTokens}
-              onChange={e => setExpectedTokens(Math.min(200000, Math.max(0, Number(e.target.value) || 0)))} />
+              onChange={e => setExpectedTokens(e.target.value)} />
           </div>
           {draftMeta.restored && (
             <p className="ux-draft-note" role="status">

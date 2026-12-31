@@ -1231,5 +1231,12 @@
   "إلغاء الدعوة": "Revoke invite",
   "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue.",
   "لا يمكن ترك هذا الحقل فارغًا.": "This field cannot be left empty.",
-  "القيمة يجب أن تكون بين {min} و{max}.": "The value must be between {min} and {max}."
+  "القيمة يجب أن تكون بين {min} و{max}.": "The value must be between {min} and {max}.",
+  "تقليل العرض": "Decrease width",
+  "زيادة العرض": "Increase width",
+  "تقليل العمق": "Decrease depth",
+  "زيادة العمق": "Increase depth",
+  "العمق:": "Depth:",
+  "رابط المزود غير صالح. أدخل رابطًا يبدأ بـ http:// أو https://": "The provider URL is not valid. Enter a URL starting with http:// or https://",
+  "الإشعارات محظورة من إعدادات المتصفح. اسمح بها من إعدادات الموقع في المتصفح ثم حدّث الصفحة.": "Notifications are blocked in your browser settings. Allow them in the browser's site settings, then reload the page."
 }

@@ -39,6 +39,9 @@ def _blocked_paths() -> dict:
     dirs = [
         home / ".ssh", home / ".nexus-ai", home / ".aws",
         home / ".gnupg", home / ".kube", home / ".docker",
+        # /proc/<pid>/environ leaks the parent server environment;
+        # /dev holds raw disks (sweep 2026-12-31 07:54 backend).
+        Path("/proc"), Path("/sys"), Path("/dev"),
     ]
     for env in ("NEXUS_SECRET_DIR", "NEXUS_DATA_DIR"):
         if os.environ.get(env):
@@ -106,11 +109,40 @@ def _is_credential(name):
 # working for public names).
 _NONPUBLIC = [ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
-    "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7",
-    "fe80::/10")]
+    "172.16.0.0/12", "192.168.0.0/16", "::1/128", "::/128",
+    "fc00::/7", "fe80::/10",
+    # IPv4-mapped (all of it: the OS connects ::ffff:127.0.0.1 to
+    # loopback, and plain IPv4 stays available for public targets),
+    # IPv4-compatible/reserved ::/96 (covers :: unspecified and
+    # ::127.0.0.1), and local-use NAT64. These matched no net above
+    # (version mismatch / is_global=True), so sandboxed code
+    # connected to ::ffff:127.0.0.1 and :: past the guard
+    # (sweep 2026-12-31 08:44 backend).
+    "::ffff:0:0/96", "::/96", "64:ff9b:1::/48")]
+
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+
+def _embedded_ipv4(ip):
+    if ip.version != 6:
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64_WELL_KNOWN:
+        return ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
+    return None
 
 def _ip_nonpublic(ip):
-    return any(ip.version == net.version and ip in net for net in _NONPUBLIC)
+    if any(ip.version == net.version and ip in net for net in _NONPUBLIC):
+        return True
+    embedded = _embedded_ipv4(ip)
+    if embedded is not None and not embedded.is_global:
+        # 198.18.0.0/15 fake-IP answers stay reachable, as above.
+        return embedded not in ipaddress.ip_network("198.18.0.0/15")
+    return False
 
 def _literal_ip(host):
     try:

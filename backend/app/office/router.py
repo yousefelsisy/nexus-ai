@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import structlog
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select, update
 
 from app import db
@@ -52,7 +52,7 @@ class LayoutUpdateBody(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     layout: str = Field(max_length=2_000_000)
-    version: int = Field(ge=0, le=1_000_000_000)
+    version: StrictInt = Field(ge=0, le=1_000_000_000)
 
 
 class AssignBody(BaseModel):
@@ -297,16 +297,24 @@ async def update_layout(
         if layout.version != body.version:
             raise ConflictError(f"Layout version conflict: expected {body.version}, got {layout.version}")
 
-        # Validate employee assignments belong to company
-        if layout_data.desks:
-            for desk in layout_data.desks:
-                if desk.employee_id:
-                    emp_stmt = select(Employee).where(
-                        Employee.id == desk.employee_id, Employee.company_id == company_id
-                    )
-                    emp = (await session.execute(emp_stmt)).scalar_one_or_none()
-                    if not emp:
-                        raise ValidationError(f"Employee {desk.employee_id} not found in company")
+        # Validate employee assignments belong to company. Desk
+        # assignments were checked; a detected room's head_employee_id
+        # was not, so a bogus/cross-company head was stored and echoed
+        # to every viewer (sweep 2026-12-31 03:54 backend).
+        _referenced_employee_ids = {
+            desk.employee_id for desk in layout_data.desks if desk.employee_id
+        } | {
+            room.head_employee_id
+            for room in layout_data.detected_rooms
+            if room.head_employee_id
+        }
+        for employee_id in _referenced_employee_ids:
+            emp_stmt = select(Employee).where(
+                Employee.id == employee_id, Employee.company_id == company_id
+            )
+            emp = (await session.execute(emp_stmt)).scalar_one_or_none()
+            if not emp:
+                raise ValidationError(f"Employee {employee_id} not found in company")
 
         # Atomic optimistic lock: the version predicate is part of the UPDATE,
         # so concurrent saves with the same version cannot both succeed

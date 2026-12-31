@@ -37,7 +37,7 @@ from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
 from app.models.proposal import Proposal, ProposalStatus
 from app.models.task import Task, TaskStatus
-from app.text_validation import clean_display_name
+from app.text_validation import OptionalMultilineText, clean_display_name, clean_multiline_text
 
 logger = structlog.get_logger()
 
@@ -97,7 +97,9 @@ class ProposalDecision(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     decision: str = Field(max_length=32)  # "approve", "reject", "forward"
-    note: str | None = Field(default=None, max_length=2000)
+    # OptionalMultilineText: a reject note is stored as the proposal
+    # result; NUL/bidi must not be stored (sweep 2026-12-31 05:54).
+    note: OptionalMultilineText = Field(default=None, max_length=2000)
     action_payload: dict | None = None
 
     @field_validator("action_payload")
@@ -282,6 +284,14 @@ async def execute_action(
         # department list/get response (DepartmentPublic rejects it).
         if dept_data.get("description") is not None and len(dept_data["description"]) > 5000:
             raise ValidationError("dept_data.description must be at most 5000 characters")
+        if dept_data.get("description") is not None:
+            # Same multiline guard as the departments API: executing
+            # a proposal stored a NUL description verbatim (real-use
+            # sweep 2026-12-31 05:54 backend).
+            try:
+                clean_multiline_text(dept_data["description"], "Text")
+            except ValueError as e:
+                raise ValidationError(str(e)) from None
         if dept_data.get("color") is not None:
             import re as _re
 
@@ -345,13 +355,25 @@ async def execute_action(
             _name = clean_display_name(str(_name), "Name")
         except ValueError as e:
             raise ValidationError(str(e)) from None
+        # Same text guards as the employees API: a NUL role and a
+        # bidi system_prompt were stored verbatim on execution
+        # (real-use sweep 2026-12-31 05:54 backend).
+        try:
+            _role = clean_display_name(
+                str(hire_data.get("role") or hr.role_needed), "Role"
+            )[:255]
+            _system_prompt = hr.proposed_system_prompt or hire_data.get("system_prompt")
+            if _system_prompt is not None:
+                clean_multiline_text(str(_system_prompt), "Text")
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
         # Create employee from proposal
         new_emp = Employee(
             company_id=company_id,
             owner_user_id=actor.owner_user_id if actor else hr.created_by_user_id,
             name=str(_name).strip()[:255],
-            role=str(hire_data.get("role") or hr.role_needed)[:255],
-            system_prompt=hr.proposed_system_prompt or hire_data.get("system_prompt"),
+            role=_role,
+            system_prompt=_system_prompt,
             rank=_rank,
             department_id=hire_data.get("department_id") or hr.department_id,
             status=EmployeeStatus.ACTIVE.value,
@@ -407,6 +429,12 @@ async def execute_action(
             raise ValidationError(str(e)) from None
         if not isinstance(_prompt, str) or not _prompt.strip():
             raise ValidationError("task_data.prompt must be a non-empty string")
+        try:
+            # Same multiline guard as the tasks API: a NUL prompt was
+            # stored verbatim on execution (sweep 2026-12-31 05:54).
+            clean_multiline_text(_prompt, "Text")
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
         task = Task(
             company_id=company_id,
             employee_id=actor.id,

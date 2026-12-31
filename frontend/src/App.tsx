@@ -51,6 +51,7 @@ import { GettingStartedWizard } from './components/GettingStartedWizard'
 import { shouldAutoOpenWizardForAccount } from './components/gettingStartedState'
 import { pickInitialCompany, readSelectedCompany, writeSelectedCompany } from './shared/selectedCompany'
 import { useViewportProfile } from './shared/viewport'
+import { avatarInitials } from './shared/initials'
 import { trapTabInModal } from './shared/focusTrap'
 import { getDirection, getLocale, t } from './i18n'
 
@@ -943,10 +944,8 @@ function App() {
   const currentNav = allNavItems.find(i => i.id === view)
     || allNavItems.find(i => i.id === 'office2d')
   const userName = (user?.email || '').split('@')[0] || 'Owner'
-  const userInitials = userName.replace(/[^a-zA-Z\u0600-\u06FF ]/g, ' ').trim().split(/\s+/)
-    .slice(0, 2).map(w => [...w][0]).join('').toUpperCase() || 'N'
-  const companyInitials = (companyName || t("الشركات")).trim().split(/\s+/)
-    .slice(0, 2).map(w => [...w][0]).join('').toUpperCase()
+  const userInitials = avatarInitials(userName)
+  const companyInitials = avatarInitials(companyName || t("الشركات"))
   const roleLabel = myRole === 'owner' ? t("مالك") : myRole === 'member' ? t("عضو")
     : myRole === 'viewer' ? t("مشاهد") : myRole
   const navCount = (id: string): number | null => {

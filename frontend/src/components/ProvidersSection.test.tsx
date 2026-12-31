@@ -104,6 +104,18 @@ describe('ProvidersSection validation error', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('أدخل اسم المزود ورابطه')
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
   })
+
+  // Sweep 2026-12-31 03:54: a filled-in but invalid URL said "Enter
+  // the provider name and URL", sending the user to re-check fields
+  // that were already filled. Name the actual problem.
+  it('invalid provider URL gets its own message', async () => {
+    render(<ProvidersSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'إنشاء مزود جديد' }))
+    fireEvent.change(document.querySelector('#provider-name')!, { target: { value: 'Bad' } })
+    fireEvent.change(document.querySelector('#provider-url')!, { target: { value: 'ht!tp://bad url' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('رابط المزود غير صالح')
+  })
 })
 
 // Cycle hunt 2026-12-30 23:54: deleting a provider unmounted the
@@ -130,3 +142,39 @@ describe('ProvidersSection delete focus', () => {
     expect(screen.queryByText('First')).toBeNull()
   })
 })
+
+// Sweep 2026-12-31 05:54: Explore models disables its own button
+// while probing, dropping focus to <body> for good.
+describe('ProvidersSection probe focus (sweep 2026-12-31 05:54)', () => {
+  beforeEach(() => {
+    vi.mocked(listProviders).mockResolvedValue([provider({ status: 'untested' })])
+    vi.mocked(updateProvider).mockResolvedValue(provider({ status: 'active' }))
+    vi.mocked(probeProvider).mockResolvedValue([
+      { id: 'm1', display_name: 'gpt-4', provider_model_id: 'gpt-4', capabilities: {} },
+    ])
+  })
+  afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+  it('returns focus to the Explore models button after probing', async () => {
+    render(<ProvidersSection />)
+    await screen.findByText('Sweep Local')
+    const btn = screen.getByRole('button', { name: 'استكشاف النماذج' })
+    btn.focus()
+    fireEvent.click(btn)
+    expect(await screen.findByText('gpt-4')).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(btn))
+  })
+})
+
+describe('ProvidersSection empty create focus (sweep 2026-12-31 08:36)', () => {
+  beforeEach(() => { vi.mocked(listProviders).mockResolvedValue([]) })
+  afterEach(() => { cleanup(); vi.clearAllMocks() })
+  it('focuses the first empty field', async () => {
+    render(<ProvidersSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'إنشاء مزود جديد' }))
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(document.activeElement?.id).toBe('provider-name')
+  })
+})
+

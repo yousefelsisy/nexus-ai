@@ -115,3 +115,31 @@ describe('SkillsSection delete focus + long names (cycle hunt 2026-12-31 00:21)'
     } finally { confirmSpy.mockRestore() }
   })
 })
+
+// Sweep 2026-12-31 05:54: creating a skill with an empty name showed
+// the banner at the top but left focus on the Create button far
+// below; focus the first empty field like the import form does.
+describe('SkillsSection empty create focus (sweep 2026-12-31 05:54)', () => {
+  afterEach(() => cleanup())
+  it('focuses the skill name field when name/instructions are empty', async () => {
+    render(<SkillsSection companyId="company-1" />)
+    const create = await screen.findByRole('button', { name: 'إنشاء' })
+    fireEvent.click(create)
+    expect(await screen.findByText('أدخل اسم المهارة وتعليماتها')).toBeInTheDocument()
+    expect(document.activeElement?.id).toBe('skill-name')
+  })
+})
+
+describe('SkillsSection no employees (sweep 2026-12-31 08:36)', () => {
+  afterEach(() => cleanup())
+  it('explains why assign/link are disabled', async () => {
+    const employeesApi = await import('../api/employees')
+    vi.mocked(employeesApi.listEmployees).mockResolvedValueOnce([] as never)
+    render(<SkillsSection companyId="company-1" />)
+    const hint = await screen.findByText(/لا موظفين بعد/)
+    expect(hint.id).toBe('skills-no-employees')
+    expect(document.getElementById('skills-employee')?.getAttribute('aria-describedby'))
+      .toBe('skills-no-employees')
+  })
+})
+

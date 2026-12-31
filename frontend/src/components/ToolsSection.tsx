@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { useModalFocus } from '../shared/modalFocus'
 import {
   listTools,
   listGrants,
@@ -110,6 +111,10 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
     setLoading(false)
   }
 
+  const grantOverlayRef = useModalFocus(showGrantForm)
+  const mcpOverlayRef = useModalFocus(showMcpForm)
+  const discoveredOverlayRef = useModalFocus(!!discoveredTools)
+
   // Escape closes whichever Tools modal is open, like the other
   // sections' dialogs (grant / MCP server / discovered tools).
   useEffect(() => {
@@ -136,6 +141,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   const handleCreateGrant = async () => {
     if (!grantEmployeeId || !grantToolName) {
       setGrantError(t("اختر موظفاً وأداة"))
+      document.getElementById(!grantEmployeeId ? 'grant-employee' : 'grant-tool')?.focus()
       return
     }
 
@@ -146,6 +152,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
       setGrantError(isFilesystem
         ? t("اكتب مجلداً واحداً على الأقل، أو اختر الصلاحية الكاملة")
         : t("اكتب نطاقاً واحداً على الأقل، أو اختر الصلاحية الكاملة"))
+      document.getElementById('grant-scope')?.focus()
       return
     }
 
@@ -222,23 +229,24 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
   }
 
   const handleCreateMcpServer = async () => {
-    if (!mcpName || (mcpTransport === 'stdio' && !mcpCommand) || (mcpTransport === 'http' && !mcpUrl)) {
+    if (!mcpName.trim() || (mcpTransport === 'stdio' && !mcpCommand.trim()) || (mcpTransport === 'http' && !mcpUrl.trim())) {
       setMcpError(t("املأ جميع الحقول المطلوبة"))
+      document.getElementById(!mcpName.trim() ? 'mcp-name' : mcpTransport === 'stdio' ? 'mcp-command' : 'mcp-url')?.focus()
       return
     }
 
     try {
       setMcpError(null)
       const serverData: McpServerCreate = {
-        name: mcpName,
+        name: mcpName.trim(),
         transport: mcpTransport,
         enabled: true,
       }
       if (mcpTransport === 'stdio') {
-        serverData.command = mcpCommand
+        serverData.command = mcpCommand.trim()
         serverData.args = mcpArgs.trim() ? mcpArgs.split(',').map(s => s.trim()) : []
       } else {
-        serverData.url = mcpUrl
+        serverData.url = mcpUrl.trim()
       }
       const server = await createMcpServer(companyId, serverData)
       setMcpServers(prev => [server, ...prev.filter(m => m.id !== server.id)])
@@ -382,7 +390,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         </div>
 
         {showGrantForm && (
-          <div className="modal-overlay" onClick={closeGrantForm} role="dialog" aria-modal="true" aria-label={editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}>
+          <div ref={grantOverlayRef} className="modal-overlay" onClick={closeGrantForm} role="dialog" aria-modal="true" aria-label={editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{editingGrant ? t("تعديل منح الأداة") : t("منح أداة لموظف")}</h3>
               {grantError && <div className="error-message small">{grantError}</div>}
@@ -445,6 +453,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                   </div>
                   {grantAccess === 'restricted' && (
                     <textarea
+                      id="grant-scope"
                       aria-label={grantToolName.startsWith('filesystem.') ? t("المجلدات المسموحة") : t("النطاقات المسموحة")}
                       value={grantScope}
                       onChange={e => setGrantScope(e.target.value)}
@@ -521,13 +530,14 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         </div>
 
         {showMcpForm && (
-          <div className="modal-overlay" onClick={() => setShowMcpForm(false)} role="dialog" aria-modal="true" aria-label={t("إضافة خادم MCP")}>
+          <div ref={mcpOverlayRef} className="modal-overlay" onClick={() => setShowMcpForm(false)} role="dialog" aria-modal="true" aria-label={t("إضافة خادم MCP")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
               <h3>{t("إضافة خادم MCP")}</h3>
               {mcpError && <div className="error-message small">{mcpError}</div>}
               <div className="form-group">
-                <label>{t("الاسم")}</label>
+                <label htmlFor="mcp-name">{t("الاسم")}</label>
                 <input
+                  id="mcp-name"
                   type="text"
                   value={mcpName}
                   onChange={e => setMcpName(e.target.value)}
@@ -535,8 +545,9 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                 />
               </div>
               <div className="form-group">
-                <label>{t("نوع النقل")}</label>
+                <label htmlFor="mcp-transport">{t("نوع النقل")}</label>
                 <select
+                  id="mcp-transport"
                   value={mcpTransport}
                   onChange={e => setMcpTransport(e.target.value as 'stdio' | 'http')}
                 >
@@ -547,8 +558,9 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
               {mcpTransport === 'stdio' && (
                 <>
                   <div className="form-group">
-                    <label>{t("الأمر")}</label>
+                    <label htmlFor="mcp-command">{t("الأمر")}</label>
                     <input
+                      id="mcp-command"
                       type="text"
                       value={mcpCommand}
                       onChange={e => setMcpCommand(e.target.value)}
@@ -556,8 +568,9 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
                     />
                   </div>
                   <div className="form-group">
-                    <label>{t("المعاملات (مفصولة بفواصل)")}</label>
+                    <label htmlFor="mcp-args">{t("المعاملات (مفصولة بفواصل)")}</label>
                     <input
+                      id="mcp-args"
                       type="text"
                       value={mcpArgs}
                       onChange={e => setMcpArgs(e.target.value)}
@@ -568,8 +581,9 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
               )}
               {mcpTransport === 'http' && (
                 <div className="form-group">
-                  <label>{t("الرابط (URL)")}</label>
+                  <label htmlFor="mcp-url">{t("الرابط (URL)")}</label>
                   <input
+                    id="mcp-url"
                     type="url"
                     value={mcpUrl}
                     onChange={e => setMcpUrl(e.target.value)}
@@ -621,7 +635,7 @@ export function ToolsSection({ companyId }: ToolsSectionProps) {
         )}
 
         {discoveredTools && (
-          <div className="modal-overlay" onClick={closeDiscoveredTools} style={{ zIndex: 200 }} role="dialog" aria-modal="true" aria-label={t("الأدوات المكتشفة من")}>
+          <div ref={discoveredOverlayRef} className="modal-overlay" onClick={closeDiscoveredTools} style={{ zIndex: 200 }} role="dialog" aria-modal="true" aria-label={t("الأدوات المكتشفة من")}>
             <div className="card modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '600px', maxHeight: '70vh', overflow: 'auto' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
                 <h3>{t("الأدوات المكتشفة من")}{discoveredTools.tools.length > 0 ? t("الخادم") : t("الخادم (لا توجد أدوات)")}</h3>

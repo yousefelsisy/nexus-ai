@@ -110,8 +110,40 @@ describe('Features7Section', () => {
     const input = document.getElementById('f7-v-file') as HTMLInputElement
     const txt = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     fireEvent.change(input, { target: { files: [txt] } })
-    expect(await screen.findByText('اختر صورة أولًا')).toBeTruthy()
+    expect((await screen.findAllByText('اختر صورة أولًا')).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'حفظ الذاكرة البصرية' })).toBeDisabled()
+  })
+
+  // Sweep 2026-12-31 06:54: Save was silently disabled until an image
+  // was picked, with nothing saying why.
+  it('explains why visual-memory Save is disabled before picking an image', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    fireEvent.click(screen.getByRole('tab', { name: 'الذاكرة البصرية' }))
+    expect(await screen.findByText('لا توجد ذكريات بصرية بعد')).toBeTruthy()
+    const save = screen.getByRole('button', { name: 'حفظ الذاكرة البصرية' })
+    expect(save).toBeDisabled()
+    expect(save.getAttribute('aria-describedby')).toBe('f7-v-hint')
+    expect(document.getElementById('f7-v-hint')?.textContent).toContain('اختر صورة أولًا')
+  })
+
+  // Sweep 2026-12-31 06:54: a denied notification permission read
+  // "Rejected" and Enable stayed clickable even though the browser
+  // never re-prompts after a denial.
+  it('shows blocked guidance and disables Enable when permission is denied', async () => {
+    vi.stubGlobal('Notification', { permission: 'denied', requestPermission: vi.fn() })
+    try {
+      routeFetch(base)
+      render(<Features7Section companyId="c1" />)
+      await screen.findByText('اجتماع التسعير')
+      fireEvent.click(screen.getByRole('tab', { name: 'الإشعارات' }))
+      expect(await screen.findByText(/محظورة من إعدادات المتصفح/)).toBeTruthy()
+      expect(screen.getByText(/متوقف/)).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'تفعيل إشعارات المتصفح' })).toBeDisabled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('creates the retail COD template company and offers to open it', async () => {
@@ -220,6 +252,20 @@ describe('Features7Section', () => {
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
   })
 
+  // Sweep 2026-12-31 07:54: a whitespace-only meeting title was sent
+  // to the backend and the generic error landed focus on the page
+  // heading instead of the title field.
+  it('whitespace meeting title focuses the title field', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    const title = document.getElementById('f7-m-title')!
+    fireEvent.change(title, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء الاجتماع' }))
+    expect(await screen.findByText('املأ جميع الحقول المطلوبة')).toBeTruthy()
+    expect(document.activeElement).toBe(title)
+  })
+
   it('load failure still offers Retry', async () => {
     mockFetch.mockImplementation(async () => ({
       ok: false, status: 500, json: async () => ({ detail: 'backend down' }),
@@ -287,4 +333,25 @@ describe('Features7Section schedule delete focus (cycle hunt 2026-12-31 00:21)',
     await waitFor(() => expect(container.querySelectorAll('[data-schedule-delete]').length).toBe(1))
     await waitFor(() => expect(document.activeElement).toBe(container.querySelector('[data-schedule-delete]')))
   })
+
+  // Sweep 2026-12-31 08:36: a whitespace schedule title/prompt
+  // round-tripped to a generic 422 and focus landed on the heading.
+  it('rejects a whitespace schedule title locally and focuses it', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    await screen.findByText('اجتماع التسعير')
+    fireEvent.click(screen.getByRole('tab', { name: 'يوم العمل والتقرير الصباحي' }))
+    expect(await screen.findByText('متابعة صباحية')).toBeTruthy()
+    const title = document.getElementById('f7-sch-title') as HTMLInputElement
+    fireEvent.change(title, { target: { value: '   ' } })
+    fireEvent.change(document.getElementById('f7-sch-prompt')!, { target: { value: '   ' } })
+    fireEvent.change(document.getElementById('f7-sch-employee')!, { target: { value: 'e1' } })
+    fireEvent.click(document.querySelector('[data-schedule-create]')!)
+    expect((await screen.findAllByText('لا يمكن ترك هذا الحقل فارغًا.')).length).toBeGreaterThan(0)
+    expect(document.activeElement).toBe(title)
+    expect(mockFetch.mock.calls.some(
+      ([url, opts]) => String(url).includes('/schedules') && opts?.method === 'POST',
+    )).toBe(false)
+  })
+
 })

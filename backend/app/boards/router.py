@@ -1,10 +1,9 @@
 import json
 from datetime import datetime
-from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import and_, select
 
 from app import db
@@ -23,8 +22,7 @@ from app.models.company import Company
 from app.models.employee import Employee
 from app.models.memory import Memory, MemoryScope
 from app.models.task import Task, TaskStatus
-from app.number_validation import reject_bool
-from app.text_validation import clean_display_name, clean_optional_display_name
+from app.text_validation import OptionalMultilineText, clean_display_name, clean_optional_display_name
 
 logger = structlog.get_logger()
 
@@ -43,11 +41,11 @@ class BoardCardCreate(BaseModel):
     board: str  # tasks/memory (hr tab renders hiring requests, not cards)
     column: str = Field(min_length=1, max_length=64)
     title: str = Field(min_length=1, max_length=255)
-    body: str | None = Field(default=None, max_length=20_000)
+    body: OptionalMultilineText = Field(default=None, max_length=20_000)
     task_id: str | None = None
     memory_id: str | None = None
     employee_id: str | None = None
-    position: Annotated[int, BeforeValidator(reject_bool)] = Field(default=0, ge=0, le=1_000_000)
+    position: StrictInt = Field(default=0, ge=0, le=1_000_000)
 
     @field_validator("title")
     @classmethod
@@ -74,8 +72,8 @@ class BoardCardUpdate(BaseModel):
 
     column: str | None = Field(default=None, min_length=1, max_length=64)
     title: str | None = Field(default=None, min_length=1, max_length=255)
-    body: str | None = Field(default=None, max_length=20_000)
-    position: Annotated[int | None, BeforeValidator(reject_bool)] = Field(default=None, ge=0, le=1_000_000)
+    body: OptionalMultilineText = Field(default=None, max_length=20_000)
+    position: StrictInt | None = Field(default=None, ge=0, le=1_000_000)
 
     @field_validator("title")
     @classmethod
@@ -243,6 +241,14 @@ async def create_board_card(
             raise ValidationError(
                 f"Column must be one of: {', '.join(sorted(_known))}"
             )
+        # A card's link must match its board: a memory-board card
+        # carrying task_id (or tasks-board carrying memory_id) was
+        # stored with a link no board renders or follows, the same
+        # invisible-card class as board="hr" (sweep 2026-12-31 06:54).
+        if card_in.board == BoardType.MEMORY.value and card_in.task_id:
+            raise ValidationError("Memory board cards cannot link a task")
+        if card_in.board == BoardType.TASKS.value and card_in.memory_id:
+            raise ValidationError("Tasks board cards cannot link a memory")
         # Validate references
         if card_in.task_id:
             task = await session.get(Task, card_in.task_id)

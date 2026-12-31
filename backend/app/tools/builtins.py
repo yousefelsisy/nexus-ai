@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 
-from app.netenv import proxy_kwargs
+from app.netenv import ip_is_local, proxy_kwargs
 from app.tools.sandbox import run_python_sandboxed
 
 # Size caps
@@ -153,7 +153,10 @@ def _ssrf_blocked(url: str) -> str | None:
             # is_private misses. (Residual DNS-rebinding TOCTOU between
             # this check and httpx's own resolution is documented in
             # docs/SECURITY.md; grants should pin domains.)
-            if not ip.is_global:
+            # ip_is_local also unwraps NAT64/mapped/compatible
+            # forms embedding a private IPv4, which is_global
+            # alone calls public (64:ff9b::127.0.0.1).
+            if ip_is_local(ip):
                 return f"Blocked non-public address for host {host}"
     except Exception as e:
         return f"Cannot resolve host: {e}"

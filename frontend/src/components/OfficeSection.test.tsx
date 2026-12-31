@@ -983,6 +983,13 @@ describe('2D/3D shared-state regressions (component)', () => {
     fireEvent.click(screen.getByTestId('office-canvas'), iso(20, 14))
     const widthInput = document.querySelector('.selected-properties input') as HTMLInputElement
     expect(widthInput).toBeTruthy()
+    // Sweep 2026-12-31 03:54: the width/depth +/- steppers were
+    // unnamed (two identical "-" and "+" buttons for screen readers)
+    // and the depth row was labelled Height while its input said Depth.
+    expect(screen.getByRole('button', { name: 'تقليل العرض' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'زيادة العرض' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'تقليل العمق' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'زيادة العمق' })).toBeTruthy()
     fireEvent.change(widthInput, { target: { value: '40' } })
     fireEvent.blur(widthInput)
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('40×18')
@@ -993,4 +1000,25 @@ describe('2D/3D shared-state regressions (component)', () => {
     expect(screen.getByTestId('office-size-current')).toHaveTextContent('40×18')
     expect(screen.getByTestId('office-floor')).toHaveAttribute('data-floor-width', '40')
   })
+
+  // Sweep 2026-12-31 08:36: clearing the resize width snapped it
+  // to 0 (typing produced "05") and blur resized to the 1-cell min.
+  it('resize width can be cleared; empty blur keeps the size', async () => {
+    routeFetch({
+      'GET /office/company-1/with-presence': layoutWithPresence(),
+      'GET /employees': [employee()],
+    })
+    render(<OfficeSection companyId="company-1" />)
+    await waitFor(() => expect(screen.queryByText('جاري تحميل المكتب...')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('office-canvas'), iso(20, 14))
+    const widthInput = document.querySelector('.selected-properties input') as HTMLInputElement
+    fireEvent.change(widthInput, { target: { value: '' } })
+    expect(widthInput.value).toBe('')
+    fireEvent.change(widthInput, { target: { value: '5' } })
+    expect(widthInput.value).toBe('5')
+    fireEvent.change(widthInput, { target: { value: '' } })
+    fireEvent.blur(widthInput)
+    expect(screen.getByTestId('office-size-current')).toHaveTextContent('28×18')
+  })
+
 })

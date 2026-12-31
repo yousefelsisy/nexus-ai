@@ -22,4 +22,17 @@ describe('ProjectsSection', () => {
     expect(screen.getByText('/home/user/.nexus-ai/projects/old')).toBeTruthy()
     expect(screen.getByText('/home/user/.nexus-ai/projects/cooking')).toBeTruthy()
   })
+
+  // Sweep 2026-12-31 08:36: a whitespace-only name silently
+  // disabled Add project with nothing saying why.
+  it('explains a whitespace-only project name', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    render(<ProjectsSection companyId={null} />)
+    const name = document.getElementById('project-name') as HTMLInputElement
+    fireEvent.change(name, { target: { value: '   ' } })
+    expect(document.getElementById('project-name-hint')?.textContent)
+      .toContain('لا يمكن ترك هذا الحقل فارغًا.')
+    expect(name.getAttribute('aria-describedby')).toBe('project-name-hint')
+  })
+
 })

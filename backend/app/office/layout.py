@@ -3,7 +3,9 @@
 import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+
+from app.text_validation import clean_display_name
 
 # Office floor size limits (grid cells). The user resizes the office from
 # the build toolbar (presets or custom width/depth); the size persists in
@@ -29,15 +31,38 @@ DecorKind = Literal["plant", "sofa", "table", "rug", "lamp", "shelf", "board", "
 COLOR_PATTERN = r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
 
 
+def _clean_item_id(v: str) -> str:
+    # Item ids are keys the UI selects/moves/deletes by and exports
+    # carry; empty, NUL or bidi-override ids were stored verbatim
+    # (decor id "" / "d\\x00x", wall id with U+202E) while every
+    # name/label beside them was guarded (sweep 2026-12-31 06:54).
+    return clean_display_name(v, "Id")
+
+
 class RoomItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     id: str = Field(max_length=255)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
+    # Layout names/labels render in the 2D/3D office and exports;
+    # they were the one name surface still accepting NUL/bidi-
+    # override/blank values every other name field rejects
+    # (sweep 2026-12-31 03:54 backend). The rename UI already
+    # refuses blank names, so this only closes the API hole.
     name: str = Field(max_length=255)
-    x: int
-    y: int
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("name")
+    @classmethod
+    def _name_clean(cls, v: str) -> str:
+        return clean_display_name(v, "Name")
+    x: StrictInt
+    y: StrictInt
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
     @model_validator(mode="after")
@@ -55,11 +80,21 @@ class DeskItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     id: str = Field(max_length=255)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
     label: str = Field(max_length=255)
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("label")
+    @classmethod
+    def _label_clean(cls, v: str) -> str:
+        return clean_display_name(v, "Name")
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
     room_id: str | None = Field(default=None, max_length=255)
     employee_id: str | None = Field(default=None, max_length=255)
 
@@ -68,11 +103,21 @@ class ZoneItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     id: str = Field(max_length=255)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
     name: str = Field(max_length=255)
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("name")
+    @classmethod
+    def _name_clean(cls, v: str) -> str:
+        return clean_display_name(v, "Name")
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
     @model_validator(mode="after")
@@ -94,19 +139,29 @@ class OfficeTheme(BaseModel):
 class WallItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str = Field(max_length=255)
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
 
 
 class DoorItem(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     id: str = Field(max_length=255)
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
 
 
 class DetectedRoomMeta(BaseModel):
@@ -114,19 +169,31 @@ class DetectedRoomMeta(BaseModel):
     Matched to a detected region by bounding box (x/y/w/h)."""
     model_config = ConfigDict(protected_namespaces=())
     id: str = Field(max_length=255)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
+    # "" is the unnamed default and stays allowed; a given name
+    # gets the same guard as room/zone names.
     name: str = Field(default="", max_length=255)
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+
+    @field_validator("name")
+    @classmethod
+    def _name_clean(cls, v: str) -> str:
+        return clean_display_name(v, "Name") if v.strip() else ""
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
     head_employee_id: str | None = Field(default=None, max_length=255)
 
 
 class OfficeSize(BaseModel):
     """User-chosen office floor size in grid cells."""
     model_config = ConfigDict(protected_namespaces=())
-    width: int = Field(default=DEFAULT_OFFICE_WIDTH, ge=OFFICE_MIN_WIDTH, le=OFFICE_MAX_WIDTH)
-    depth: int = Field(default=DEFAULT_OFFICE_DEPTH, ge=OFFICE_MIN_DEPTH, le=OFFICE_MAX_DEPTH)
+    width: StrictInt = Field(default=DEFAULT_OFFICE_WIDTH, ge=OFFICE_MIN_WIDTH, le=OFFICE_MAX_WIDTH)
+    depth: StrictInt = Field(default=DEFAULT_OFFICE_DEPTH, ge=OFFICE_MIN_DEPTH, le=OFFICE_MAX_DEPTH)
 
 
 class DecorItem(BaseModel):
@@ -137,18 +204,23 @@ class DecorItem(BaseModel):
     """
     model_config = ConfigDict(protected_namespaces=())
     id: str = Field(max_length=255)
+
+    @field_validator("id")
+    @classmethod
+    def _id_clean(cls, v: str) -> str:
+        return _clean_item_id(v)
     kind: DecorKind
-    x: int = Field(ge=0, le=ITEM_MAX_COORD)
-    y: int = Field(ge=0, le=ITEM_MAX_COORD)
-    w: int = Field(ge=1, le=ITEM_MAX_SIZE)
-    h: int = Field(ge=1, le=ITEM_MAX_SIZE)
+    x: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    y: StrictInt = Field(ge=0, le=ITEM_MAX_COORD)
+    w: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
+    h: StrictInt = Field(ge=1, le=ITEM_MAX_SIZE)
     color: str | None = Field(default=None, max_length=32, pattern=COLOR_PATTERN)
 
 
 class OfficeLayoutData(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    schema_version: int = Field(default=1, ge=1, le=100)
+    schema_version: StrictInt = Field(default=1, ge=1, le=100)
     rooms: list[RoomItem] = Field(default_factory=list, max_length=2000)
     desks: list[DeskItem] = Field(default_factory=list, max_length=2000)
     zones: list[ZoneItem] = Field(default_factory=list, max_length=2000)

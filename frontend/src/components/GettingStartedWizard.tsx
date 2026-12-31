@@ -273,6 +273,7 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
       if (step === 3 && !progress.companyId) {
         if (!progress.companyName.trim()) {
           setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
+          document.getElementById('wizard-company-name')?.focus()
           return
         }
         // Record the provider step on the server BEFORE the company
@@ -302,6 +303,7 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
           // the next step cannot chat or run tasks without one.
           if (!name || !baseUrl || !progress.providerModel.trim()) {
             setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
+            document.getElementById(!name ? 'wizard-provider-name' : !baseUrl ? 'wizard-provider-url' : 'wizard-provider-model')?.focus()
             return
           }
           const provider = await createProvider(name, baseUrl, providerSecret)
@@ -319,6 +321,7 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
         }
         if (!progress.employeeName.trim()) {
           setError(t("أكمل الحقول المطلوبة أو تخطَّ هذه الخطوة."))
+          document.getElementById('wizard-employee-name')?.focus()
           return
         }
         const employee = await createEmployee(progress.companyId, {
@@ -353,6 +356,7 @@ export function GettingStartedWizard({ userId, onboarding, initialStep, onClose 
             progress.lanPort > 65535
           ) {
             setError(t("يجب أن يكون المنفذ بين 1024 و65535."))
+            document.getElementById('wizard-lan-port')?.focus()
             return
           }
           const status = await startLan(progress.lanPort)

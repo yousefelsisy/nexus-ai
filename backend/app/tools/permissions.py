@@ -135,7 +135,12 @@ def _check_filesystem_constraints(grant: ToolGrant, constraints: dict, args: dic
         if requested_path in (_db_path, Path(str(_db_path) + "-wal"), Path(str(_db_path) + "-shm")):
             return False, "Path is the application database", grant
 
-    _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg", Path.home() / ".kube", Path.home() / ".docker"]
+    # /proc, /sys, /dev are never grantable, even restricted/full:
+    # /proc/<pid>/environ leaks the server process environment
+    # (API keys passed via env), /dev holds raw disks, and /sys
+    # exposes kernel/device state (real-use sweep 2026-12-31
+    # 07:54 backend: a restricted /proc/self grant read environ).
+    _sensitive = [Path.home() / ".ssh", Path.home() / ".nexus-ai", Path.home() / ".aws", Path.home() / ".gnupg", Path.home() / ".kube", Path.home() / ".docker", Path("/proc"), Path("/sys"), Path("/dev")]
     # The packaged desktop app keeps jwt.secret/secrets.json/nexus.db
     # under its userData data dir (NEXUS_SECRET_DIR/NEXUS_DATA_DIR),
     # not ~/.nexus-ai; those locations are just as sensitive.

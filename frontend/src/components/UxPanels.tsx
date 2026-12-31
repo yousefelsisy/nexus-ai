@@ -212,7 +212,9 @@ export function DailyReportButton({ companyId }: { companyId: string }) {
   }
   return (
     <>
-      <button type="button" className="btn btn-secondary" onClick={open}>↓ {t("تصدير التقرير")}</button>
+      {/* Opens the report modal; it never downloaded a file, so the
+          label must not promise an export (sweep 2026-12-31 06:54). */}
+      <button type="button" className="btn btn-secondary" onClick={open}>{t("عرض التقرير")}</button>
       {error && <span className="form-error" role="alert">{error}</span>}
       {report && <DailyReportModal report={report} onClose={() => setReport(null)} />}
     </>

@@ -147,3 +147,22 @@ describe('ChatSection send focus (mega hunt cycle 8)', () => {
     await waitFor(() => expect(document.activeElement).toBe(box))
   })
 })
+
+describe('ChatSection new-chat dialog (sweep 2026-12-31 07:54)', () => {
+  it('takes focus on open, Escape closes and returns focus to the trigger', async () => {
+    const { fireEvent, waitFor } = await import('@testing-library/react')
+    vi.mocked(employeesApi.listEmployees).mockResolvedValue([
+      { id: 'e1', name: 'Worker One', role: 'Dev', rank: 'member', status: 'active' },
+    ] as never)
+    vi.mocked(chatApi.listChatThreads).mockResolvedValue([] as never)
+    render(<ChatSection companyId="c1" myRole="owner" userId="u1" />)
+    const open = (await screen.findAllByRole('button', { name: /محادثة جديدة|New Chat/ }))[0]
+    open.focus()
+    fireEvent.click(open)
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(open)
+  })
+})

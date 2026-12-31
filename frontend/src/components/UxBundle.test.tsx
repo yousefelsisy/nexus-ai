@@ -8,7 +8,7 @@ import * as uxApi from '../api/ux'
 import { draftKey, loadDraft, saveDraft, clearDraft, useDraftState } from '../shared/drafts'
 import { applyOrder, moveId, loadPrefs, savePrefs, DEFAULT_PREFS } from '../shared/uxPrefs'
 import { ToastProvider, notify, undoableDelete } from './Toasts'
-import { DailyReportPrompt, UsagePanel, PlanPreviewView, localizePlanText } from './UxPanels'
+import { DailyReportButton, DailyReportPrompt, UsagePanel, PlanPreviewView, localizePlanText } from './UxPanels'
 import { CustomizePanel, InteractiveTour, ShortcutsHelp, moveWithinGroup } from './UxChrome'
 import { NotificationsCenter } from './Round4'
 
@@ -255,6 +255,18 @@ describe('daily report prompt (10)', () => {
     render(<DailyReportPrompt companyId="c2" userId="u1" />)
     await act(async () => {})
     expect(screen.queryByText('يوجد تقرير عن اليوم الماضي. هل تريد عرضه؟')).toBeNull()
+  })
+})
+
+describe('daily report button label', () => {
+  // Sweep 2026-12-31 06:54: the button said "Export report" with a
+  // download arrow but only opened the report modal.
+  it('says View report, not Export, and opens the modal', async () => {
+    mockDaily.mockResolvedValue(dailyReport)
+    render(<DailyReportButton companyId="c1" />)
+    expect(screen.queryByRole('button', { name: /تصدير التقرير/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'عرض التقرير' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
   })
 })
 

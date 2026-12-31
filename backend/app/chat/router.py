@@ -66,7 +66,12 @@ class ChatMessageCreate(BaseModel):
     def validate_content(cls, v: str) -> str:
         if not v.strip():
             raise ValueError("Message content cannot be empty")
-        return v.strip()
+        # NUL/ESC/bidi-override content was stored verbatim while
+        # every name/title field rejects it (sweep 2026-12-31
+        # 03:54 backend). Multiline text keeps \n and \t.
+        from app.text_validation import clean_multiline_text
+
+        return clean_multiline_text(v, "Message").strip()
 
     @field_validator("role")
     @classmethod
@@ -357,7 +362,7 @@ async def post_message(
         async with db.async_session_factory() as session:
             prov_stmt = select(ProviderConnection).where(ProviderConnection.id == emp_provider_id)
             provider = (await session.execute(prov_stmt)).scalar_one_or_none()
-            if provider:
+            if provider and provider.status not in ("inactive", "disabled", "error"):
                 provider_base_url = provider.base_url
                 provider_owner_id = provider.owner_user_id
                 provider_secret_value = retrieve_secret(provider.secret_ref) if provider.secret_ref else None

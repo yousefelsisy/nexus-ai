@@ -9,7 +9,7 @@ import jwt
 from fastapi import Depends, Query
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError as JWTError
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, StrictBool, field_validator
 
 from app import db
 from app.config import settings
@@ -99,7 +99,11 @@ class UserCreate(BaseModel):
     password: str
     # Defaults to the historical long session for API clients that do
     # not send the field; the web UI always sends the checkbox value.
-    remember_me: bool = True
+    # StrictBool: this is a JSON body, so "yes"/1/0 must 422 like
+    # every other toggle instead of silently choosing a session
+    # lifetime (real-use sweep 2026-12-31 05:54 backend). The login
+    # form stays form-encoded, where strings are the wire format.
+    remember_me: StrictBool = True
     # Optional label sent by an app client (shown in the devices list
     # instead of OS/browser). Plain label only, never trusted.
     device_name: str | None = None

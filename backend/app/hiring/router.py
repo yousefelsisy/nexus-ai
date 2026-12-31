@@ -19,6 +19,7 @@ from app.errors import (
 from app.models.department import Department
 from app.models.employee import Employee, EmployeeRank, EmployeeStatus
 from app.models.hiring_request import HiringRequest, HiringRequestStatus
+from app.text_validation import MultilineText, OptionalMultilineText
 
 logger = structlog.get_logger()
 
@@ -37,7 +38,7 @@ class HiringRequestCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     role_needed: str = Field(min_length=1, max_length=255)
     department_id: str | None = None
-    justification: str | None = Field(default=None, max_length=5000)
+    justification: OptionalMultilineText = Field(default=None, max_length=5000)
 
     @field_validator("title", "role_needed")
     @classmethod
@@ -61,7 +62,7 @@ class HiringRequestUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
     role_needed: str | None = Field(default=None, max_length=255)
     department_id: str | None = None
-    justification: str | None = Field(default=None, max_length=5000)
+    justification: OptionalMultilineText = Field(default=None, max_length=5000)
 
     @field_validator("title", "role_needed")
     @classmethod
@@ -84,7 +85,7 @@ class HiringRequestPropose(BaseModel):
 
     # Deterministic proposal - no LLM needed
     proposed_name: str = Field(min_length=1, max_length=255)
-    proposed_system_prompt: str = Field(min_length=1, max_length=100_000)
+    proposed_system_prompt: MultilineText = Field(min_length=1, max_length=100_000)
     proposed_rank: str = EmployeeRank.MEMBER.value
 
     @field_validator("proposed_name")

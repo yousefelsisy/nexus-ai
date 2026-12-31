@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
@@ -177,7 +177,7 @@ class McpServerCreate(BaseModel):
     has_secret: bool = False
     secret_value: str | None = Field(default=None, max_length=8192)
     employee_id: str | None = None
-    enabled: bool = True
+    enabled: StrictBool = True
 
     @field_validator("transport")
     @classmethod
@@ -249,7 +249,7 @@ class McpServerUpdate(BaseModel):
     secret_ref: str | None = Field(default=None, max_length=255)
     secret_value: str | None = Field(default=None, max_length=8192)
     employee_id: str | None = None
-    enabled: bool | None = None
+    enabled: StrictBool | None = None
 
 
 class McpServerPublic(BaseModel):
@@ -479,15 +479,37 @@ async def discover_mcp_tools(
             )
 
         except Exception as e:
+            # A failed discovery must not wipe the tools a previous
+            # successful discovery found: the stored list stays
+            # untouched and is returned alongside the error (a
+            # malformed-reply "success" used to overwrite it with
+            # [] and mark the server healthy; sweep 2026-12-31
+            # 08:44 backend).
             server.health_status = "unhealthy"
             server.last_checked_at = datetime.now(UTC).replace(tzinfo=None)
             session.add(server)
             await session.commit()
+            try:
+                previous = sanitize_discovered_tools(
+                    json.loads(server.discovered_tools)
+                    if server.discovered_tools
+                    else []
+                )
+            except (ValueError, RecursionError):
+                previous = []
             return DiscoverResponse(
                 server_id=server.id,
                 server_name=server.name,
-                tools=[],
-                error=str(e),
+                tools=[
+                    DiscoveredTool(
+                        name=f"mcp.{server.name}.{t.get('name', '')}",
+                        description=t.get("description", ""),
+                        parameters=t.get("parameters", {}),
+                        source="mcp",
+                    )
+                    for t in previous
+                ],
+                error=str(e) or "MCP discovery failed",
             )
 
 
@@ -622,7 +644,7 @@ def _normalize_grant_constraints(tool_name: str, constraints: dict | None) -> di
 
         for _path in _cons.get("paths", []):
             _resolved = _P(_path).expanduser().resolve()
-            if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows") or _resolved == _P(_resolved.anchor):
+            if str(_resolved) in ("/", str(_P.home()), "/home", "/etc", "/usr", "/var", "/root", "/System", "/Windows") or _resolved == _P(_resolved.anchor) or (len(_resolved.parts) > 1 and _resolved.parts[1] in ("proc", "sys", "dev")):
                 raise ValidationError("Filesystem grant path is too broad; choose a specific folder, or full access explicitly")
     return _cons
 
@@ -898,7 +920,7 @@ async def create_mcp_server(
         if server_in.transport == "stdio" and not getattr(user, "is_admin", False):
             raise ValidationError("stdio MCP servers require the instance admin")
         # Validate transport-specific fields
-        if server_in.transport == "stdio" and not server_in.command:
+        if server_in.transport == "stdio" and not (server_in.command or "").strip():
             raise ValidationError("stdio transport requires 'command'")
         if server_in.transport == "http" and not server_in.url:
             raise ValidationError("http transport requires 'url'")
@@ -1055,6 +1077,15 @@ async def update_mcp_server(
                 )
                 if _url_err:
                     raise ValidationError(_url_err)
+        # Merged-state transport validation, same rule as create:
+        # switching http->stdio without a command (or blanking the
+        # command of a stdio server) stored a server that could
+        # never start and only failed at discover time (real-use
+        # sweep 2026-12-31 07:54 backend).
+        _eff_transport2 = server_in.transport or server.transport
+        _eff_command = server_in.command if server_in.command is not None else server.command
+        if _eff_transport2 == "stdio" and not (_eff_command or "").strip():
+            raise ValidationError("stdio transport requires 'command'")
         if server_in.name is not None and server_in.name != server.name:
             _dup = (
                 await session.execute(

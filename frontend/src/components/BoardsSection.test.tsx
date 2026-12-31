@@ -168,6 +168,20 @@ describe('BoardsSection task board', () => {
     })
   })
 
+  // Sweep 2026-12-31 03:54: Escape did not close the add-card modal
+  // (every other modal closes) and Cancel dropped focus to <body>.
+  it('Escape closes the add-card modal and focus returns to + Card', async () => {
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    expect(await screen.findByText('Manual card')).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: /\+ (Card|بطاقة)/ })[0])
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await vi.waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-add-card-column')).toBe('planned')
+    })
+  })
+
   // Cycle hunt 2026-12-30 23:54: board tabs had no tab semantics and
   // ignored arrow keys, unlike Meetings & growth.
   it('board tabs expose tab semantics and arrows move+select', async () => {
@@ -183,5 +197,39 @@ describe('BoardsSection task board', () => {
     expect(document.activeElement).toBe(tabs[3])
     fireEvent.keyDown(tabs[3], { key: 'Home' })
     expect(document.activeElement).toBe(tabs[0])
+  })
+})
+
+describe('BoardsSection add-card whitespace focus (sweep 2026-12-31 08:36)', () => {
+  it('focuses the title input', async () => {
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    await screen.findByText('Manual card')
+    fireEvent.click(screen.getAllByRole('button', { name: /بطاقة/ })[0])
+    const title = document.getElementById('add-card-title-input') as HTMLInputElement
+    fireEvent.change(title, { target: { value: '   ' } })
+    const submit = screen.getAllByRole('button').find(b => b.textContent?.includes('إضافة') && b !== document.activeElement)
+    fireEvent.click(submit!)
+    expect(document.activeElement?.id).toBe('add-card-title-input')
+  })
+})
+
+describe('BoardsSection card drag (sweep 2026-12-31 08:36)', () => {
+  // Manual cards could only move via footer buttons; mouse drag
+  // did nothing. Task-generated cards stay non-draggable.
+  it('dragging a manual card to another column moves it', async () => {
+    vi.mocked(updateBoardCard).mockResolvedValue({} as never)
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    await screen.findByText('Manual card')
+    const card = document.querySelector('[data-card-id="m1"]') as HTMLElement
+    const taskCard = document.querySelector('[data-card-id="task_t1"]') as HTMLElement
+    expect(card.draggable).toBe(true)
+    expect(taskCard.draggable).toBe(false)
+    const data: Record<string, string> = {}
+    const dataTransfer = { setData: (k: string, v: string) => { data[k] = v }, getData: (k: string) => data[k] || '', effectAllowed: '' }
+    fireEvent.dragStart(card, { dataTransfer })
+    const done = document.querySelector('[data-board-column="done"]') as HTMLElement
+    fireEvent.dragOver(done, { dataTransfer })
+    fireEvent.drop(done, { dataTransfer })
+    expect(updateBoardCard).toHaveBeenCalledWith('c1', 'm1', { column: 'done' })
   })
 })

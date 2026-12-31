@@ -21,12 +21,21 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
     setError(null)
     setLoading(true)
 
+    let failed = false
     try {
       onLoginSuccess(await login(email, password, rememberMe))
     } catch (err) {
+      failed = true
       setError(friendlyError(err, t("فشل تسجيل الدخول")))
     } finally {
       setLoading(false)
+      // Sweep 2026-12-31 05:54: inputs are disabled while loading, so
+      // the focused password field lost focus to <body> on a wrong
+      // password. Land back on it (selected) so retrying is one type.
+      if (failed) requestAnimationFrame(() => {
+        const pw = document.getElementById('password') as HTMLInputElement | null
+        pw?.focus(); pw?.select()
+      })
     }
   }
 
@@ -61,7 +70,7 @@ export function LoginForm({ onLoginSuccess }: LoginFormProps) {
 
       <RememberMeField id="remember-me-login" checked={rememberMe} disabled={loading} onChange={setRememberMe} />
 
-      {error && <div className="error-message small">{error}</div>}
+      {error && <div className="error-message small" role="alert">{error}</div>}
 
       <button type="submit" className="btn btn-primary" disabled={loading}>
         {loading ? t("جاري التسجيل...") : t("تسجيل الدخول")}

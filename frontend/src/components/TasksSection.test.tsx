@@ -81,3 +81,29 @@ describe('TasksSection no-match (mega 2026-12-31)', () => {
     expect(screen.getByText('لا نتائج')).toBeTruthy()
   })
 })
+
+describe('TasksSection expected tokens (sweep 2026-12-31 08:36)', () => {
+  // Clearing the field snapped it to 0, so typing produced "05".
+  it('can be cleared while typing', async () => {
+    render(<TasksSection companyId="c1" userId="u1" />)
+    await screen.findByText('Launch summary')
+    fireEvent.click(screen.getAllByRole('button', { name: 'إنشاء مهمة جديدة' })[0])
+    const input = document.querySelector('input[type="number"]') as HTMLInputElement
+    expect(input.value).toBe('2000')
+    fireEvent.change(input, { target: { value: '' } })
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: '5' } })
+    expect(input.value).toBe('5')
+  })
+})
+
+describe('TasksSection empty create focus (sweep 2026-12-31 08:36)', () => {
+  it('focuses the title field', async () => {
+    render(<TasksSection companyId="c1" userId="u1" />)
+    await screen.findByText('Launch summary')
+    fireEvent.click(screen.getAllByRole('button', { name: 'إنشاء مهمة جديدة' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء المهمة' }))
+    expect(document.activeElement?.id).toBe('task-title')
+  })
+})
+

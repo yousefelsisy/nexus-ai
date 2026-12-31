@@ -13,6 +13,7 @@ import { listProviders } from '../api/providers'
 import { DailyReportButton } from './UxPanels'
 import { applyOrder, useUiPrefs } from '../shared/uxPrefs'
 import { requestNewTask } from '../shared/newTask'
+import { avatarInitials } from '../shared/initials'
 
 interface DashStats {
   employees: EmployeePublic[]
@@ -28,8 +29,7 @@ interface DashStats {
   spent: number | null
 }
 
-const initials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?'
+const initials = avatarInitials
 
 function durationLabel(task: TaskPublic): string {
   if (!task.started_at || !task.finished_at) return '—'

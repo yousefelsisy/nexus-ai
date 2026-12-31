@@ -5,7 +5,7 @@ from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -17,9 +17,24 @@ from app.errors import NotFoundError, ValidationError
 from app.models.employee import Employee
 from app.models.skill import EmployeeSkill, Skill, SkillUsage
 from app.netenv import proxy_kwargs
-from app.skills.service import extract_zip_skill, github_raw_candidates, parse_skill_md, seed_builtins, slugify
+from app.skills.service import (
+    MAX_SKILL_DESCRIPTION,
+    MAX_SKILL_INSTRUCTIONS,
+    extract_zip_skill,
+    github_raw_candidates,
+    parse_skill_md,
+    seed_builtins,
+    slugify,
+)
 from app.skills.vetting import vet_skill
-from app.text_validation import clean_display_name, clean_optional_display_name
+from app.text_validation import (
+    MultilineText,
+    OptionalMultilineText,
+    clean_display_name,
+    clean_multiline_text,
+    clean_optional_display_name,
+    clean_optional_multiline_text,
+)
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -52,8 +67,8 @@ class SkillCreate(BaseModel):
     company_id: str
     name: str = Field(min_length=1, max_length=255)
     display_name: str | None = Field(default=None, max_length=255)
-    description: str | None = Field(default=None, max_length=2000)
-    instructions: str = Field(min_length=1, max_length=200_000)
+    description: OptionalMultilineText = Field(default=None, max_length=2000)
+    instructions: MultilineText = Field(min_length=1, max_length=200_000)
 
     @field_validator("name")
     @classmethod
@@ -74,7 +89,7 @@ class SkillImport(BaseModel):
 
     company_id: str
     kind: str = Field(default="markdown", pattern="^(markdown|github)$")
-    content: str | None = Field(default=None, max_length=1_000_000)
+    content: OptionalMultilineText = Field(default=None, max_length=1_000_000)
     url: str | None = Field(default=None, max_length=2000)
 
 
@@ -84,15 +99,15 @@ class SkillPatch(BaseModel):
     # (cycle hunt 2026-12-30 23:33, backend).
     model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    enabled: bool | None = None
+    enabled: StrictBool | None = None
     display_name: str | None = Field(default=None, max_length=255)
 
     @field_validator("display_name")
     @classmethod
     def _display_name(cls, v: str | None) -> str | None:
         return clean_optional_display_name(v, "Name")
-    description: str | None = Field(default=None, max_length=2000)
-    instructions: str | None = Field(default=None, max_length=200_000)
+    description: OptionalMultilineText = Field(default=None, max_length=2000)
+    instructions: OptionalMultilineText = Field(default=None, max_length=200_000)
 
     @field_validator("instructions")
     @classmethod
@@ -132,6 +147,25 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
     # manual creation already requires instructions, imports must too.
     if not (instr or "").strip():
         raise ValidationError("Skill instructions must not be empty")
+    # Same stored-size caps as manual create/patch, whichever door
+    # the skill came through (markdown/GitHub/ZIP imports stored
+    # ~1M characters before; sweep 2026-12-31 08:36 backend).
+    if len(instr) > MAX_SKILL_INSTRUCTIONS:
+        raise ValidationError(
+            f"Skill instructions too long (max {MAX_SKILL_INSTRUCTIONS} characters)"
+        )
+    if desc and len(desc) > MAX_SKILL_DESCRIPTION:
+        raise ValidationError(
+            f"Skill description too long (max {MAX_SKILL_DESCRIPTION} characters)"
+        )
+    # Import paths (markdown/zip/GitHub) bypass the schema types;
+    # stored description/instructions get the same control/bidi
+    # guard as manual creation (sweep 2026-12-31 04:54 backend).
+    try:
+        desc = clean_optional_multiline_text(desc, "Text")
+        instr = clean_multiline_text(instr, "Text")
+    except ValueError as e:
+        raise ValidationError(str(e)) from None
     report = vet_skill(" ".join([name or "", display or "", desc or "", instr or "", extra_text]))
     if report["status"] == "blocked":
         raise ValidationError(f"Skill blocked by vetting: {[f['rule'] for f in report['findings']]}")

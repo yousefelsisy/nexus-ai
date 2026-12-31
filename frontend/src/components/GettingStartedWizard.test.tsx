@@ -296,3 +296,12 @@ describe('GettingStartedWizard', () => {
     expect(onClose).toHaveBeenCalledWith('completed', null)
   })
 })
+
+describe('wizard validation focus (sweep 2026-12-31 08:36)', () => {
+  it('empty company name focuses the field', async () => {
+    saveWizardProgress({ ...defaultWizardProgress('en'), usedBefore: false, step: 3 }, 'u1')
+    render(<GettingStartedWizard userId="u1" onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(document.activeElement?.id).toBe('wizard-company-name')
+  })
+})

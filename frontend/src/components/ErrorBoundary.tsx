@@ -26,7 +26,10 @@ export class ErrorBoundary extends Component<Props, State> {
   // only a reload can recover. Its raw message also leaks the internal
   // asset URL, so show the friendly line instead.
   isChunkLoadError = () =>
-    /dynamically imported module|loading chunk|chunkloaderror/i.test(
+    // "Unable to preload CSS for <url>" is Vite's CSS-preload variant
+    // of the same failure (backend died mid-use, sweep 2026-12-31
+    // 04:54); it leaked the internal asset URL in the raw message.
+    /dynamically imported module|loading chunk|chunkloaderror|unable to preload css|importing a module script failed/i.test(
       this.state.error?.message ?? '',
     )
 

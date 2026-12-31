@@ -141,3 +141,20 @@ describe('department create modal', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
+
+describe('department empty create focus (sweep 2026-12-31 08:36)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(orgApi.listDepartments as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(orgApi.getOrgChart as ReturnType<typeof vi.fn>).mockResolvedValue({ tree: [], departments: [] })
+  })
+  it('focuses the name field on empty submit', async () => {
+    render(<DepartmentsSection companyId="company-1" myRole="owner" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'إضافة قسم' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'إنشاء' }))
+    expect(await within(dialog).findByText('املأ جميع الحقول المطلوبة')).toBeTruthy()
+    expect(document.activeElement?.id).toBe('dept-name')
+  })
+})
+

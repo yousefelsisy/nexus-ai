@@ -21,7 +21,33 @@ import bcrypt
 
 from app.auth import get_password_hash, verify_password
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 500
+def _make_png() -> bytes:
+    # Structurally valid PNG (IHDR + tEXt padding + IEND): visual
+    # memory now refuses magic-only/truncated images (sweep
+    # 2026-12-31 07:54), so the old magic+zeros fixture is invalid.
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"\x00\x00\x00\x00")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"tEXt", b"pad\x00" + b"x" * 500)
+        + chunk(b"IDAT", idat)
+        + chunk(b"IEND", b"")
+    )
+
+
+PNG = _make_png()
 
 
 def _register(client, password="password123"):

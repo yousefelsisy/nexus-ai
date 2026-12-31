@@ -123,6 +123,87 @@ def sanitize_discovered_tools(tools: object) -> list[dict]:
     return cleaned
 
 
+# A reply nested deeper than this is not a real MCP result (tool
+# schemas are already truncated past depth 32 when sanitized);
+# json.loads happily parses thousands of levels, and the nested
+# dict then read as "no tools" instead of an error.
+MAX_MCP_JSON_DEPTH = 128
+
+
+def _check_json_depth(text: str) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+            if depth > MAX_MCP_JSON_DEPTH:
+                raise McpConnectionError(
+                    "MCP response was nested too deeply"
+                )
+        elif ch in "}]":
+            depth = max(0, depth - 1)
+
+
+def _loads_mcp_json(text: str):
+    """json.loads that turns every malformed-reply shape (bad JSON,
+    huge integers past the int-conversion limit, extreme nesting)
+    into McpConnectionError instead of leaking ValueError /
+    RecursionError or, worse, parsing into a silent empty success
+    (sweep 2026-12-31 08:44 backend)."""
+    _check_json_depth(text)
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as e:
+        raise McpConnectionError(f"Invalid JSON response: {e}") from None
+
+
+def _require_result(response: dict, what: str) -> dict:
+    """The result object of a JSON-RPC reply, or a clear error.
+
+    Empty bodies and replies with no "result" used to read as {}
+    all the way down: discover returned 200 tools:[] error:None,
+    wiped the previously discovered tools and marked the server
+    healthy (sweep 2026-12-31 08:44 backend).
+    """
+    if "error" in response:
+        raise McpConnectionError(f"MCP {what} error: {response['error']}")
+    if "result" not in response:
+        raise McpConnectionError(f"MCP {what} response had no result")
+    result = response["result"]
+    if not isinstance(result, dict):
+        raise McpConnectionError(f"MCP {what} result was not an object")
+    return result
+
+
+def _require_initialize_result(response: dict) -> dict:
+    result = _require_result(response, "initialize")
+    if not isinstance(result.get("protocolVersion"), str) or not result["protocolVersion"]:
+        raise McpConnectionError(
+            "MCP initialize result had no protocolVersion"
+        )
+    return result
+
+
+def _require_tools(result: dict) -> list:
+    if "tools" not in result:
+        raise McpConnectionError("MCP tools/list result had no tools")
+    tools = result["tools"]
+    if not isinstance(tools, list):
+        raise McpConnectionError("MCP tools/list tools was not a list")
+    return tools
+
+
 class McpInitializeRequest(BaseModel):
     """MCP initialize request."""
 
@@ -193,18 +274,21 @@ class StdioMcpSession:
             raise McpConnectionError(f"Failed to send initialize: {e}") from None
 
         # Read until the response with our id (skip server notifications).
-        result = {}
+        # A server that only sends notifications and never answers
+        # initialize must fail here: falling through sent
+        # notifications/initialized anyway and tools/list then
+        # "succeeded" against a session that never initialized
+        # (sweep 2026-12-31 08:44 backend).
+        result = None
         for _ in range(10):
             response = await self._read_response(timeout=5.0)
             if response.get("id") == msg["id"]:
-                if "error" in response:
-                    raise McpConnectionError(f"MCP initialize error: {response['error']}")
-                result = response.get("result", {})
-                if not isinstance(result, dict):
-                    raise McpConnectionError(
-                        "MCP initialize result was not an object"
-                    )
+                result = _require_initialize_result(response)
                 break
+        if result is None:
+            raise McpConnectionError(
+                "MCP server never answered initialize"
+            )
         # Spec: client confirms with notifications/initialized. Strict
         # servers (official SDKs) reject tools/list without it; the HTTP
         # transport already sent it, stdio did not.
@@ -276,9 +360,10 @@ class StdioMcpSession:
             raise McpConnectionError("Process terminated unexpectedly")
 
         try:
-            parsed = json.loads(line.decode().strip())
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            text = line.decode().strip()
+        except UnicodeDecodeError as e:
             raise McpConnectionError(f"Invalid JSON response: {e}") from None
+        parsed = _loads_mcp_json(text)
         if not isinstance(parsed, dict):
             # A bare list/string/number line crashed callers with
             # AttributeError -> 500 (mega sweep 2026-12-31, cycle A).
@@ -290,15 +375,7 @@ class StdioMcpSession:
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""
         response = await self._send_request("tools/list")
-        if "error" in response:
-            raise McpConnectionError(f"MCP error: {response['error']}")
-        result = response.get("result", {})
-        if not isinstance(result, dict):
-            raise McpConnectionError("MCP tools/list result was not an object")
-        tools = result.get("tools", [])
-        if not isinstance(tools, list):
-            raise McpConnectionError("MCP tools/list tools was not a list")
-        return tools
+        return _require_tools(_require_result(response, "tools/list"))
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""
@@ -309,12 +386,7 @@ class StdioMcpSession:
                 "arguments": arguments,
             },
         )
-        if "error" in response:
-            raise McpConnectionError(f"Tool call error: {response['error']}")
-        result = response.get("result", {})
-        if not isinstance(result, dict):
-            raise McpConnectionError("MCP tool result was not an object")
-        return result
+        return _require_result(response, "tools/call")
 
     async def close(self) -> None:
         """Close the MCP session."""
@@ -368,10 +440,20 @@ class HttpMcpSession:
         """
         text = text.strip()
         if not text:
+            # An empty body is the normal 202 reply to a
+            # notification, but for a request it is a broken reply
+            # that used to read as a successful empty result.
+            if expected_id is not None:
+                raise McpConnectionError(
+                    "MCP server returned an empty response"
+                )
             return {}
         try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
+            data = _loads_mcp_json(text)
+        except McpConnectionError:
+            # Not plain JSON: may still be an SSE stream. A depth /
+            # huge-int failure inside an SSE data line is re-raised
+            # by the candidate parse below.
             data = None
         if isinstance(data, list):
             # JSON-RPC batch: pick our response out of the array.
@@ -382,11 +464,7 @@ class HttpMcpSession:
                 "No response with matching id from MCP server"
             )
         if isinstance(data, dict):
-            if (
-                expected_id is not None
-                and "id" in data
-                and data.get("id") != expected_id
-            ):
+            if expected_id is not None and data.get("id") != expected_id:
                 raise McpConnectionError(
                     "No response with matching id from MCP server"
                 )
@@ -399,8 +477,14 @@ class HttpMcpSession:
             line = line.strip()
             if line.startswith("data:"):
                 try:
-                    candidate = json.loads(line[5:].strip())
-                except json.JSONDecodeError:
+                    candidate = _loads_mcp_json(line[5:].strip())
+                except McpConnectionError:
+                    # A data line that looks like our reply but is
+                    # malformed/too deep must surface, not be
+                    # skipped into a silent empty success; only
+                    # unrelated non-JSON keepalive lines are skipped.
+                    if line[5:].strip().startswith("{"):
+                        raise
                     continue
                 if isinstance(candidate, dict):
                     candidates.append(candidate)
@@ -410,10 +494,9 @@ class HttpMcpSession:
             for candidate in candidates:
                 if candidate.get("id") == expected_id:
                     return candidate
-            if any("id" in c for c in candidates):
-                raise McpConnectionError(
-                    "No response with matching id from MCP server"
-                )
+            raise McpConnectionError(
+                "No response with matching id from MCP server"
+            )
         return candidates[-1]
 
     async def _post(self, payload: dict) -> dict:
@@ -460,19 +543,13 @@ class HttpMcpSession:
                     "id": self._request_counter,
                 }
             )
-            if "error" in data:
-                raise McpConnectionError(f"MCP initialize error: {data['error']}")
+            result = _require_initialize_result(data)
             self._initialized = True
             # Spec: client confirms with notifications/initialized. Some
             # servers reject later calls without it; a failure here is not
             # fatal for servers that do not expect it.
             with contextlib.suppress(McpConnectionError):
                 await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            result = data.get("result", {})
-            if not isinstance(result, dict):
-                raise McpConnectionError(
-                    "MCP initialize result was not an object"
-                )
             return result
         except Exception:
             await self.close()
@@ -489,24 +566,16 @@ class HttpMcpSession:
                 "id": self._request_counter,
             }
         )
-        if "error" in data:
-            raise McpConnectionError(f"MCP error: {data['error']}")
-        if "result" in data:
-            result = data["result"]
-            if not isinstance(result, dict):
-                # result=[] crashed list_tools/call_tool with
-                # AttributeError -> 500 (mega sweep 2026-12-31).
-                raise McpConnectionError("MCP result was not an object")
-            return result
-        return data
+        # No "result" (empty/no-result reply) is an error, not a
+        # bare result object: returning data here made tools/list
+        # read as tools:[] success. result=[] likewise stays a
+        # connection error (mega sweep 2026-12-31).
+        return _require_result(data, method)
 
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""
         result = await self._send_request("tools/list")
-        tools = result.get("tools", [])
-        if not isinstance(tools, list):
-            raise McpConnectionError("MCP tools/list tools was not a list")
-        return tools
+        return _require_tools(result)
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""
