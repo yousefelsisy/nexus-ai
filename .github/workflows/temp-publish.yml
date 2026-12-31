@@ -1,0 +1,71 @@
+name: Temp Publish
+on:
+  workflow_dispatch:
+    inputs:
+      download_url:
+        description: Download URL
+        required: true
+        type: string
+      sha256:
+        description: SHA256
+        required: true
+        type: string
+      mode:
+        description: Mode
+        required: true
+        type: choice
+        options:
+          - check
+          - publish
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify
+        env:
+          DOWNLOAD_URL: ${{ inputs.download_url }}
+          EXPECTED_SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/pkg.zip "$DOWNLOAD_URL"
+          ls -l /tmp/pkg.zip
+          echo "$EXPECTED_SHA  /tmp/pkg.zip" | sha256sum -c -
+          rm -rf /tmp/pkg && mkdir -p /tmp/pkg
+          unzip -q /tmp/pkg.zip -d /tmp/pkg
+          echo "Top level:"
+          ls -la /tmp/pkg
+          echo "File count: $(find /tmp/pkg -type f | wc -l)"
+      - name: Apply package
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pkg
+          if [ ! -f "$SRC/package.json" ] && [ ! -f "$SRC/README.md" ]; then
+            count=$(find /tmp/pkg -mindepth 1 -maxdepth 1 -type d | wc -l)
+            files=$(find /tmp/pkg -mindepth 1 -maxdepth 1 -type f | wc -l)
+            if [ "$count" = "1" ] && [ "$files" = "0" ]; then SRC=$(find /tmp/pkg -mindepth 1 -maxdepth 1 -type d); fi
+          fi
+          echo "Source root: $SRC"
+          rsync -a --delete --exclude '.git' --exclude '.github/workflows/temp-publish.yml' "$SRC"/ ./
+          git add -A
+          echo "=== NAME STATUS ==="
+          git diff --cached --name-status
+          echo "=== DIFF STAT ==="
+          git diff --cached --stat
+          echo "=== COUNTS ==="
+          echo "changed: $(git diff --cached --name-only | wc -l)"
+          echo "added: $(git diff --cached --name-status | grep -c '^A' || true)"
+          echo "deleted: $(git diff --cached --name-status | grep -c '^D' || true)"
+          echo "modified: $(git diff --cached --name-status | grep -c '^M' || true)"
+      - name: Publish
+        if: inputs.mode == 'publish'
+        run: |
+          set -euo pipefail
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Release v0.11.7"
+          git push origin HEAD:main
+          echo "Pushed $(git rev-parse HEAD)"
