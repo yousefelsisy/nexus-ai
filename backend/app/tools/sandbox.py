@@ -127,7 +127,7 @@ def _literal_ip(host):
 
 def _host_nonpublic(host):
     host = (host or "").lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith((".local", ".internal")):
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return True
     ip = _literal_ip(host)
     if ip is not None:

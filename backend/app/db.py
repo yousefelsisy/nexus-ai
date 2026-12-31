@@ -119,6 +119,32 @@ def sync_tool_grant_unique_index(sync_conn) -> bool:
     return True
 
 
+def sync_skill_unique_index(sync_conn) -> bool:
+    """Add the skill (company_id, name) unique index to old databases.
+
+    Same story as tool grants: concurrent duplicate skill creates
+    could insert twin rows (7 of 8 racers won in the 2026-12-31
+    mega sweep), after which scalar_one_or_none lookups 500'd.
+    Returns False when existing duplicates block the index; the
+    create paths then tolerate duplicates instead of crashing.
+    Builtin skills have company_id NULL, which SQLite treats as
+    distinct, so they never collide with company skills.
+    """
+    from sqlalchemy import text
+
+    try:
+        sync_conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "uq_skills_company_name "
+                "ON skills (company_id, name)"
+            )
+        )
+    except Exception:
+        return False
+    return True
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -178,6 +204,13 @@ class RefreshToken(Base):
     # OS/browser. Display only, never trusted for authorization.
     # Old databases gain it via sync_missing_columns at startup.
     device_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Session family: rotation mints a new row id (new sid), so the
+    # rows of one login session share this id (= the first row's id;
+    # NULL on legacy/first rows means "own id"). Logout presenting a
+    # rotated-out refresh token must still kill the whole session,
+    # successor included (mega sweep 2026-12-31, backend cycle D).
+    # Old databases gain the column via sync_missing_columns.
+    family_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     user = relationship("User", backref="refresh_tokens")
 

@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 import { t } from '../i18n'
 export interface DepartmentPublic {
   id: string
@@ -74,7 +74,7 @@ function getHeaders(): Record<string, string> {
 }
 
 export async function listEmployees(companyId: string): Promise<EmployeePublic[]> {
-  const response = await fetch(`${API_BASE}/employees?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/employees?company_id=${companyId}`, {
     headers: getHeaders(),
   })
 
@@ -89,7 +89,7 @@ export async function createEmployee(
   companyId: string,
   data: EmployeeCreate
 ): Promise<EmployeePublic> {
-  const response = await fetch(`${API_BASE}/employees?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/employees?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -108,7 +108,7 @@ export async function updateEmployee(
   id: string,
   data: Partial<EmployeeCreate>
 ): Promise<EmployeePublic> {
-  const response = await fetch(`${API_BASE}/employees/${id}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/employees/${id}?company_id=${companyId}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -123,7 +123,7 @@ export async function updateEmployee(
 }
 
 export async function deleteEmployee(companyId: string, id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/employees/${id}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/employees/${id}?company_id=${companyId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -135,7 +135,7 @@ export async function deleteEmployee(companyId: string, id: string): Promise<voi
 }
 
 export async function listDepartments(companyId: string): Promise<DepartmentPublic[]> {
-  const response = await fetch(`${API_BASE}/org/departments?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/org/departments?company_id=${companyId}`, {
     headers: getHeaders(),
   })
 
@@ -147,7 +147,7 @@ export async function listDepartments(companyId: string): Promise<DepartmentPubl
 }
 
 export async function getOrgChart(companyId: string): Promise<OrgChartNode[]> {
-  const response = await fetch(`${API_BASE}/org/companies/${companyId}/org-chart`, {
+  const response = await authFetch(`${API_BASE}/org/companies/${companyId}/org-chart`, {
     headers: getHeaders(),
   })
 

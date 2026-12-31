@@ -84,6 +84,24 @@ def _status_error(action: str, e: httpx.HTTPStatusError, secret: str | None = No
     return ProviderError(f"{action} failed: HTTP {e.response.status_code}{detail}")
 
 
+def _raise_if_error_payload(data: dict, secret: str | None = None) -> None:
+    """Some OpenAI-compatible gateways return HTTP 200 with an
+    {"error": {...}} body (quota, model not found). That used to
+    become choices=[] and the task failed with the misleading
+    "Provider returned no choices", losing the real message
+    (mega sweep 2026-12-31, cycle C)."""
+    err = data.get("error")
+    if not err:
+        return
+    if data.get("choices"):
+        return  # a real completion that also carries a warning
+    msg = err.get("message") if isinstance(err, dict) else err
+    detail = ""
+    if isinstance(msg, str) and msg.strip():
+        detail = f": {redact_secret(msg.strip(), secret)[:200]}"
+    raise ProviderError(f"Chat completion failed: provider error{detail}")
+
+
 class OpenAIAdapter:
     def __init__(self, config: OpenAIConfig):
         self.config = config
@@ -216,6 +234,7 @@ class OpenAIAdapter:
             data = response.json()
             if not isinstance(data, dict):
                 raise ProviderError("Provider returned an unexpected chat payload")
+            _raise_if_error_payload(data, secret_value)
             usage_data = data.get("usage", {})
             return ChatCompletion(
                 id=data.get("id") if isinstance(data.get("id"), str) else "",
@@ -264,6 +283,7 @@ class OpenAIAdapter:
             data = response.json()
             if not isinstance(data, dict):
                 raise ProviderError("Provider returned an unexpected chat payload")
+            _raise_if_error_payload(data, secret_value)
             usage_data = data.get("usage", {})
             return ChatCompletion(
                 id=data.get("id") if isinstance(data.get("id"), str) else "",

@@ -2,7 +2,7 @@ from datetime import datetime
 
 import structlog
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,24 +39,57 @@ def _clean_model_id(v: str | None) -> str | None:
 
 
 def _clean_action_permissions(v: dict | None) -> dict | None:
-    # Only seven permission keys are ever consulted; an unbounded dict
-    # is pure storage bloat. Cap entries/key length, keep unknown keys
-    # (forward compatibility) but reject control characters in keys.
+    # Unknown permission keys were accepted and stored while nothing
+    # ever consulted them: {"create_taskk": true, "delete_company":
+    # true} saved happily and granted nothing (cycle hunt 2026-12-30
+    # 23:54). Refuse them on the create/update API so a typo is a
+    # 422, not a silently inert permission. Backup import restores
+    # the DB snapshot directly and never passes through here, so
+    # imported rows with legacy keys still load and read back.
     if v is None:
         return v
-    if len(v) > 32:
-        raise ValueError("action_permissions may contain at most 32 entries")
-    for key in v:
-        if len(key) > 64 or any(ord(ch) < 32 for ch in key):
-            raise ValueError(f"Invalid action permission key: {key!r}")
+    unknown = sorted(set(v) - set(CAN_PERMISSION_FIELDS))
+    if unknown:
+        raise ValueError(
+            f"Unknown action permission(s): {', '.join(unknown)}; "
+            f"allowed: {', '.join(CAN_PERMISSION_FIELDS)}"
+        )
     return v
 
 
 # --- Pydantic Models ---
 
 
+# The web UI sends action permissions as flat can_* checkboxes
+# (can_hire, can_edit_office, ...); the stored/consulted form is the
+# action_permissions dict. The flat fields used to be silently
+# ignored, so permission checkboxes in the UI never saved
+# (cycle hunt 2026-12-30 23:33, backend).
+CAN_PERMISSION_FIELDS = (
+    "can_edit_office",
+    "can_hire",
+    "can_create_department",
+    "can_fire",
+    "can_manage_tasks",
+    "can_manage_memory",
+    "can_manage_skills",
+    "can_manage_mcp",
+)
+
+
+def _merged_action_permissions(model, base: dict | None) -> dict:
+    merged = dict(base or {})
+    for field in CAN_PERMISSION_FIELDS:
+        value = getattr(model, field)
+        if value is not None:
+            merged[field] = value
+    return merged
+
 class EmployeeCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
     role: str = Field(min_length=1, max_length=255)
@@ -72,6 +105,14 @@ class EmployeeCreate(BaseModel):
     task_scope: str = EmployeeTaskScope.OWN.value
     assigner_id: str | None = None
     action_permissions: dict[str, StrictBool] | None = None
+    can_edit_office: StrictBool | None = None
+    can_hire: StrictBool | None = None
+    can_create_department: StrictBool | None = None
+    can_fire: StrictBool | None = None
+    can_manage_tasks: StrictBool | None = None
+    can_manage_memory: StrictBool | None = None
+    can_manage_skills: StrictBool | None = None
+    can_manage_mcp: StrictBool | None = None
 
     @field_validator("name")
     @classmethod
@@ -132,7 +173,10 @@ class EmployeeCreate(BaseModel):
 
 
 class EmployeeUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, max_length=255)
     role: str | None = Field(default=None, max_length=255)
@@ -149,6 +193,14 @@ class EmployeeUpdate(BaseModel):
     task_scope: str | None = Field(default=None, max_length=32)
     assigner_id: str | None = None
     action_permissions: dict[str, StrictBool] | None = None
+    can_edit_office: StrictBool | None = None
+    can_hire: StrictBool | None = None
+    can_create_department: StrictBool | None = None
+    can_fire: StrictBool | None = None
+    can_manage_tasks: StrictBool | None = None
+    can_manage_memory: StrictBool | None = None
+    can_manage_skills: StrictBool | None = None
+    can_manage_mcp: StrictBool | None = None
 
     @field_validator("name")
     @classmethod
@@ -265,6 +317,14 @@ class EmployeePublic(BaseModel):
     task_scope: str
     assigner_id: str | None = None
     action_permissions: dict
+    can_edit_office: bool = False
+    can_hire: bool = False
+    can_create_department: bool = False
+    can_fire: bool = False
+    can_manage_tasks: bool = False
+    can_manage_memory: bool = False
+    can_manage_skills: bool = False
+    can_manage_mcp: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -277,6 +337,13 @@ class EmployeePublic(BaseModel):
     @classmethod
     def parse_action_permissions(cls, v: Any) -> dict:
         return _parse_json_field(v) or {}
+
+    @model_validator(mode="after")
+    def _derive_can_fields(self):
+        perms = self.action_permissions if isinstance(self.action_permissions, dict) else {}
+        for field in CAN_PERMISSION_FIELDS:
+            setattr(self, field, perms.get(field) is True)
+        return self
 
 
 async def get_employee_in_company(employee_id: str, company_id: str) -> Employee | None:
@@ -414,7 +481,9 @@ async def create_employee(
         memory_scopes_json = json.dumps(employee_in.memory_scopes or ["company", "employee", "task"])
 
         # Prepare action_permissions
-        action_permissions_json = json.dumps(employee_in.action_permissions or {})
+        action_permissions_json = json.dumps(
+            _merged_action_permissions(employee_in, employee_in.action_permissions)
+        )
 
         employee = Employee(
             company_id=company_id,
@@ -600,8 +669,18 @@ async def update_employee(
             employee.task_scope = employee_in.task_scope
         if "assigner_id" in _fields:
             employee.assigner_id = employee_in.assigner_id
-        if employee_in.action_permissions is not None:
-            employee.action_permissions = json.dumps(employee_in.action_permissions)
+        if employee_in.action_permissions is not None or any(
+            getattr(employee_in, f) is not None for f in CAN_PERMISSION_FIELDS
+        ):
+            _base = employee_in.action_permissions
+            if _base is None:
+                try:
+                    _base = json.loads(employee.action_permissions or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    _base = {}
+            employee.action_permissions = json.dumps(
+                _merged_action_permissions(employee_in, _base)
+            )
 
         session.add(employee)
         await session.commit()

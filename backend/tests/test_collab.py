@@ -64,7 +64,11 @@ class TestCollab:
         assert client.post(f"/companies/{cid}/invites", json={"role": "member"},
                            headers=_h(viewer)).status_code == 403
         layout = client.get(f"/office/{cid}", headers=_h(viewer)).json()
-        assert client.put(f"/office/{cid}", json=layout, headers=_h(viewer)).status_code == 403
+        assert client.put(
+            f"/office/{cid}",
+            json={"layout": layout["layout"], "version": layout["version"]},
+            headers=_h(viewer),
+        ).status_code == 403
         assert client.delete(f"/companies/{cid}", headers=_h(viewer)).status_code in (403, 404)
         assert client.post("/memory", json={"title": "t", "content": "c", "scope": "company",
                                             "company_id": cid}, headers=_h(viewer)).status_code == 403

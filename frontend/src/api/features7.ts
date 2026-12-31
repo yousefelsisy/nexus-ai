@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 // API client for the 0.4 "meetings & growth" features: meetings, workday
 // schedules + morning report, marketplace, visual memory, company template,
 // notifications and simulations. Response shapes are normalised tolerantly
@@ -33,7 +33,7 @@ async function handle<T>(response: Response): Promise<T> {
 }
 
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return handle(await fetch(`${API_BASE}${path}`, { ...init, headers: headers() }))
+  return handle(await authFetch(`${API_BASE}${path}`, { ...init, headers: headers() }))
 }
 
 const post = <T,>(path: string, body?: unknown) =>
@@ -121,7 +121,7 @@ export const createVisualMemory = (cid: string, body: Rec) =>
   post<Rec>(`${c(cid)}/visual-memories`, body)
 /** Fetch the stored image with auth and return an object URL (caller revokes). */
 export async function visualMemoryImageUrl(cid: string, vid: string): Promise<string> {
-  const r = await fetch(
+  const r = await authFetch(
     `${API_BASE}${c(cid)}/visual-memories/${encodeURIComponent(vid)}/image`,
     { headers: headers(false) },
   )

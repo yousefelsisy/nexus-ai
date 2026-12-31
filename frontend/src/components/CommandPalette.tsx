@@ -5,7 +5,17 @@ import { listTasks } from '../api/tasks'
 import { listDepartments } from '../api/org'
 import { t, tDynamic } from '../i18n'
 
-interface Item { kind: string; label: string; hint: string; view: string; companyId?: string }
+interface Item { kind: string; label: string; hint: string; view: string; companyId?: string; alt?: string }
+
+// Search must work in either language: an English UI still answers
+// to the Arabic source names, and a multi-word query
+// matches token by token instead of needing label+hint glued
+// together with no spaces.
+export function paletteMatches(item: Item, query: string): boolean {
+  const norm = (v: string) => v.normalize('NFKC').replace(/[\u064b-\u0652\u0640]/g, '').toLowerCase()
+  const hay = norm([item.label, item.hint, item.kind, item.alt ?? '', item.view].join(' '))
+  return norm(query).split(/\s+/).filter(Boolean).every(tok => hay.includes(tok))
+}
 
 export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectCompany }: {
   open: boolean; onClose: () => void; companyId: string | null
@@ -17,6 +27,7 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
   const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const prevFocusRef = useRef<HTMLElement | null>(null)
+  const navigatedRef = useRef(false)
 
   // Closing the palette (Escape, backdrop, or choosing a result) must
   // return keyboard focus to whatever had it before Ctrl+K, instead
@@ -24,6 +35,19 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
   useEffect(() => {
     if (open) {
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    } else if (navigatedRef.current) {
+      // Mega hunt cycle 8: choosing a result navigated but focus
+      // fell to BODY (the pre-palette element was often body).
+      // Land on the new section heading instead.
+      navigatedRef.current = false
+      prevFocusRef.current = null
+      // The target section may render lazily; retry briefly.
+      const land = (attempt: number) => {
+        const h = document.querySelector<HTMLElement>('main h2')
+        if (h) { h.tabIndex = -1; h.focus() }
+        else if (attempt < 6) window.setTimeout(() => land(attempt + 1), 100)
+      }
+      requestAnimationFrame(() => land(0))
     } else if (prevFocusRef.current?.isConnected) {
       prevFocusRef.current.focus()
       prevFocusRef.current = null
@@ -62,12 +86,12 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
     setQ(''); setSel(0); setLoading(true)
     setTimeout(() => inputRef.current?.focus(), 30)
     const jobs: Promise<Item[]>[] = [
-      listCompanies().then(cs => cs.map(c => ({ kind: t("شركة"), label: c.name, hint: c.description || '', view: 'dashboard', companyId: c.id }))).catch(() => []),
+      listCompanies().then(cs => cs.map(c => ({ kind: t("شركة"), alt: "شركة company", label: c.name, hint: c.description || '', view: 'dashboard', companyId: c.id }))).catch(() => []),
     ]
     if (companyId) {
-      jobs.push(listEmployees(companyId).then(es => es.map(e => ({ kind: t("موظف"), label: e.name, hint: (e as any).role || '', view: 'employees' }))).catch(() => []))
-      jobs.push(listTasks(companyId).then(ts => ts.map(x => ({ kind: t("مهمة"), label: x.title, hint: tDynamic(x.status), view: 'tasks' }))).catch(() => []))
-      jobs.push(listDepartments(companyId).then(ds => ds.map(d => ({ kind: t("قسم"), label: d.name, hint: '', view: 'departments' }))).catch(() => []))
+      jobs.push(listEmployees(companyId).then(es => es.map(e => ({ kind: t("موظف"), alt: "موظف employee", label: e.name, hint: (e as any).role || '', view: 'employees' }))).catch(() => []))
+      jobs.push(listTasks(companyId).then(ts => ts.map(x => ({ kind: t("مهمة"), alt: "مهمة task", label: x.title, hint: tDynamic(x.status), view: 'tasks' }))).catch(() => []))
+      jobs.push(listDepartments(companyId).then(ds => ds.map(d => ({ kind: t("قسم"), alt: "قسم department", label: d.name, hint: '', view: 'departments' }))).catch(() => []))
     }
     Promise.all(jobs).then(r => { if (alive) { setItems(r.flat()); setLoading(false) } })
     return () => { alive = false }
@@ -75,14 +99,14 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const pageNames: Record<string,string> = { dashboard: t("نظرة عامة"), companies: t("الشركات"), projects: t("المشاريع"), employees: t("الموظفون"), departments: t("الأقسام"), tasks: t("المهام"), boards: t("اللوحات"), approvals: t("الموافقات"), adminboard: t("لوحة الأدمن"), office: t("المكتب"), chat: t("المحادثات"), memory: t("الذاكرة"), skills: t("المهارات وMCP"), tools: t("الأدوات"), budgets: t("الميزانية"), team: t("الفريق"), providers: t("مزودو الخدمة"), features7: t("الاجتماعات والنمو"), pair: t("الشبكة المحلية"), updates: t("التحديثات والنسخ الاحتياطي"), settings: t("الإعدادات") }
-    const pages: Item[] = Object.entries(pageNames).map(([v, label]) => ({ kind: t("صفحة"), label, hint: v, view: v }))
+    const pageNames: Record<string,string> = { dashboard: "نظرة عامة", companies: "الشركات", projects: "المشاريع", employees: "الموظفون", departments: "الأقسام", tasks: "المهام", boards: "اللوحات", approvals: "الموافقات", adminboard: "لوحة الأدمن", office: "المكتب", chat: "المحادثات", memory: "الذاكرة", skills: "المهارات وMCP", tools: "الأدوات", budgets: "الميزانية", team: "الفريق", providers: "مزودو الخدمة", features7: "الاجتماعات والنمو", pair: "الشبكة المحلية", updates: "التحديثات والنسخ الاحتياطي", settings: "الإعدادات" }
+    const pages: Item[] = Object.entries(pageNames).map(([v, ar]) => ({ kind: t("صفحة"), label: t(ar), hint: v, view: v, alt: ar + ' صفحة page' }))
     const all = [...items, ...pages]
-    return (needle ? all.filter(i => (i.label + i.hint + i.kind).toLowerCase().includes(needle)) : all).slice(0, 12)
+    return (needle ? all.filter(i => paletteMatches(i, needle)) : all).slice(0, 12)
   }, [q, items])
 
   if (!open) return null
-  const choose = (i: Item) => { if (i.companyId) onSelectCompany(i.companyId); else onNavigate(i.view); onClose() }
+  const choose = (i: Item) => { navigatedRef.current = true; if (i.companyId) onSelectCompany(i.companyId); else onNavigate(i.view); onClose() }
   return (
     <div className="palette-backdrop" onClick={onClose}>
       <div className="palette" role="dialog" aria-modal="true" aria-label={t("بحث شامل")} onClick={e => e.stopPropagation()}>
@@ -92,7 +116,9 @@ export function CommandPalette({ open, onClose, companyId, onNavigate, onSelectC
             if (e.key === 'Escape') onClose()
             if (e.key === 'ArrowDown') { e.preventDefault(); setSel(s => Math.min(s + 1, filtered.length - 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(s - 1, 0)) }
-            if (e.key === 'Enter' && filtered[sel]) choose(filtered[sel])
+            // The Enter that confirms an IME composition must not
+            // navigate away with the half-composed query.
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && filtered[sel]) choose(filtered[sel])
           }} />
         <ul className="palette-list" role="listbox" ref={listRef}>
           {filtered.map((i, idx) => (

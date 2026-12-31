@@ -2527,7 +2527,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                   <input type="number" min={1} aria-label={t("العرض")} value={resizeWidth}
                     onChange={(e) => setResizeWidth(parseInt(e.target.value) || 0)}
                     onBlur={() => applyResize(resizeWidth, selected.item.h)}
-                    onKeyDown={(e) => e.key === 'Enter' && applyResize(resizeWidth, selected.item.h)} />
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(resizeWidth, selected.item.h)} />
                   <button className="btn btn-secondary" onClick={() => handleResizeChange('width', 1)}>+</button>
                 </div>
               </div>
@@ -2538,7 +2538,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                   <input type="number" min={1} aria-label={t("العمق")} value={resizeHeight}
                     onChange={(e) => setResizeHeight(parseInt(e.target.value) || 0)}
                     onBlur={() => applyResize(selected.item.w, resizeHeight)}
-                    onKeyDown={(e) => e.key === 'Enter' && applyResize(selected.item.w, resizeHeight)} />
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && applyResize(selected.item.w, resizeHeight)} />
                   <button className="btn btn-secondary" onClick={() => handleResizeChange('height', 1)}>+</button>
                 </div>
               </div>
@@ -2653,7 +2653,7 @@ export function OfficeSection({ companyId, initialViewMode = '2d', onViewModeCha
                       type="text"
                       value={renameInput}
                       onChange={(e) => setRenameInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleRenameConfirm()}
+                      onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleRenameConfirm()}
                       placeholder={t("الاسم الجديد")}
                       style={{ width: 120 }}
                     />

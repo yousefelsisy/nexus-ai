@@ -239,6 +239,9 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         }
       })
       setShowAddCard(false)
+      // The modal unmounts with focus inside it; land on the new
+      // card instead of dropping focus to <body>.
+      focusAfterRender(`[data-card-id="${card.id}"]`)
       setAddCardTitle('')
       setAddCardBody('')
       setAddCardColumn('planned')
@@ -265,6 +268,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         })),
       } : prev)
       setEditingCardId(null)
+      focusAfterRender(`[data-card-id="${card.id}"]`)
     } catch (err) {
       setTaskBoardError(friendlyError(err, t("فشل تحديث البطاقة")))
     } finally {
@@ -802,7 +806,24 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
       </div>
 
       {/* Tab Navigation */}
-      <div className="board-tabs" style={{
+      <div className="board-tabs" role="tablist" aria-label={t("اللوحات")}
+        onKeyDown={e => {
+          const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'))
+          const idx = tabs.indexOf(document.activeElement as HTMLElement)
+          if (idx === -1) return
+          const rtl = document.documentElement.dir === 'rtl'
+          let next: number | null = null
+          if (e.key === 'ArrowRight') next = idx + (rtl ? -1 : 1)
+          else if (e.key === 'ArrowLeft') next = idx + (rtl ? 1 : -1)
+          else if (e.key === 'Home') next = 0
+          else if (e.key === 'End') next = tabs.length - 1
+          if (next === null) return
+          e.preventDefault()
+          const clamped = Math.max(0, Math.min(tabs.length - 1, next))
+          tabs[clamped].focus()
+          setActiveTab((['tasks', 'memory', 'hr', 'proposals'] as const)[clamped])
+        }}
+        style={{
         display: 'flex',
         flexWrap: 'wrap',
         gap: 'var(--spacing-sm)',
@@ -811,6 +832,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
         paddingBottom: 'var(--spacing-sm)',
       }}>
         <button
+          role="tab" aria-selected={activeTab === 'tasks'}
           className={`btn ${activeTab === 'tasks' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('tasks')}
           style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
@@ -818,6 +840,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           {t("المهام (كانبان)")}
         </button>
         <button
+          role="tab" aria-selected={activeTab === 'memory'}
           className={`btn ${activeTab === 'memory' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('memory')}
           style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
@@ -825,6 +848,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           {t("الذاكرة")}
         </button>
         <button
+          role="tab" aria-selected={activeTab === 'hr'}
           className={`btn ${activeTab === 'hr' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('hr')}
           style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}
@@ -832,6 +856,7 @@ export function BoardsSection({ companyId, myRole }: BoardsSectionProps) {
           {t("الموارد البشرية")}
         </button>
         <button
+          role="tab" aria-selected={activeTab === 'proposals'}
           className={`btn ${activeTab === 'proposals' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('proposals')}
           style={{ padding: 'var(--spacing-sm) var(--spacing-md)' }}

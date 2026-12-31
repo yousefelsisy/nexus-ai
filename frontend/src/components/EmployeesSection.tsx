@@ -101,6 +101,10 @@ function EmployeeForm({ employee, onClose, onSaved, providers, departments, allE
   const handleSubmit = async () => {
     if (!name.trim() || !role.trim()) {
       setError(t("الاسم والدور مطلوبان"))
+      // Error renders at the modal top, Save at the bottom: scroll
+      // to and focus the first empty field so it is actually seen.
+      const input = document.getElementById(!name.trim() ? 'employee-name' : 'employee-role')
+      input?.scrollIntoView?.({ block: 'center' }); input?.focus()
       return
     }
     // Same-name employees are indistinguishable in pickers/chat —
@@ -353,6 +357,13 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
       requestCountsRefresh()
       notify('success', t("تم حذف الموظف"))
       setEmployees(prev => prev.filter(e => e.id !== id))
+      // The deleted card unmounts; keep keyboard focus in the list
+      // (next delete button, else Create) instead of dropping to body.
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>('[data-employee-delete]')
+          || document.querySelector<HTMLElement>('[data-employees-create]')
+        next?.focus()
+      })
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف الموظف")))
     }
@@ -399,7 +410,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
     <section className="section nx-people-section">
       <div className="section-header">
         <h2>{t("الموظفون")}</h2>
-        <button className="btn btn-secondary" onClick={openCreateForm}>
+        <button className="btn btn-secondary" data-employees-create onClick={openCreateForm}>
           {t("إنشاء موظف")}
         </button>
       </div>
@@ -419,7 +430,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
             setShowCreateForm(false)
             setEditingEmployee(null)
           }}
-          onSaved={() => { loadEmployees(); requestCountsRefresh() }}
+          onSaved={() => { loadEmployees(); requestCountsRefresh(); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-employees-create]')?.focus()) }}
           providers={providers}
           departments={departments}
           allEmployees={employees}
@@ -436,7 +447,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
             const initials = employee.name.split(' ').slice(0, 2).map(n => [...n][0]).join('').toUpperCase()
 
             return (
-              <div key={employee.id} className="employee-card card clickable" role="button" tabIndex={0} onClick={() => setProfile(employee)} onKeyDown={e => { if (e.key === 'Enter') setProfile(employee) }}>
+              <div key={employee.id} className="employee-card card clickable" role="button" tabIndex={0} onClick={() => setProfile(employee)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setProfile(employee) } }}>
                 <div className="employee-header">
                   <div className="avatar-circle detail-avatar">
                     {initials}
@@ -476,6 +487,7 @@ export function EmployeesSection({ companyId }: EmployeesSectionProps) {
                   </button>
                   <button
                     className="btn btn-danger"
+                    data-employee-delete
                     onClick={e => { e.stopPropagation(); handleDeleteEmployee(employee.id) }}
                   >
                     {t("حذف")}

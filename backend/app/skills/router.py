@@ -7,6 +7,7 @@ import httpx
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.auth import get_current_user
@@ -43,6 +44,11 @@ class SkillPublic(BaseModel):
 
 
 class SkillCreate(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     company_id: str
     name: str = Field(min_length=1, max_length=255)
     display_name: str | None = Field(default=None, max_length=255)
@@ -61,6 +67,11 @@ class SkillCreate(BaseModel):
 
 
 class SkillImport(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     company_id: str
     kind: str = Field(default="markdown", pattern="^(markdown|github)$")
     content: str | None = Field(default=None, max_length=1_000_000)
@@ -68,6 +79,11 @@ class SkillImport(BaseModel):
 
 
 class SkillPatch(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     enabled: bool | None = None
     display_name: str | None = Field(default=None, max_length=255)
 
@@ -87,6 +103,11 @@ class SkillPatch(BaseModel):
 
 
 class AssignIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     company_id: str
     skill_id: str
 
@@ -117,9 +138,11 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
     slug = slugify(name)
     if not slug:
         raise ValidationError("Skill name must contain letters or digits")
+    # .first(): pre-existing duplicate rows (created by the race
+    # below before the unique index) must not 500 every later create.
     ex = (
         await session.execute(select(Skill).where(Skill.company_id == company_id, Skill.name == slug))
-    ).scalar_one_or_none()
+    ).scalars().first()
     if ex:
         raise ValidationError("Skill with this name already exists in company")
     s = Skill(
@@ -140,7 +163,12 @@ async def _make(session, user, company_id, name, display, desc, instr, source, u
         is_builtin=False,
     )
     session.add(s)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Concurrent create with the same name won the unique index.
+        await session.rollback()
+        raise ValidationError("Skill with this name already exists in company") from None
     await session.refresh(s)
     return s
 

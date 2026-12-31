@@ -41,10 +41,18 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 class ChatMessageCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     content: str
-    role: str = "user"  # user, employee, system
+    # Only "user": the stored message is always the caller's, and
+    # accepting role="system"/"employee" silently stored it as a
+    # user message anyway — a silent-success lie (mega sweep
+    # 2026-12-31, cycle B). Employee/system rows are created by
+    # the server, never by the client.
+    role: str = "user"
 
     @field_validator("content", mode="before")
     @classmethod
@@ -63,9 +71,8 @@ class ChatMessageCreate(BaseModel):
     @field_validator("role")
     @classmethod
     def validate_role(cls, v: str) -> str:
-        valid_roles = ["user", "employee", "system"]
-        if v not in valid_roles:
-            raise ValueError(f"Invalid role. Must be one of: {', '.join(valid_roles)}")
+        if v != "user":
+            raise ValueError("Invalid role. Chat messages from clients must have role 'user'")
         return v
 
 
@@ -218,6 +225,13 @@ async def get_employee_chat_thread(
         thread = (await session.execute(thread_stmt)).scalars().first()
 
         if not thread:
+            # A GET must not write into a frozen company: creating
+            # the thread here bypassed the archived freeze (and a
+            # viewer could do it) (mega sweep 2026-12-31, cycle D).
+            from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, company_is_archived
+
+            if await company_is_archived(session, company_id):
+                raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
             # Create new thread
             thread = ChatThread(
                 company_id=company_id,
@@ -302,6 +316,18 @@ async def post_message(
         # Get company
         comp_stmt = select(Company).where(Company.id == company_id)
         company = (await session.execute(comp_stmt)).scalar_one_or_none()
+
+        # Monthly budget gate: tasks pause at the cap, chat must
+        # not keep spending past it (mega sweep 2026-12-31,
+        # cycle C). Only when a provider would actually be called.
+        if employee.provider_connection_id and employee.provider_model_id:
+            from app.budgets.service import BudgetService
+
+            if await BudgetService.company_budget_reached(session, company_id):
+                raise ConflictError(
+                    "Company monthly budget reached; raise the budget "
+                    "in Budgets to keep chatting with this employee"
+                )
 
         # Create user message
         user_msg = ChatMessage(
@@ -429,6 +455,14 @@ async def post_message(
 
                     if await company_is_archived(session, company_id):
                         raise ConflictError(ARCHIVED_FROZEN_MESSAGE)
+                    # Count chat spend toward the monthly budget
+                    # (it was invisible to the cap before, cycle C).
+                    from app.budgets.service import BudgetService
+
+                    await BudgetService.record_provider_cost(
+                        session, company_id, emp_id,
+                        getattr(completion, "usage", None), model_id,
+                    )
                     # Create employee message
                     emp_msg = ChatMessage(
                         thread_id=thread_id,
@@ -474,6 +508,11 @@ async def post_message(
 
 
 class DirectiveCreate(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     kind: str = Field(max_length=32)  # hiring | department
     title: str = Field(min_length=1, max_length=255)
     department_id: str | None = None

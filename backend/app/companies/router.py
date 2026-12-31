@@ -40,21 +40,37 @@ router = APIRouter(prefix="/companies", tags=["companies"])
 
 
 class CompanyCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
     # Same cap as CompanyUpdate: create previously accepted unbounded
     # descriptions (200k chars stored) that update then rejected.
     description: str | None = Field(default=None, max_length=5000)
+    # Accepted at create too: sending it used to be silently ignored,
+    # so the company started uncapped (cycle hunt 2026-12-30 23:33).
+    monthly_budget_usd: MoneyOrNone
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
         return clean_display_name(v)
 
+    @field_validator("monthly_budget_usd")
+    @classmethod
+    def validate_budget(cls, v: float | None) -> float | None:
+        if v is not None and v < 0:
+            raise ValueError("Budget cannot be negative")
+        return v
+
 
 class CompanyUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=5000)
@@ -402,6 +418,7 @@ async def create_company(company_in: CompanyCreate, user: User = Depends(get_cur
             owner_user_id=user.id,
             name=company_in.name,
             description=company_in.description,
+            monthly_budget_usd=company_in.monthly_budget_usd,
         )
         session.add(company)
         await session.flush()  # Get company.id

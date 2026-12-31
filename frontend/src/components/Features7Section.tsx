@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t, tDynamic, formatDateTime } from '../i18n'
 import { listEmployees, EmployeePublic } from '../api/employees'
+import { friendlyError } from '../shared/errors'
 import {
   Rec, asList, listMeetings, createMeeting, runMeeting, interveneMeeting,
   approveMeetingActions, listSchedules, createSchedule, updateSchedule,
@@ -25,7 +26,7 @@ const TABS: { id: Tab; label: string }[] = [
 
 const s = (v: unknown): string => (v == null ? '' : typeof v === 'string' ? v : String(v))
 const titleOf = (r: Rec) => s(r.title || r.name || r.subject || r.caption || r.id)
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : t("حدث خطأ"))
+const errMsg = (e: unknown) => friendlyError(e, t("حدث خطأ"))
 
 /** Render a backend text/list field (transcript, decisions, report...) readably. */
 function FieldText({ value }: { value: unknown }) {
@@ -93,7 +94,7 @@ function StatusLine({ r }: { r: Rec }) {
 }
 
 const row: React.CSSProperties = { display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'end' }
-const grid: React.CSSProperties = { display: 'grid', gap: 20, gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))' }
+const grid: React.CSSProperties = { display: 'grid', gap: 20, gridTemplateColumns: 'repeat(auto-fill,minmax(min(280px,100%),1fr))', overflowWrap: 'anywhere' }
 
 export function Features7Section({ companyId, onCompanyCreated }: {
   companyId: string
@@ -149,7 +150,16 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   const act = useCallback(async (fn: () => Promise<void>, ok?: string) => {
     setBusy(true); setError(null); setNotice('')
     try { await fn(); if (ok) setNotice(ok) } catch (e) { setError({ msg: errMsg(e), retry: false }) }
-    finally { setBusy(false) }
+    finally {
+      setBusy(false)
+      // Submit buttons disable while busy, which drops keyboard
+      // focus to <body>; land on the notice/error or page heading.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        const target = document.querySelector<HTMLElement>('.features7-section [role="status"], .features7-section [role="alert"], .features7-section h2, h2')
+        if (target) { target.tabIndex = -1; target.focus() }
+      })
+    }
   }, [])
 
   const loadStore = useCallback(async (q: string, sort: string, refresh: boolean) => {
@@ -279,7 +289,25 @@ export function Features7Section({ companyId, onCompanyCreated }: {
   return (
     <div>
       <div className="section-header"><h2>{t("الاجتماعات والنمو")}</h2></div>
-      <div role="tablist" aria-label={t("الاجتماعات والنمو")} style={{ ...row, marginBottom: 20 }}>
+      <div role="tablist" aria-label={t("الاجتماعات والنمو")} style={{ ...row, marginBottom: 20 }}
+        onKeyDown={e => {
+          // Tablist pattern: arrows move between tabs (and select),
+          // Home/End jump to the ends. Direction follows layout.
+          const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'))
+          const idx = tabs.indexOf(document.activeElement as HTMLElement)
+          if (idx === -1) return
+          const rtl = document.documentElement.dir === 'rtl'
+          let next: number | null = null
+          if (e.key === 'ArrowRight') next = idx + (rtl ? -1 : 1)
+          else if (e.key === 'ArrowLeft') next = idx + (rtl ? 1 : -1)
+          else if (e.key === 'Home') next = 0
+          else if (e.key === 'End') next = tabs.length - 1
+          if (next === null) return
+          e.preventDefault()
+          const clamped = Math.max(0, Math.min(tabs.length - 1, next))
+          tabs[clamped].focus()
+          setTab(TABS[clamped].id)
+        }}>
         {TABS.map(item => (
           <button key={item.id} role="tab" aria-selected={tab === item.id}
             className={`btn ${tab === item.id ? 'btn-primary' : 'btn-secondary'}`}
@@ -409,7 +437,7 @@ export function Features7Section({ companyId, onCompanyCreated }: {
                   {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
                 </select></div>
             </div>
-            <button className="btn btn-primary" disabled={busy}>{t("إنشاء الجدول")}</button>
+            <button className="btn btn-primary" disabled={busy} data-schedule-create>{t("إنشاء الجدول")}</button>
           </form>
           {schedules.length === 0 && <p className="empty-state">{t("لا توجد جداول بعد")}</p>}
           <div style={grid}>
@@ -429,9 +457,17 @@ export function Features7Section({ companyId, onCompanyCreated }: {
                     await updateSchedule(companyId, s(sch.id), { enabled: sch.enabled === false })
                     await load('workday')
                   })}>{sch.enabled === false ? t("تفعيل") : t("تعطيل")}</button>
-                  <button className="btn btn-danger" disabled={busy} onClick={() => void act(async () => {
-                    await deleteSchedule(companyId, s(sch.id)); await load('workday')
-                  }, t("تم حذف الجدول"))}>{t("حذف")}</button>
+                  <button className="btn btn-danger" disabled={busy} data-schedule-delete onClick={() => void (async () => {
+                    await act(async () => {
+                      await deleteSchedule(companyId, s(sch.id)); await load('workday')
+                    }, t("تم حذف الجدول"))
+                    // The deleted card held focus; land on the next
+                    // delete button (or the create button), not body.
+                    requestAnimationFrame(() => {
+                      (document.querySelector<HTMLElement>('[data-schedule-delete]')
+                        || document.querySelector<HTMLElement>('[data-schedule-create]'))?.focus()
+                    })
+                  })()}>{t("حذف")}</button>
                 </div>
               </article>
             ))}

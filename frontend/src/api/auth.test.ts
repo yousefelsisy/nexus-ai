@@ -11,6 +11,7 @@ import {
   register,
   storeTokens,
   apiFetch,
+  authFetch,
   updateOnboarding,
 } from './auth'
 
@@ -268,5 +269,35 @@ describe('apiFetch FormData (backup import)', () => {
     await apiFetch('/companies', { method: 'POST', body: JSON.stringify({ name: 'x' }) })
     const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>
     expect(headers['Content-Type']).toBe('application/json')
+  })
+})
+
+describe('authFetch silent refresh (mega hunt cycle 6)', () => {
+  it('retries a raw-fetch module call once after refreshing an expired access token', async () => {
+    storeTokens({ access_token: 'old', refresh_token: 'r1', token_type: 'bearer' }, true)
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Not authenticated' }, false, 401))
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'new', refresh_token: 'r2', token_type: 'bearer' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'c1', name: 'ExpiryCo' }, true, 201))
+    const { createCompany } = await import('./companies')
+    const company = await createCompany('ExpiryCo', '')
+    expect(company.id).toBe('c1')
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    const retryHeaders = mockFetch.mock.calls[2][1].headers as Record<string, string>
+    expect(retryHeaders.Authorization).toBe('Bearer new')
+  })
+
+  it('dispatches session-expired only when the retry also 401s', async () => {
+    storeTokens({ access_token: 'old', refresh_token: 'r1', token_type: 'bearer' }, true)
+    const on = vi.fn()
+    window.addEventListener('nexus-session-expired', on)
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Not authenticated' }, false, 401))
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'new', refresh_token: 'r2', token_type: 'bearer' }))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Not authenticated' }, false, 401))
+    const r = await authFetch('/companies', { headers: { Authorization: 'Bearer old' } })
+    expect(r.status).toBe(401)
+    expect(on).toHaveBeenCalledTimes(1)
+    window.removeEventListener('nexus-session-expired', on)
   })
 })

@@ -35,16 +35,19 @@ router = APIRouter(prefix="/boards", tags=["boards"])
 
 
 class BoardCardCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
-    board: str  # tasks/memory/hr
+    board: str  # tasks/memory (hr tab renders hiring requests, not cards)
     column: str = Field(min_length=1, max_length=64)
     title: str = Field(min_length=1, max_length=255)
     body: str | None = Field(default=None, max_length=20_000)
     task_id: str | None = None
     memory_id: str | None = None
     employee_id: str | None = None
-    position: Annotated[int, BeforeValidator(reject_bool)] = Field(default=0, ge=-1_000_000, le=1_000_000)
+    position: Annotated[int, BeforeValidator(reject_bool)] = Field(default=0, ge=0, le=1_000_000)
 
     @field_validator("title")
     @classmethod
@@ -54,18 +57,25 @@ class BoardCardCreate(BaseModel):
     @field_validator("board")
     @classmethod
     def validate_board(cls, v: str) -> str:
-        if v not in [BoardType.TASKS.value, BoardType.MEMORY.value, BoardType.HR.value]:
-            raise ValueError("Board must be one of: tasks, memory, hr")
+        # board="hr" used to be accepted, but no board endpoint or
+        # column set renders hr cards (the HR tab shows hiring
+        # requests), so the card was created and silently invisible
+        # everywhere (mega sweep 2026-12-31, backend cycle D).
+        if v not in [BoardType.TASKS.value, BoardType.MEMORY.value]:
+            raise ValueError("Board must be one of: tasks, memory")
         return v
 
 
 class BoardCardUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     column: str | None = Field(default=None, min_length=1, max_length=64)
     title: str | None = Field(default=None, min_length=1, max_length=255)
     body: str | None = Field(default=None, max_length=20_000)
-    position: Annotated[int | None, BeforeValidator(reject_bool)] = Field(default=None, ge=-1_000_000, le=1_000_000)
+    position: Annotated[int | None, BeforeValidator(reject_bool)] = Field(default=None, ge=0, le=1_000_000)
 
     @field_validator("title")
     @classmethod
@@ -290,7 +300,13 @@ async def update_board_card(
         # stay editable — blocking it made such cards permanent.
         if card_in.column is not None:
             _known = BOARD_COLUMNS.get(card.board)
-            if _known is not None and card_in.column not in _known:
+            if _known is None:
+                # Legacy hr card: no column set renders it; moving it
+                # would keep it invisible. Delete still works.
+                raise ValidationError(
+                    "This card is on a board that no longer exists; delete it instead"
+                )
+            if card_in.column not in _known:
                 raise ValidationError(
                     f"Column must be one of: {', '.join(sorted(_known))}"
                 )

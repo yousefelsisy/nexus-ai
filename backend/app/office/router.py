@@ -46,14 +46,21 @@ router = APIRouter(prefix="/office", tags=["office"])
 
 
 class LayoutUpdateBody(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     layout: str = Field(max_length=2_000_000)
     version: int = Field(ge=0, le=1_000_000_000)
 
 
 class AssignBody(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field (seat_id for desk_id) used to be
+    # silently ignored, so desk_id defaulted to None and the employee
+    # was unassigned instead of the request being rejected
+    # (cycle hunt 2026-12-30 22:56).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     employee_id: str
     desk_id: str | None = None
@@ -92,18 +99,36 @@ class LayoutWithPresenceResponse(BaseModel):
 
 
 async def get_or_create_layout(session, company_id: str, owner_user_id: str) -> OfficeLayout:
-    """Get existing layout or create starter layout."""
+    """Get existing layout or create starter layout.
+
+    In an archived (frozen) company a read must not write: when no
+    layout row exists yet, return a transient starter layout that
+    is never added to the session (mega sweep 2026-12-31, cycle D).
+    Callers check ``_nexus_transient`` before committing changes.
+    """
     stmt = select(OfficeLayout).where(OfficeLayout.company_id == company_id)
     result = await session.execute(stmt)
     layout = result.scalar_one_or_none()
 
     if not layout:
+        from app.archived_guard import company_is_archived
+
         layout = OfficeLayout(
             company_id=company_id,
             owner_user_id=owner_user_id,
             schema_version=validate_layout_json(get_default_starter_layout()).schema_version,
             layout=get_default_starter_layout(),
         )
+        if await company_is_archived(session, company_id):
+            import uuid as _uuid
+
+            now = datetime.now(UTC).replace(tzinfo=None)
+            layout.id = str(_uuid.uuid4())
+            layout.version = 1
+            layout.created_at = now
+            layout.updated_at = now
+            layout._nexus_transient = True
+            return layout
         session.add(layout)
         await session.flush()
 
@@ -130,9 +155,10 @@ async def get_office_layout(
     async with db.async_session_factory() as session:
         await require_company_role(session, company_id, user, CompanyRole.VIEWER)
         layout = await get_or_create_layout(session, company_id, user.id)
-        session.add(layout)
-        await session.commit()
-        await session.refresh(layout)
+        if not getattr(layout, "_nexus_transient", False):
+            session.add(layout)
+            await session.commit()
+            await session.refresh(layout)
 
     return LayoutPublic.model_validate(layout)
 
@@ -166,10 +192,16 @@ async def get_office_layout_with_presence(
         # renders empty desks with everyone "unassigned" (round-5 defect 1).
         if auto_assign_unassigned_employees(layout_data, [e.id for e in active_employees]):
             layout.layout = layout_data.model_dump_json()
-            layout.version = (layout.version or 1) + 1
-            session.add(layout)
-            await session.commit()
-            await session.refresh(layout)
+            # Frozen company: show the seating, never persist it.
+            from app.archived_guard import company_is_archived
+
+            if not getattr(layout, "_nexus_transient", False) and not await company_is_archived(
+                session, company_id
+            ):
+                layout.version = (layout.version or 1) + 1
+                session.add(layout)
+                await session.commit()
+                await session.refresh(layout)
 
         # Get employees with desks
         employees_placement = []
@@ -236,6 +268,18 @@ async def update_layout(
             layout_data = validate_layout_json(body.layout)
         except ValueError as e:
             raise ValidationError(str(e)) from None
+
+        # A desk pointing at a room that is not in the layout was
+        # stored as an orphan: it renders nowhere yet keeps its
+        # employee assignment (mega sweep 2026-12-31, cycle E).
+        # Enforced on save only, so a legacy layout that already
+        # has one still loads and can be fixed by the next save.
+        _room_ids = {room.id for room in layout_data.rooms}
+        for desk in layout_data.desks:
+            if desk.room_id is not None and desk.room_id not in _room_ids:
+                raise ValidationError(
+                    f"Desk {desk.id} references unknown room {desk.room_id}"
+                )
 
         # Check for duplicate desk assignments (one employee per desk)
         employee_to_desk_count: dict[str, int] = {}
@@ -341,6 +385,14 @@ async def assign_employee_to_desk(
         employee = (await session.execute(emp_stmt)).scalar_one_or_none()
         if not employee:
             raise NotFoundError("Employee not found")
+        # Seating an inactive/archived employee occupied a desk
+        # (blocking auto-seating) for someone who cannot work;
+        # unassigning them stays allowed (mega sweep 2026-12-31,
+        # cycle F).
+        if body.desk_id and employee.status in ("inactive", "archived"):
+            raise ConflictError(
+                f"Employee is {employee.status}; reactivate them before assigning a desk"
+            )
 
         # Read-modify-write with an atomic version predicate; retry on a
         # concurrent layout change instead of silently overwriting it.

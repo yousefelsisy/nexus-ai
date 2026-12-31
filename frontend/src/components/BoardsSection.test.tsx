@@ -167,4 +167,21 @@ describe('BoardsSection task board', () => {
       expect(document.activeElement?.getAttribute('data-add-card-column')).toBe('running')
     })
   })
+
+  // Cycle hunt 2026-12-30 23:54: board tabs had no tab semantics and
+  // ignored arrow keys, unlike Meetings & growth.
+  it('board tabs expose tab semantics and arrows move+select', async () => {
+    render(<BoardsSection companyId="c1" myRole="owner" />)
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs).toHaveLength(4)
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    tabs[0].focus()
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[1])
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(tabs[1], { key: 'End' })
+    expect(document.activeElement).toBe(tabs[3])
+    fireEvent.keyDown(tabs[3], { key: 'Home' })
+    expect(document.activeElement).toBe(tabs[0])
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { CommandPalette } from './CommandPalette'
 
 vi.mock('../api/companies', () => ({ listCompanies: vi.fn().mockResolvedValue([]) }))
@@ -42,6 +42,31 @@ describe('CommandPalette focus', () => {
       </>,
     )
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search' }))
+  })
+
+  // Mega hunt cycle 8: choosing a result navigated but focus fell to BODY.
+  it('choosing a result lands focus on the section heading', async () => {
+    const onClose = vi.fn(); const onNavigate = vi.fn()
+    const { rerender } = render(
+      <>
+        <main><h2>Employees</h2></main>
+        <CommandPalette open onClose={onClose} companyId={null}
+          onNavigate={onNavigate} onSelectCompany={vi.fn()} />
+      </>,
+    )
+    const input = await screen.findByRole('textbox')
+    fireEvent.change(input, { target: { value: 'employees' } })
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalled()
+    rerender(
+      <>
+        <main><h2>Employees</h2></main>
+        <CommandPalette open={false} onClose={onClose} companyId={null}
+          onNavigate={onNavigate} onSelectCompany={vi.fn()} />
+      </>,
+    )
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('H2'))
   })
 
   it('scrolls the arrow-key selection into view inside the list', async () => {
@@ -88,5 +113,44 @@ describe('CommandPalette focus', () => {
     expect(document.activeElement).toBe(result)
     fireEvent.keyDown(result, { key: 'Escape' })
     expect(onClose).toHaveBeenCalled()
+  })
+})
+describe('CommandPalette IME (cycle 2026-12-30 23:33)', () => {
+  it('Enter confirming an IME composition does not navigate', async () => {
+    const onNavigate = vi.fn()
+    render(
+      <CommandPalette open onClose={vi.fn()} companyId={null}
+        onNavigate={onNavigate} onSelectCompany={vi.fn()} />,
+    )
+    const input = await screen.findByRole('textbox')
+    await screen.findAllByRole('option')
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onNavigate).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalled()
+  })
+})
+
+
+describe('CommandPalette bilingual multi-word search (mega 2026-12-31)', () => {
+  it('Arabic query finds the page in an English UI', async () => {
+    render(<CommandPalette open onClose={vi.fn()} companyId={null} onNavigate={vi.fn()} onSelectCompany={vi.fn()} />)
+    const input = await screen.findByRole('textbox')
+    await screen.findAllByRole('option')
+    fireEvent.change(input, { target: { value: 'المهام' } })
+    const opts = screen.getAllByRole('option')
+    expect(opts.length).toBeGreaterThan(0)
+    expect(opts[0].textContent).toContain('tasks')
+  })
+  it('multi-word query matches token by token across label and view', async () => {
+    const { listCompanies } = await import('../api/companies')
+    ;(listCompanies as any).mockResolvedValueOnce([{ id: 'c1', name: 'Alpha', description: '' }])
+    render(<CommandPalette open onClose={vi.fn()} companyId={null} onNavigate={vi.fn()} onSelectCompany={vi.fn()} />)
+    const input = await screen.findByRole('textbox')
+    await screen.findAllByRole('option')
+    fireEvent.change(input, { target: { value: 'alpha dashboard' } })
+    expect(screen.getAllByRole('option').some(o => o.textContent?.includes('Alpha'))).toBe(true)
+    fireEvent.change(input, { target: { value: 'dashboard alpha' } })
+    expect(screen.getAllByRole('option').some(o => o.textContent?.includes('Alpha'))).toBe(true)
   })
 })

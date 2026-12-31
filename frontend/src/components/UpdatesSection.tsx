@@ -40,7 +40,12 @@ export function UpdatesSection() {
       // this page must not be greeted with a red error banner — but
       // "Current version: …" forever is not an answer either.
       if ((e as { status?: number })?.status === 403) { setError(null); setCheckUnavailable(true) }
-      else setError(friendlyError(e, t("تعذر التحقق من التحديثات")))
+      else {
+        setError(friendlyError(e, t("تعذر التحقق من التحديثات")))
+        // A failed re-check must not keep claiming "latest version"
+        // from the previous successful check.
+        setInfo(prev => prev ? { ...prev, checked: false, update_available: false } : prev)
+      }
     }
     finally { setBusy('') }
   }, [])
@@ -80,7 +85,11 @@ export function UpdatesSection() {
     setBusy('export')
     try { await exportBackup(); setError(null); notify('success', t("تم تصدير النسخة الاحتياطية")) }
     catch (e) { setImported(false); setError(friendlyError(e, t("فشل التصدير"))) }
-    finally { setBusy('') }
+    finally {
+      setBusy('')
+      // Mega hunt cycle 7: busy-disabled button dropped focus to BODY.
+      requestAnimationFrame(() => document.getElementById('updates-export-btn')?.focus())
+    }
   }
 
   const doImport = async (file: File) => {
@@ -92,7 +101,10 @@ export function UpdatesSection() {
       setImported(true)
       notify('success', t("تم الاستيراد، أعد تشغيل البرنامج"))
     } catch (e) { setImported(false); setError(friendlyError(e, t("فشل الاستيراد"))) }
-    finally { setBusy('') }
+    finally {
+      setBusy('')
+      requestAnimationFrame(() => document.getElementById('updates-import-btn')?.focus())
+    }
   }
 
   const download = (url?: string) => { if (url) window.open(url, '_blank', 'noopener') }
@@ -165,10 +177,10 @@ export function UpdatesSection() {
           {t("هذا هو ملف النسخة الاحتياطية الوحيد الذي تنقله بين الأجهزة: قاعدة البيانات والمشاريع والملفات في ملف zip واحد. لا يحتوي أبدًا على مفاتيح API أو كلمات المرور، فستحتاج إعادة إدخال مفاتيح المزودين بعد الاستعادة على جهاز جديد.")}
         </p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" disabled={busy === 'export' || checkUnavailable} onClick={doExport}>
+          <button id="updates-export-btn" className="btn btn-primary" disabled={busy === 'export' || checkUnavailable} onClick={doExport}>
             {t("تنزيل ملف النسخة الاحتياطية")}
           </button>
-          <button className="btn btn-secondary" disabled={busy === 'import' || checkUnavailable}
+          <button id="updates-import-btn" className="btn btn-secondary" disabled={busy === 'import' || checkUnavailable}
             onClick={() => fileRef.current?.click()}>
             {t("استعادة من ملف")}
           </button>

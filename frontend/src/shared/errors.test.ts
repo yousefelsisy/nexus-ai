@@ -72,3 +72,13 @@ describe('friendlyError session expiry (sweep 2026-12-29 17:54)', () => {
     }
   })
 })
+
+describe('friendlyError raw pydantic (mega 2026-12-31)', () => {
+  it('maps cannot-be-empty and between-range validation', () => {
+    expect(friendlyError(new Error('title: Value error, Title cannot be empty'), 'fb'))
+      .toBe('لا يمكن ترك هذا الحقل فارغًا.')
+    expect(friendlyError(new Error('expiry_hours: Value error, expiry_hours must be between 1 and 8760'), 'fb'))
+      .toContain('1')
+    expect(friendlyError(new Error('x: Value error, something internal'), 'fb')).toBe('fb')
+  })
+})

@@ -111,6 +111,9 @@ describe('LocalNetworkSection', () => {
     fireEvent.click(screen.getByRole('button', { name: /تشغيل الوصول المحلي|Start local access/ }))
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(startLan).not.toHaveBeenCalled()
+    // Mega hunt cycle 7: error banner is off-screen on phones;
+    // focus lands on the port field.
+    expect(document.activeElement).toBe(input)
   })
 
   it('stop shows stopping, polls to stopped, and drops a stale running poll', async () => {

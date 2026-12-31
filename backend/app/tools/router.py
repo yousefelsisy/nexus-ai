@@ -47,7 +47,10 @@ class ToolManifestPublic(BaseModel):
 
 
 class GrantCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     employee_id: str
     tool_name: str = Field(max_length=255)
@@ -76,7 +79,10 @@ class GrantUpdate(BaseModel):
     existing grant is known), never a silent retarget.
     """
 
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     constraints: dict | None = None
     employee_id: str | None = None
@@ -96,7 +102,10 @@ class GrantPublic(BaseModel):
 
 
 class ExecuteRequest(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     employee_id: str
     tool_name: str = Field(max_length=255)
@@ -150,7 +159,10 @@ def _reject_nul(value, field: str):
 
 
 class McpServerCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str
     transport: str  # stdio | http
@@ -197,7 +209,10 @@ class McpServerCreate(BaseModel):
 
 
 class McpServerUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = None
     transport: str | None = None
@@ -512,6 +527,16 @@ def _normalize_grant_constraints(tool_name: str, constraints: dict | None) -> di
     # never widen access at check time (e.g. domains as a bare string
     # iterating into single characters).
     _cons = constraints or {}
+    # Unknown constraint keys were silently stored/ignored: a
+    # "commandz" typo on a code.execute grant left the default
+    # command list in force while the admin believed theirs applied
+    # (cycle hunt 2026-12-30 23:54).
+    _unknown = sorted(set(_cons) - {"access", "paths", "domains", "commands"})
+    if _unknown:
+        raise ValidationError(
+            f"Unknown grant constraint field(s): {', '.join(_unknown)}; "
+            "allowed: access, commands, domains, paths"
+        )
     for _key in ("paths", "domains", "commands"):
         if _key in _cons and (
             not isinstance(_cons[_key], list)
@@ -555,6 +580,15 @@ def _normalize_grant_constraints(tool_name: str, constraints: dict | None) -> di
                 if not (_path.startswith("~") or _P2(_path).is_absolute()):
                     raise ValidationError(
                         f"Filesystem grant folder must be an absolute path: {_path!r}"
+                    )
+                if any(ch in _path for ch in "*?["):
+                    # "/tmp/*" was accepted and stored, then never
+                    # matched any real path — a silently broken
+                    # grant (mega sweep 2026-12-31, cycle C).
+                    # Grants are folders, not glob patterns.
+                    raise ValidationError(
+                        "Filesystem grant folder must be a plain folder "
+                        f"path, not a wildcard pattern: {_path!r}"
                     )
             _cons = {"access": "restricted", "paths": _cons["paths"]}
         else:

@@ -196,7 +196,10 @@ def _clean_optional_id(v: str | None) -> str | None:
 
 
 class ProjectCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=10000)
@@ -213,7 +216,10 @@ class ProjectUpdate(BaseModel):
     description/company_id clear the value; folder_path null/blank
     creates a fresh managed folder (old folder is left on disk)."""
 
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=10000)
@@ -402,7 +408,10 @@ async def refresh_project_data(project_id: str, user: User = Depends(get_current
     the file; see docs/PROJECT_DATA_FILE.md.
     """
     async with db.async_session_factory() as session:
-        project, _role = await _get_project_for(session, project_id, user, CompanyRole.VIEWER)
+        # This writes files to disk (and refreshes every project's
+        # data file); a company viewer is read-only and must not
+        # trigger it (mega sweep 2026-12-31, cycle F).
+        project, _role = await _get_project_for(session, project_id, user, CompanyRole.MEMBER)
     from app.project_data import refresh_all_data_files, refresh_project_data_file
 
     path = await refresh_project_data_file(

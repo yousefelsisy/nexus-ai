@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
+from app.archived_guard import ARCHIVED_FROZEN_MESSAGE, any_archived_company
 from app.auth import get_current_user
 from app.db import User
 from app.netenv import proxy_kwargs
@@ -29,6 +30,15 @@ def _admin(user: User = Depends(get_current_user)) -> User:
     if not getattr(user, "is_admin", False):
         raise HTTPException(403, "Instance admin only")
     return user
+
+
+async def _refuse_if_archived() -> None:
+    """Whole-instance import/restore would rewrite a frozen company,
+    so a valid backup is refused while any company is archived.
+    Called only AFTER backup validation, so a corrupt file reports
+    its own error instead of a misleading archive message."""
+    if await any_archived_company():
+        raise HTTPException(409, ARCHIVED_FROZEN_MESSAGE)
 
 
 def _asset(assets, *suffixes):
@@ -100,9 +110,13 @@ async def restore_local(body: dict, user: User = Depends(_admin)):
     restore the encrypted secret store, because the file already sits
     in this device's backups directory."""
     try:
-        result = service.stage_local_restore(str(body.get("name") or ""))
+        path, manifest = service.validate_local_restore(
+            str(body.get("name") or "")
+        )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    await _refuse_if_archived()
+    result = service.stage_validated_backup(path, manifest)
     return {"ok": True, "restart_required": True,
             "version": result["manifest"].get("version"),
             "created_at": result["manifest"].get("created_at"),
@@ -137,9 +151,11 @@ async def import_backup(file: UploadFile = File(...), user: User = Depends(_admi
                     raise HTTPException(413, "Backup file is too large")
                 out.write(chunk)
         try:
-            result = service.stage_import(path)
+            manifest = service.validate_backup(path, allow_secrets=False)
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+        await _refuse_if_archived()
+        result = service.stage_validated_backup(path, manifest)
         return {"ok": True, "restart_required": True,
                 "version": result["manifest"].get("version"),
                 "created_at": result["manifest"].get("created_at"),

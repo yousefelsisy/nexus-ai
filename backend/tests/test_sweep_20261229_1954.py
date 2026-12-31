@@ -54,9 +54,21 @@ def test_moderately_nested_json_still_accepted(client):
     for _ in range(20):
         current["a"] = {}
         current = current["a"]
+    # Simulation options refuse unknown keys since cycle hunt
+    # 2026-12-30 23:54, so nest inside the still free-form agent
+    # action payload instead (no permission -> proposal created).
+    employee_id = client.post(
+        f"/employees?company_id={cid}",
+        json={"name": "Nested", "role": "dev"},
+        headers=headers,
+    ).json()["id"]
     r = client.post(
-        f"/companies/{cid}/simulations",
-        json={"title": "s", "scenario": "x", "options": [nested]},
+        f"/actions?company_id={cid}",
+        json={
+            "employee_id": employee_id,
+            "action": "manage_skills",
+            "payload": nested,
+        },
         headers=headers,
     )
     assert r.status_code in (200, 201), r.text

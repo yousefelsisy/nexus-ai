@@ -48,7 +48,10 @@ router = APIRouter(prefix="/actions", tags=["actions"])
 
 
 class AgentActionPayload(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     employee_id: str
     action: str = Field(max_length=64)
@@ -88,7 +91,10 @@ class AgentActionResult(BaseModel):
 
 
 class ProposalDecision(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     decision: str = Field(max_length=32)  # "approve", "reject", "forward"
     note: str | None = Field(default=None, max_length=2000)
@@ -202,6 +208,55 @@ async def get_proposal_approver(
     return manager
 
 
+# Known payload keys per action. Unknown keys were silently
+# ignored while defaults took their place: a flat
+# {"name": "DeptX", "colour": ...} create_department payload (the
+# shape is {"dept_data": {...}}) executed and created a department
+# literally named "New Department" (cycle hunt 2026-12-31 00:21).
+_ACTION_PAYLOAD_KEYS = {
+    "create_department": {"dept_data"},
+    "hire_employee": {"hire_data"},
+    "fire_employee": {"employee_id"},
+    "create_task": {"task_data"},
+}
+_ACTION_NESTED_KEYS = {
+    "dept_data": {"name", "description", "color", "head_employee_id"},
+    "task_data": {"title", "prompt"},
+    "hire_data": {
+        "hiring_request_id",
+        "department_id",
+        "manager_id",
+        "name",
+        "role",
+        "system_prompt",
+        "rank",
+    },
+}
+
+
+def validate_action_payload(action: str, payload) -> None:
+    """Refuse unknown payload keys instead of silently defaulting."""
+    if not isinstance(payload, dict):
+        raise ValidationError("Action payload must be an object")
+    allowed = _ACTION_PAYLOAD_KEYS.get(action)
+    if allowed is None:
+        return  # edit_office / manage_* payloads are free-form notes
+    unknown = sorted(set(payload) - allowed)
+    if unknown:
+        raise ValidationError(
+            f"Unknown payload field(s) for {action}: {', '.join(unknown)}"
+        )
+    for nested_key, nested_allowed in _ACTION_NESTED_KEYS.items():
+        nested = payload.get(nested_key)
+        if isinstance(nested, dict):
+            nested_unknown = sorted(set(nested) - nested_allowed)
+            if nested_unknown:
+                raise ValidationError(
+                    f"Unknown {nested_key} field(s): "
+                    f"{', '.join(nested_unknown)}"
+                )
+
+
 async def execute_action(
     session: AsyncSession,
     company_id: str,
@@ -212,8 +267,7 @@ async def execute_action(
     """Execute the action and return result."""
     result = {"success": True, "message": f"Action {action} executed successfully"}
 
-    if not isinstance(payload, dict):
-        raise ValidationError("Action payload must be an object")
+    validate_action_payload(action, payload)
     if action == "create_department":
         dept_data = payload.get("dept_data", {})
         if not isinstance(dept_data, dict):
@@ -412,6 +466,10 @@ async def execute_agent_action(
 
         actor = employee  # payload employee_id is the acting employee
 
+        # Refuse typo'd payload keys up front, before a proposal is
+        # created that would only fail (or silently default) later.
+        validate_action_payload(action_req.action, action_req.payload)
+
         # Check if action is permitted
         is_permitted = await check_action_permission(
             session, action_req.employee_id, company_id, action_req.action, actor
@@ -564,6 +622,19 @@ async def decide_proposal(
                 "Not the current reviewer or a company owner/admin"
             )
 
+        # action_payload was accepted and silently ignored: an
+        # approve carrying an edited payload executed the original
+        # (mega sweep 2026-12-31, cycle A). It now replaces the
+        # proposal payload on approve (validated first, so a bad
+        # edit leaves the proposal pending), and is refused on
+        # reject/forward instead of being dropped.
+        if decision.action_payload is not None and decision.decision != "approve":
+            raise ValidationError(
+                "action_payload is only allowed when approving a proposal"
+            )
+        if decision.decision == "approve" and decision.action_payload is not None:
+            validate_action_payload(proposal.action, decision.action_payload)
+
         if decision.decision == "approve":
             # Atomically claim pending -> approved before executing:
             # concurrent approve/reject both winning executed the
@@ -582,7 +653,15 @@ async def decide_proposal(
                 raise NotFoundError("Proposal not found or not pending")
             # Execute the action
             try:
-                payload = json.loads(proposal.payload) if isinstance(proposal.payload, str) else proposal.payload
+                payload = (
+                    decision.action_payload
+                    if decision.action_payload is not None
+                    else json.loads(proposal.payload)
+                    if isinstance(proposal.payload, str)
+                    else proposal.payload
+                )
+                if decision.action_payload is not None:
+                    proposal.payload = json.dumps(decision.action_payload)
                 if not isinstance(payload, dict):
                     raise ValidationError("Proposal payload is corrupt")
                 # Savepoint: a failed action must not leave flushed

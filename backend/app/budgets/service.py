@@ -81,6 +81,59 @@ class BudgetService:
         return BudgetCheckResult(allowed=True)
 
     @staticmethod
+    async def company_budget_reached(session: AsyncSession, company_id: str) -> bool:
+        """True when the company monthly budget is set and reached.
+
+        Tasks pause for approval at this point, but chat and
+        meetings spent provider quota with no gate at all (mega
+        sweep 2026-12-31, cycle C: budget cap 0 paused the task
+        while chat replied and the meeting completed). Callers
+        that spend on a provider must check this first.
+        """
+        company = (
+            await session.execute(select(Company).where(Company.id == company_id))
+        ).scalar_one_or_none()
+        if not company or company.monthly_budget_usd is None:
+            return False
+        return (company.current_month_costs_usd or 0.0) >= company.monthly_budget_usd
+
+    @staticmethod
+    async def record_provider_cost(
+        session: AsyncSession,
+        company_id: str,
+        employee_id: str,
+        usage: dict | None,
+        model_id: str | None,
+    ) -> float:
+        """Record a chat/meeting provider call's cost.
+
+        Chat and meeting spend was never counted toward the
+        monthly budget, so the cap could be exceeded by any
+        amount through those paths alone (cycle C). Token counts
+        are sanitized like the task runner's (untrusted payload).
+        Caller owns the transaction.
+        """
+        from app.costs.pricing import CostCalculator
+
+        def _tokens(key: str) -> int:
+            value = (usage or {}).get(key, 0)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return 0
+            if value != value or value in (float("inf"), float("-inf")) or value <= 0:
+                return 0
+            return min(int(value), 10_000_000)
+
+        _, _, cost = CostCalculator.calculate_cost(
+            _tokens("prompt_tokens"), _tokens("completion_tokens"), model_id or ""
+        )
+        if cost > 0:
+            await BudgetService.record_task_cost(
+                session, company_id, employee_id, cost,
+                _tokens("prompt_tokens"), _tokens("completion_tokens"),
+            )
+        return cost
+
+    @staticmethod
     async def record_task_cost(
         session: AsyncSession,
         company_id: str,

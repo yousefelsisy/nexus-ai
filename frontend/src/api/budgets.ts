@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface BudgetInfo {
   company_id: string
   monthly_budget_usd: number | null
@@ -25,13 +25,13 @@ function getHeaders(): Record<string, string> {
 }
 
 export async function getCompanyBudget(companyId: string): Promise<BudgetInfo> {
-  const r = await fetch(`${API_BASE}/budgets?company_id=${companyId}`, { headers: getHeaders() })
+  const r = await authFetch(`${API_BASE}/budgets?company_id=${companyId}`, { headers: getHeaders() })
   if (!r.ok) throw new Error('Failed to get budget')
   return r.json()
 }
 
 export async function updateCompanyBudget(companyId: string, monthlyBudgetUsd: number): Promise<BudgetInfo> {
-  const r = await fetch(`${API_BASE}/budgets?company_id=${companyId}`, {
+  const r = await authFetch(`${API_BASE}/budgets?company_id=${companyId}`, {
     method: 'PATCH', headers: getHeaders(),
     body: JSON.stringify({ monthly_budget_usd: monthlyBudgetUsd }),
   })
@@ -40,7 +40,7 @@ export async function updateCompanyBudget(companyId: string, monthlyBudgetUsd: n
 }
 
 export async function updateEmployeeCap(companyId: string, employeeId: string, cap: number): Promise<EmployeeBudgetInfo> {
-  const r = await fetch(`${API_BASE}/budgets/employees/${employeeId}?company_id=${companyId}`, {
+  const r = await authFetch(`${API_BASE}/budgets/employees/${employeeId}?company_id=${companyId}`, {
     method: 'PATCH', headers: getHeaders(),
     body: JSON.stringify({ per_task_cap_usd: cap }),
   })

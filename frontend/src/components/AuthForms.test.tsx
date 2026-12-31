@@ -95,6 +95,21 @@ describe('Register validation messages', () => {
     expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument()
     expect(mockFetch).not.toHaveBeenCalled()
   })
+
+  // Mega hunt 2026-12-31 cycle 6: bad email + short + mismatched
+  // passwords reported only the email, three round-trips to fix all.
+  it('reports every register problem at once and focuses the first field', async () => {
+    render(<RegisterForm onRegisterSuccess={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'nope' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'different' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument()
+    expect(screen.getByText(/too short/i)).toBeInTheDocument()
+    expect(screen.getByText(/do not match/i)).toBeInTheDocument()
+    expect(document.activeElement?.id).toBe('email-register')
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('email autocomplete (sweep 2026-12-29 17:54)', () => {

@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 export type ProjectStatus = 'active' | 'unfinished' | 'completed' | 'archived'
@@ -33,7 +33,7 @@ function headers(): Record<string, string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers: headers() })
+  const response = await authFetch(`${API_BASE}${path}`, { ...init, headers: headers() })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
     throw new Error(error.detail || 'Request failed')

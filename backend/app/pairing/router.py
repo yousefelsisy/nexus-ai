@@ -13,7 +13,7 @@ import time
 
 import segno
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import get_current_user, get_user_by_id
 from app.db import User
@@ -57,6 +57,11 @@ def _port(request: Request) -> int:
 
 
 class RedeemRequest(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     token: str = Field(min_length=1, max_length=512)
     # Optional app/device label for the devices list.
     device_name: str | None = Field(default=None, max_length=80)

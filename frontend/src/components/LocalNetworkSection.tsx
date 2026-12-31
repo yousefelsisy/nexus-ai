@@ -6,6 +6,7 @@ import {
 import { createPairingToken, PairToken } from '../api/pairing'
 import { formatDateTime, t } from '../i18n'
 import { friendlyError } from '../shared/errors'
+import { copyText } from '../shared/clipboard'
 import { notify } from './Toasts'
 
 const PORT_STORAGE_KEY = 'nexus-lan-port'
@@ -122,6 +123,12 @@ export function LocalNetworkSection() {
   const start = async () => {
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
       setError(t("أدخل منفذًا صحيحًا بين 1024 و65535."))
+      // Mega hunt cycle 7: the error banner renders at the section
+      // top, off-screen on phones (top:-220px) while focus stayed on
+      // Start. Bring the port field into view and focus it.
+      const field = document.getElementById('lan-port')
+      try { field?.scrollIntoView({ block: 'center' }) } catch { /* jsdom */ }
+      field?.focus()
       return
     }
     setBusy('start')
@@ -173,12 +180,10 @@ export function LocalNetworkSection() {
   }
 
   const copyAddress = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url)
-      notify('success', t("✓ تم النسخ"))
-    } catch {
-      setError(t("تعذر نسخ العنوان"))
-    }
+    // copyText falls back when navigator.clipboard is absent, which
+    // is always the case on the plain-http LAN origin itself.
+    if (await copyText(url)) notify('success', t("✓ تم النسخ"))
+    else setError(t("تعذر نسخ العنوان"))
   }
 
   const disconnect = async (device: LanDevice) => {

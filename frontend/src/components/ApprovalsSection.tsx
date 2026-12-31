@@ -82,7 +82,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
       // Never approve/reject behind an open modal/tour/palette.
-      if (document.querySelector('.modal-overlay, .palette-backdrop, .tour-card, .drawer-overlay')) return
+      if (document.querySelector('.modal-overlay, .nx-modal-overlay, .palette-backdrop, .tour-card, .drawer-overlay')) return
       const first = items.find(a => a.id === focusId) || items[0]
       if (!first || busy) return
       if (e.key.toLowerCase() === 'a') { e.preventDefault(); act(first.id, 'approve') }
@@ -92,6 +92,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [items, busy, focusId])
 
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const act = async (id: string, kind: 'approve' | 'reject') => {
     setBusy(id)
     try {
@@ -99,13 +100,21 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
       else await rejectRequest(companyId, id, t("مرفوض من الواجهة"))
       await load()
       notify('success', t("تم تنفيذ القرار"))
+      // The decided card unmounts; without this, keyboard focus
+      // drops to <body> and the user loses their place. Land on the
+      // next request's approve button, or the heading when done.
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>('[data-approval-approve]')
+        if (next) next.focus()
+        else headingRef.current?.focus()
+      })
     } catch { setError(t("تعذر تنفيذ الإجراء")) }
     finally { setBusy(null) }
   }
 
   return (
     <div>
-      <div className="section-header"><h2>{t("طلبات الموافقة")}</h2></div>
+      <div className="section-header"><h2 ref={headingRef} tabIndex={-1}>{t("طلبات الموافقة")}</h2></div>
       {items.length > 0 && <p className="muted ux-shortcut-hint"><kbd className="kbd">A</kbd> {t("اعتماد")} · <kbd className="kbd">R</kbd> {t("رفض")}</p>}
       {error && (
         <div className="error-message error-state" role="alert">
@@ -126,7 +135,7 @@ export function ApprovalsSection({ companyId }: { companyId: string }) {
             )}
             {a.reason && <p style={{ marginBottom: 12 }}>{tDynamic(a.reason)}</p>}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              <button className="btn" disabled={busy === a.id} onClick={() => act(a.id, 'approve')}>{t("موافقة وتشغيل")}</button>
+              <button className="btn" data-approval-approve disabled={busy === a.id} onClick={() => act(a.id, 'approve')}>{t("موافقة وتشغيل")}</button>
               <button className="btn btn-secondary" disabled={busy === a.id} onClick={() => act(a.id, 'reject')}>{t("رفض")}</button>
             </div>
           </div>

@@ -97,3 +97,31 @@ describe('LanguageSwitcher', () => {
     expect(document.querySelector('.language-dropdown')).toBeNull()
   })
 })
+
+describe('LanguageSwitcher keyboard (cycle hunt 2026-12-30 22:56)', () => {
+  afterEach(() => { cleanup(); vi.useRealTimers() })
+  it('ArrowDown moves from search to first option, ArrowUp returns', () => {
+    const { container } = render(<LanguageSwitcher />)
+    fireEvent.click(container.querySelector('.language-btn') as HTMLElement)
+    const search = document.querySelector('.language-search-input') as HTMLInputElement
+    search.focus()
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    const first = document.querySelector('.language-option') as HTMLElement
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(search)
+  })
+})
+
+describe('LanguageSwitcher search (cycle hunt 2026-12-31 00:21)', () => {
+  afterEach(() => cleanup())
+  it('finds languages by English name and ignores surrounding spaces', () => {
+    const { container } = render(<LanguageSwitcher />)
+    fireEvent.click(container.querySelector('.language-btn') as HTMLElement)
+    const search = document.querySelector('.language-search-input') as HTMLInputElement
+    fireEvent.change(search, { target: { value: 'Arabic' } })
+    expect(document.querySelectorAll('.language-option').length).toBeGreaterThan(0)
+    fireEvent.change(search, { target: { value: ' ar ' } })
+    expect(document.querySelectorAll('.language-option').length).toBeGreaterThan(0)
+  })
+})

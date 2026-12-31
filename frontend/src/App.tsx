@@ -353,6 +353,18 @@ function App() {
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
+  // Scrolling the page while a number field (budget, port, tokens…)
+  // still has focus silently steps its value in the browser; blur
+  // it on wheel so a scroll can never change a number unnoticed.
+  useEffect(() => {
+    const onWheel = () => {
+      const el = document.activeElement as HTMLInputElement | null
+      if (el && el.tagName === 'INPUT' && el.type === 'number') el.blur()
+    }
+    document.addEventListener('wheel', onWheel, { passive: true })
+    return () => document.removeEventListener('wheel', onWheel)
+  }, [])
+
   // Session expired mid-use (refresh token gone/rejected): return to
   // the login screen instead of a shell that banners 401s forever.
   // Autosaved drafts stay on the device for after re-login.
@@ -399,6 +411,25 @@ function App() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [view])
   useEffect(() => { setAppbarHidden(false) }, [view])
+  // Mega hunt 2026-12-31 cycle 6: opening the mobile drawer left
+  // focus on the Menu button (after the drawer in DOM order), so Tab
+  // walked the topbar/page behind the backdrop and never reached the
+  // nav. Move focus into the drawer; closing returns it to Menu.
+  const drawerWasOpen = useRef(false)
+  useEffect(() => {
+    if (mobileNavOpen) {
+      drawerWasOpen.current = true
+      const target = document.querySelector<HTMLElement>(
+        '.app-header .nav_button.active:not(:disabled), .app-header .nav_button:not(:disabled)',
+      )
+      target?.focus()
+    } else if (drawerWasOpen.current) {
+      drawerWasOpen.current = false
+      if (document.activeElement?.closest('.app-header')) {
+        document.querySelector<HTMLElement>('.mobile-menu-btn')?.focus()
+      }
+    }
+  }, [mobileNavOpen])
   useEffect(() => { document.title = sectionDocumentTitle(view) }, [view])
 
   // Browser back/forward: each section is a history entry, so Back returns
@@ -429,26 +460,44 @@ function App() {
       // over the new section after hash/history navigation.
       setMobileNavOpen(false)
     }
+    // Mega hunt 2026-12-31 cycle 6: an unknown hash (#nonexistent,
+    // #tasks/123) or wrong case (#OFFICE2D) left the URL pointing at
+    // a section that is not on screen, and Back kept landing on the
+    // dead hash. Normalise: lowercase, drop any /suffix, and rewrite
+    // unknown hashes to the section actually shown.
+    const parseHash = (): View | null => {
+      const raw = location.hash.replace('#', '').split('/')[0].toLowerCase()
+      const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === raw)
+      if (!item || (item.requiresCompany && !selectedCompany)) return null
+      if (location.hash !== `#${raw}`) {
+        history.replaceState({ nexusView: raw }, '', `#${raw}`)
+      }
+      return raw as View
+    }
     const onPop = (e: PopStateEvent) => {
       closeOverlays()
       const v = (e.state?.nexusView as View | undefined)
         // Entries created by a manual hash edit carry no state; the
         // hash itself names the section.
-        ?? (location.hash.replace('#', '') as View)
+        ?? parseHash()
       const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
       // Sweep 2026-12-29 09:54: Back/Forward (and a hash edit after a
       // failed sign-in) could land a signed-out visitor in the app
       // shell with "Not authenticated" sections. No session, no shell.
-      if (user && item && v !== 'login' && (!item.requiresCompany || selectedCompany)) setView(v)
+      if (user && item && v && v !== 'login' && (!item.requiresCompany || selectedCompany)) {
+        setView(v)
+      } else if (user && view !== 'login') {
+        history.replaceState({ nexusView: view }, '', `#${view}`)
+      }
     }
     // Manual hash edit / pasted #section link in the same tab: pushState
     // above does not fire hashchange, so this only catches real edits.
     const onHash = () => {
       closeOverlays()
       if (view === 'login' || !user) return
-      const v = location.hash.replace('#', '') as View
-      const item = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === v)
-      if (item && (!item.requiresCompany || selectedCompany)) setView(v)
+      const v = parseHash()
+      if (v) setView(v)
+      else history.replaceState({ nexusView: view }, '', `#${view}`)
     }
     window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onHash)
@@ -632,7 +681,7 @@ function App() {
       // While any overlay is open, navigation shortcuts must not act
       // on the page behind it (and '?' must not stack a second modal).
       const overlayOpen = paletteOpen || customizeOpen || shortcutsOpen || tourOpen || wizardOpen
-        || !!document.querySelector('.modal-overlay, .drawer-overlay')
+        || !!document.querySelector('.modal-overlay, .nx-modal-overlay, .drawer-overlay, .language-dropdown:not(.is-closing), .notif-panel:not(.is-closing)')
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         if (!overlayOpen || paletteOpen) { e.preventDefault(); setPaletteOpen(o => !o) }
         return
@@ -811,6 +860,12 @@ function App() {
     }
     if (companyId) handleCompanySelect(companyId)
     else if (!selectedCompany) setView('companies')
+    // The wizard is a full page; closing it (Escape/Skip) unmounted
+    // the focused control and dropped focus to <body>.
+    requestAnimationFrame(() => {
+      const h = document.querySelector<HTMLElement>('.app-content h2, main h2, h2')
+      if (h) { h.tabIndex = -1; h.focus() }
+    })
     // Returning user continuing with current data (companyId null but a
     // company already selected) stays in their workspace view.
   }
@@ -929,6 +984,7 @@ function App() {
         </div>
 
         <button type="button" className="company-switcher" onClick={() => goView('companies')}
+          aria-label={companyName || t("الشركات")}
           title={companyName || t("الشركات")}>
           <span className="company-avatar" aria-hidden="true">{companyInitials}</span>
           {!sidebarCollapsed && (
@@ -971,6 +1027,7 @@ function App() {
                     onClick={() => !isDisabled && goView(item.id)}
                     disabled={isDisabled}
                     title={isDisabled ? t("لا توجد شركات. أنشئ شركة جديدة أولاً.") : sidebarCollapsed ? t(item.label) : undefined}
+                    aria-label={t(item.label)}
                     aria-current={isActive ? 'page' : undefined}
                     aria-disabled={isDisabled}
                   >

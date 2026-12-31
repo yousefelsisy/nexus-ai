@@ -137,6 +137,7 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
       draftMeta.discard()
       setPreview(null)
       setShowCreateForm(false)
+      requestAnimationFrame(() => createToggleRef.current?.focus())
     } catch (err) {
       setError(friendlyError(err, t("فشل إنشاء المهمة")))
     } finally { setSubmitting(false) }
@@ -352,11 +353,17 @@ export function TasksSection({ companyId, userId }: TasksSectionProps) {
         <div className="tasks-list">
           {tasks
             .filter(task => statusFilter === 'all' || task.status === statusFilter)
-            .filter(task => !query.trim() || task.title.includes(query.trim()) || task.prompt.includes(query.trim()))
+            .filter(task => !query.trim() || task.title.toLowerCase().includes(query.trim().toLowerCase()) || task.prompt.toLowerCase().includes(query.trim().toLowerCase()))
+            .length === 0 && (
+            <p className="empty-state" role="status">{t("لا نتائج")}</p>
+          )}
+          {tasks
+            .filter(task => statusFilter === 'all' || task.status === statusFilter)
+            .filter(task => !query.trim() || task.title.toLowerCase().includes(query.trim().toLowerCase()) || task.prompt.toLowerCase().includes(query.trim().toLowerCase()))
             .map((task) => {
             const statusInfo = getStatusBadge(task.status)
             return (
-              <div key={task.id} className="task-card clickable" role="button" tabIndex={0} onClick={() => setDetail(task)} onKeyDown={e => { if (e.key === 'Enter') setDetail(task) }}>
+              <div key={task.id} className="task-card clickable" role="button" tabIndex={0} onClick={() => setDetail(task)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setDetail(task) } }}>
                 <div className="task-info">
                   <h3>{task.title}</h3>
                   <span className={`status-badge ${statusInfo.class}`}>{statusInfo.text}</span>

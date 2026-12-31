@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 import { t } from '../i18n'
 export type MemoryScope = 'company' | 'employee' | 'task' | 'user'
 
@@ -62,21 +62,21 @@ export async function listMemories(filters: MemoryFilters = {}): Promise<MemoryP
   if (filters.employee_id) params.set('employee_id', filters.employee_id)
   if (filters.include_archived) params.set('include_archived', 'true')
   const qs = params.toString()
-  return handle(await fetch(`${API_BASE}/memory${qs ? `?${qs}` : ''}`, { headers: getHeaders() }))
+  return handle(await authFetch(`${API_BASE}/memory${qs ? `?${qs}` : ''}`, { headers: getHeaders() }))
 }
 
 export async function searchMemories(q: string, companyId?: string): Promise<MemoryPublic[]> {
   const params = new URLSearchParams({ q })
   if (companyId) params.set('company_id', companyId)
   const data = await handle<{ results: MemoryPublic[]; total: number }>(
-    await fetch(`${API_BASE}/memory/search?${params.toString()}`, { headers: getHeaders() }),
+    await authFetch(`${API_BASE}/memory/search?${params.toString()}`, { headers: getHeaders() }),
   )
   return data.results
 }
 
 export async function createMemory(data: MemoryCreate): Promise<MemoryPublic> {
   return handle(
-    await fetch(`${API_BASE}/memory`, {
+    await authFetch(`${API_BASE}/memory`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify(data),
@@ -89,7 +89,7 @@ export async function updateMemory(
   data: Partial<{ title: string; content: string; pinned: boolean; archived: boolean }>,
 ): Promise<MemoryPublic> {
   return handle(
-    await fetch(`${API_BASE}/memory/${id}`, {
+    await authFetch(`${API_BASE}/memory/${id}`, {
       method: 'PATCH',
       headers: getHeaders(),
       body: JSON.stringify(data),
@@ -98,7 +98,7 @@ export async function updateMemory(
 }
 
 export async function deleteMemory(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/memory/${id}`, {
+  const response = await authFetch(`${API_BASE}/memory/${id}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -107,7 +107,7 @@ export async function deleteMemory(id: string): Promise<void> {
 
 export async function togglePinMemory(id: string, pinned: boolean): Promise<MemoryPublic> {
   return handle(
-    await fetch(`${API_BASE}/memory/${id}/pin?pinned=${pinned}`, {
+    await authFetch(`${API_BASE}/memory/${id}/pin?pinned=${pinned}`, {
       method: 'POST',
       headers: getHeaders(),
     }),
@@ -116,7 +116,7 @@ export async function togglePinMemory(id: string, pinned: boolean): Promise<Memo
 
 export async function runRetention(companyId?: string): Promise<{ processed: number }> {
   return handle(
-    await fetch(`${API_BASE}/memory/retention/run`, {
+    await authFetch(`${API_BASE}/memory/retention/run`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify({ company_id: companyId || null, policy: 'archive' }),

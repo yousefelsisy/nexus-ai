@@ -694,7 +694,10 @@ async def daily_report(
 
 
 class PlanStepIn(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
     prompt: str | None = Field(default=None, max_length=100_000)
@@ -704,7 +707,10 @@ class PlanStepIn(BaseModel):
 
 
 class PlanPreviewIn(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
     goal: str | None = Field(default=None, max_length=100_000)

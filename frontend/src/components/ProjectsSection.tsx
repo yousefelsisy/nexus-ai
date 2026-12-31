@@ -74,6 +74,9 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
       requestCountsRefresh()
       notify('success', t("تم حفظ المشروع"))
       reset()
+      // Reset empties the name, which disables the focused submit
+      // button and drops focus to <body>; return to the name field.
+      document.getElementById('project-name')?.focus()
       await load()
     } catch (err) {
       setError(friendlyError(err, t("فشل حفظ المشروع")))
@@ -93,6 +96,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
     try {
       await updateProject(p.id, { status: next })
       await load()
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-project-id="${p.id}"]`)?.focus())
       undoableEdit(t("تم حفظ المشروع"), async () => {
         // Only revert if the status is still the one this edit set;
         // a newer change must not be clobbered by an old Undo toast.
@@ -120,6 +124,11 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
         next.splice(Math.min(Math.max(index, 0), next.length), 0, p)
         return next
       }),
+    })
+    // Deleted card unmounts: keep keyboard focus in the list.
+    requestAnimationFrame(() => {
+      (document.querySelector<HTMLElement>('[data-project-delete]')
+        || document.querySelector<HTMLElement>('main input[type="search"], main input[placeholder]'))?.focus()
     })
   }
 
@@ -212,7 +221,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
       ) : visible.length === 0 ? null : (
         <div className="project-grid">
           {visible.map(p => (
-            <article key={p.id} className="card project-card">
+            <article key={p.id} className="card project-card" data-project-id={p.id} tabIndex={-1}>
               <div className="project-card-head">
                 <h3>{p.name}</h3>
                 <span className={`status-badge status-${p.status === 'completed' ? 'completed' : p.status === 'archived' ? 'unknown' : 'running'}`}>
@@ -240,7 +249,7 @@ export function ProjectsSection({ companyId }: { companyId: string | null }) {
                 {p.status !== 'archived' && (
                   <button type="button" className="btn btn-ghost" onClick={() => changeStatus(p, 'archived')}>{t("أرشفة")}</button>
                 )}
-                <button type="button" className="btn btn-danger" onClick={() => remove(p)}>{t("حذف")}</button>
+                <button type="button" className="btn btn-danger" data-project-delete onClick={() => remove(p)}>{t("حذف")}</button>
               </div>
             </article>
           ))}

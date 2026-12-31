@@ -151,3 +151,19 @@ describe('MemorySection validation error', () => {
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
   })
 })
+
+describe('MemorySection search no-match (mega 2026-12-31)', () => {
+  beforeEach(() => { localStorage.setItem('access_token', 'mock-token'); mockFetch.mockReset() })
+  afterEach(() => cleanup())
+  it('says no results (not "no memories yet") and clearing restores the list', async () => {
+    routeFetch({ 'GET /memory/search': { results: [], total: 0 }, 'GET /memory?company_id': [mem()], 'GET /employees': [] })
+    render(<MemorySection companyId="company-1" />)
+    expect(await screen.findByText('سياسة الشحن')).toBeTruthy()
+    const input = screen.getByPlaceholderText(/ابحث في الذاكرة/)
+    fireEvent.change(input, { target: { value: 'zzz' } })
+    fireEvent.click(screen.getByRole('button', { name: 'بحث' }))
+    expect(await screen.findByText('لا نتائج')).toBeTruthy()
+    fireEvent.change(input, { target: { value: '' } })
+    expect(await screen.findByText('سياسة الشحن')).toBeTruthy()
+  })
+})

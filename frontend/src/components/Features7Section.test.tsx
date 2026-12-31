@@ -237,3 +237,54 @@ describe('Features7Section', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('backend down')
   })
 })
+
+describe('Features7Section tab arrows (cycle 2026-12-30 23:33)', () => {
+  beforeEach(() => { localStorage.setItem('access_token', 'mock-token'); mockFetch.mockReset() })
+  afterEach(() => cleanup())
+
+  it('ArrowRight moves to and selects the next tab', async () => {
+    routeFetch(base)
+    render(<Features7Section companyId="c1" />)
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs).toHaveLength(7)
+    tabs[0].focus()
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    await waitFor(() => expect(tabs[1].getAttribute('aria-selected')).toBe('true'))
+    expect(document.activeElement).toBe(tabs[1])
+    fireEvent.keyDown(tabs[1], { key: 'End' })
+    await waitFor(() => expect(tabs[6].getAttribute('aria-selected')).toBe('true'))
+    expect(document.activeElement).toBe(tabs[6])
+  })
+})
+
+describe('Features7Section schedule delete focus (cycle hunt 2026-12-31 00:21)', () => {
+  beforeEach(() => { localStorage.setItem('access_token', 'mock-token'); mockFetch.mockReset() })
+  afterEach(() => cleanup())
+  it('focus lands on the next schedule delete button, not body', async () => {
+    let deleted = false
+    routeFetch([
+      ['DELETE', '/schedules/s1', {}],
+      ...base,
+    ])
+    const orig = mockFetch.getMockImplementation()
+    mockFetch.mockImplementation(async (url: string, opts?: { method?: string }) => {
+      if ((opts?.method || 'GET') === 'DELETE' && url.includes('/schedules/')) deleted = true
+      if (url.includes('/schedules') && (opts?.method || 'GET') === 'GET') {
+        const rows = deleted
+          ? [{ id: 's2', title: 'ثانٍ', enabled: true, time: '10:00' }]
+          : [{ id: 's1', title: 'أول', enabled: true, time: '09:00' }, { id: 's2', title: 'ثانٍ', enabled: true, time: '10:00' }]
+        return { ok: true, status: 200, json: async () => rows, blob: async () => new Blob() }
+      }
+      return orig!(url, opts)
+    })
+    const { container } = render(<Features7Section companyId="c1" />)
+    const tabs = await screen.findAllByRole('tab')
+    fireEvent.click(tabs[1])
+    await waitFor(() => expect(container.querySelectorAll('[data-schedule-delete]').length).toBe(2))
+    const first = container.querySelector('[data-schedule-delete]') as HTMLElement
+    first.focus()
+    fireEvent.click(first)
+    await waitFor(() => expect(container.querySelectorAll('[data-schedule-delete]').length).toBe(1))
+    await waitFor(() => expect(document.activeElement).toBe(container.querySelector('[data-schedule-delete]')))
+  })
+})

@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 import { t } from '../i18n'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
@@ -178,21 +178,21 @@ async function handle<T>(response: Response): Promise<T> {
 }
 
 export async function getOfficeLayout(companyId: string): Promise<LayoutPublic> {
-  const response = await fetch(`${API_BASE}/office/${companyId}`, {
+  const response = await authFetch(`${API_BASE}/office/${companyId}`, {
     headers: getHeaders(),
   })
   return handle(response)
 }
 
 export async function getOfficeLayoutWithPresence(companyId: string): Promise<LayoutWithPresenceResponse> {
-  const response = await fetch(`${API_BASE}/office/${companyId}/with-presence`, {
+  const response = await authFetch(`${API_BASE}/office/${companyId}/with-presence`, {
     headers: getHeaders(),
   })
   return handle(response)
 }
 
 export async function updateOfficeLayout(companyId: string, body: LayoutUpdateBody): Promise<LayoutPublic> {
-  const response = await fetch(`${API_BASE}/office/${companyId}`, {
+  const response = await authFetch(`${API_BASE}/office/${companyId}`, {
     method: 'PUT',
     headers: getHeaders(),
     body: JSON.stringify(body),
@@ -201,7 +201,7 @@ export async function updateOfficeLayout(companyId: string, body: LayoutUpdateBo
 }
 
 export async function assignEmployeeToDesk(companyId: string, body: AssignBody): Promise<{ success: boolean }> {
-  const response = await fetch(`${API_BASE}/office/${companyId}/assign`, {
+  const response = await authFetch(`${API_BASE}/office/${companyId}/assign`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(body),
@@ -210,7 +210,7 @@ export async function assignEmployeeToDesk(companyId: string, body: AssignBody):
 }
 
 export async function getOfficePresence(companyId: string): Promise<PresenceResponse> {
-  const response = await fetch(`${API_BASE}/office/${companyId}/presence`, {
+  const response = await authFetch(`${API_BASE}/office/${companyId}/presence`, {
     headers: getHeaders(),
   })
   return handle(response)

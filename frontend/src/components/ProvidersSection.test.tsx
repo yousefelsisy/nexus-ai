@@ -105,3 +105,28 @@ describe('ProvidersSection validation error', () => {
     expect(screen.queryByRole('button', { name: 'إعادة المحاولة' })).toBeNull()
   })
 })
+
+// Cycle hunt 2026-12-30 23:54: deleting a provider unmounted the
+// focused Delete button and dropped keyboard focus to <body>.
+describe('ProvidersSection delete focus', () => {
+  beforeEach(() => {
+    vi.mocked(listProviders).mockResolvedValue([
+      provider({ id: 'p1', name: 'First' }), provider({ id: 'p2', name: 'Second' }),
+    ])
+    vi.mocked(deleteProvider).mockResolvedValue(undefined as never)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+  afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks() })
+  it('focus lands on the next delete button after delete', async () => {
+    render(<ProvidersSection />)
+    await screen.findByText('First')
+    const dels = document.querySelectorAll<HTMLElement>('[data-provider-delete]')
+    expect(dels).toHaveLength(2)
+    dels[0].focus()
+    fireEvent.click(dels[0])
+    await waitFor(() => {
+      expect(document.activeElement?.hasAttribute('data-provider-delete')).toBe(true)
+    })
+    expect(screen.queryByText('First')).toBeNull()
+  })
+})

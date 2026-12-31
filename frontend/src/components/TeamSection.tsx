@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { notify } from './Toasts'
 import { friendlyError } from '../shared/errors'
+import { copyText } from '../shared/clipboard'
 import {
   listMembers,
   createInvite,
@@ -137,7 +138,13 @@ export function TeamSection({ companyId }: TeamSectionProps) {
   }
 
   const handleJoinByCode = async () => {
-    if (!joinCode.trim()) return
+    if (!joinCode.trim()) {
+      // Mega hunt cycle 7: empty/whitespace code silently did nothing.
+      setJoinSuccess(false)
+      setJoinError(t("أدخل كود الدعوة"))
+      document.getElementById('join-code')?.focus()
+      return
+    }
     try {
       setJoinError(null)
       await joinByInvite(joinCode.trim())
@@ -189,18 +196,7 @@ export function TeamSection({ companyId }: TeamSectionProps) {
 
   const copyCode = async () => {
     if (!newInviteCode) return
-    try {
-      await navigator.clipboard.writeText(newInviteCode)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Fallback for older browsers
-      const textarea = document.createElement('textarea')
-      textarea.value = newInviteCode
-      document.body.appendChild(textarea)
-      textarea.select()
-      document.execCommand('copy')
-      document.body.removeChild(textarea)
+    if (await copyText(newInviteCode)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     }

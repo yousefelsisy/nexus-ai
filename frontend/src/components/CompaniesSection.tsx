@@ -118,7 +118,14 @@ export function CompaniesSection({
 
   const handleCreateCompany = async () => {
     if (submitting) return
-    if (!newCompanyName.trim()) { setError({ msg: t("أدخل اسم الشركة"), retry: false }); return }
+    if (!newCompanyName.trim()) {
+      setError({ msg: t("أدخل اسم الشركة"), retry: false })
+      // The error banner renders above the form and was off-screen
+      // on phones; bring the name field (and banner) into view.
+      const input = document.getElementById('company-name')
+      input?.scrollIntoView?.({ block: 'center' }); input?.focus()
+      return
+    }
     // Two companies with the same name are indistinguishable in the
     // sidebar/switcher — block instead of silently creating a twin.
     if (companies.some(c => c.name.trim().toLowerCase() === newCompanyName.trim().toLowerCase())) {
@@ -153,6 +160,7 @@ export function CompaniesSection({
       const company = await updateCompany(id, { name: editName, description: editDesc })
       setCompanies(prev => prev.map(c => c.id === id ? company : c))
       setEditingId(null)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-company-edit="${id}"]`)?.focus())
       onRenamed?.(company.id, company.name)
       notify('success', `${t("شركة")}: ${company.name}`)
     } catch (err) {
@@ -179,6 +187,9 @@ export function CompaniesSection({
       const next = companies.map(c => c.id === company.id ? archivedCompany : c)
       setCompanies(next)
       afterRemoval(company.id, next)
+      // The archived card (and its focused Archive button) leaves
+      // the active list; land on the create toggle.
+      requestAnimationFrame(() => createToggleRef.current?.focus())
     } catch (err) {
       setError({ msg: friendlyError(err, t("فشل التنفيذ")), retry: true })
     } finally { setBusyId(null) }
@@ -319,6 +330,7 @@ export function CompaniesSection({
               {canEdit && !isArchived && (
                 <button
                   className="btn btn-secondary"
+                  data-company-edit={company.id}
                   disabled={busy}
                   onClick={() => {
                     setEditingId(company.id)

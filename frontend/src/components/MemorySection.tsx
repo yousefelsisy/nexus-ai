@@ -37,6 +37,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
   const [pinned, setPinned] = useState(false)
   const [editing, setEditing] = useState<MemoryPublic | null>(null)
   const [hasLoaded, setHasLoaded] = useState(false)
+  const [searched, setSearched] = useState(false)
   const seqRef = useRef(0)
 
   const load = useCallback(async () => {
@@ -67,9 +68,11 @@ export function MemorySection({ companyId }: { companyId: string }) {
 
   const handleSearch = async () => {
     if (!query.trim()) {
+      setSearched(false)
       load()
       return
     }
+    setSearched(true)
     const seq = ++seqRef.current
     setLoading(true)
     try {
@@ -142,8 +145,13 @@ export function MemorySection({ companyId }: { companyId: string }) {
           aria-label={t("بحث في الذاكرة")}
           placeholder={t("ابحث في الذاكرة...")}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            // Clearing a search must restore the full list at once;
+            // stale no-match results stayed until Search was clicked.
+            if (!e.target.value.trim() && searched) { setSearched(false); load() }
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSearch()}
         />
         <button className="btn btn-primary" onClick={handleSearch}>
           {t("بحث")}
@@ -246,7 +254,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
       {loading && memories.length === 0 && !hasLoaded ? (
         <div className="section-loading" role="status">{t("جاري التحميل...")}</div>
       ) : visible.length === 0 && hasLoaded && !error ? (
-        <p className="empty-state">{t("لا توجد ذكريات بعد.")}</p>
+        <p className="empty-state">{searched || scopeFilter ? t("لا نتائج") : t("لا توجد ذكريات بعد.")}</p>
       ) : visible.length === 0 ? null : (
         <div className="memory-grid">
           {visible.map((m) => (
@@ -262,8 +270,9 @@ export function MemorySection({ companyId }: { companyId: string }) {
               <div className="memory-card-actions">
                 <button
                   className="btn btn-secondary"
+                  data-memory-pin={m.id}
                   onClick={async () => {
-                    try { await togglePinMemory(m.id, !m.pinned); load() }
+                    try { await togglePinMemory(m.id, !m.pinned); await load(); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-memory-pin="${m.id}"]`)?.focus()) }
                     catch (e) { setError({ msg: friendlyError(e, t("فشل التنفيذ")), retry: true }) }
                   }}
                 >
@@ -274,8 +283,9 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 </button>
                 <button
                   className="btn btn-secondary"
+                  data-memory-archive={m.id}
                   onClick={async () => {
-                    try { await updateMemory(m.id, { archived: !m.archived }); load() }
+                    try { await updateMemory(m.id, { archived: !m.archived }); await load(); requestAnimationFrame(() => (document.querySelector<HTMLElement>(`[data-memory-archive="${m.id}"]`) || document.querySelector<HTMLElement>('.memory-toolbar input'))?.focus()) }
                     catch (e) { setError({ msg: friendlyError(e, t("فشل التنفيذ")), retry: true }) }
                   }}
                 >
@@ -283,6 +293,7 @@ export function MemorySection({ companyId }: { companyId: string }) {
                 </button>
                 <button
                   className="btn btn-danger"
+                  data-memory-delete
                   onClick={() => {
                     const index = memories.findIndex(x => x.id === m.id)
                     setMemories(prev => prev.filter(x => x.id !== m.id))
@@ -297,6 +308,12 @@ export function MemorySection({ companyId }: { companyId: string }) {
                         next.splice(Math.min(Math.max(index, 0), next.length), 0, m)
                         return next
                       }),
+                    })
+                    // Deleted card unmounts: keep keyboard focus in
+                    // the list instead of dropping it to <body>.
+                    requestAnimationFrame(() => {
+                      (document.querySelector<HTMLElement>('[data-memory-delete]')
+                        || document.querySelector<HTMLElement>('.memory-toolbar input'))?.focus()
                     })
                   }}
                 >

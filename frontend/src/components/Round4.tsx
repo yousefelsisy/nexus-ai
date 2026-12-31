@@ -20,6 +20,17 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry: () 
 }
 
 export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const closeRef = useRef<HTMLButtonElement>(null)
+  // aria-modal drawer: move focus inside on open (it used to stay on
+  // the covered card behind the overlay) and hand it back to the
+  // opener on close instead of dropping it to <body> after Escape.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    closeRef.current?.focus()
+    return () => {
+      if (document.activeElement === document.body && opener?.isConnected) opener.focus()
+    }
+  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -29,7 +40,7 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
     <div className="drawer-overlay" onClick={onClose}>
       <aside className="drawer" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
         <div className="drawer-head"><h3>{title}</h3>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label={t("إغلاق")}>×</button>
+          <button type="button" ref={closeRef} className="btn btn-secondary btn-sm" onClick={onClose} aria-label={t("إغلاق")}>×</button>
         </div>
         <div className="drawer-body">{children}</div>
       </aside>
@@ -102,7 +113,13 @@ export function OnboardingWizard({ hasCompany, hasProvider, hasCeo, hasTask, onN
     <section className="card onboarding" aria-label={t("ابدأ من هنا")}>
       <div className="onboarding-head">
         <h3>{t("ابدأ من هنا")}</h3>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { localStorage.setItem('nexus-onboarding-dismissed', '1'); setDismissed(true) }}>{t("إخفاء")}</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          localStorage.setItem('nexus-onboarding-dismissed', '1'); setDismissed(true)
+          requestAnimationFrame(() => {
+            const h = document.querySelector<HTMLElement>('.app-content h2, main h2, h2')
+            if (h) { h.tabIndex = -1; h.focus() }
+          })
+        }}>{t("إخفاء")}</button>
       </div>
       <ol className="onboarding-steps">
         {steps.map((s, i) => (
@@ -166,8 +183,13 @@ export function NotificationsCenter({ companyId, onNavigate, view }: { companyId
     try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
   }
 
-  const closePanel = () => {
+  const closePanel = (returnFocus = true) => {
     if (!open || closing) return
+    // Mega hunt cycle 8: closing (Escape/close/outside) while focus
+    // was inside the panel dropped it to BODY. Return to the bell.
+    if (returnFocus && wrapRef.current?.contains(document.activeElement)) {
+      requestAnimationFrame(() => wrapRef.current?.querySelector<HTMLElement>(':scope > button')?.focus())
+    }
     if (reducedMotion()) { setOpen(false); return }
     setClosing(true)
     closeTimerRef.current = window.setTimeout(() => {
@@ -247,13 +269,18 @@ export function NotificationsCenter({ companyId, onNavigate, view }: { companyId
     }
     if (view) {
       stashNotificationFocus(n)
-      closePanel()
+      closePanel(false)
       onNavigate(view)
     }
   }
   const markAll = async () => {
     if (!companyId) return
-    try { await markAllNotificationsRead(companyId); load() } catch { setLoadError(t("تعذر تحميل الإشعارات")) }
+    try {
+      await markAllNotificationsRead(companyId); load()
+      // The button unmounts once nothing is unread; keep focus in
+      // the panel instead of dropping it to <body>.
+      requestAnimationFrame(() => wrapRef.current?.querySelector<HTMLElement>('.notif-close')?.focus())
+    } catch { setLoadError(t("تعذر تحميل الإشعارات")) }
   }
   const removeOne = async (n: ActionableNotification) => {
     if (!companyId || deletingId) return
@@ -268,6 +295,15 @@ export function NotificationsCenter({ companyId, onNavigate, view }: { companyId
         setItems(prev => prev.filter(x => x.id !== n.id))
         if (!n.is_read) setCount(prev => Math.max(0, prev - 1))
         setLoadError(null)
+        // The deleted row unmounts; keep keyboard focus in the
+        // panel (next delete button, else the close button)
+        // instead of dropping it to <body>.
+        requestAnimationFrame(() => {
+          const panel = wrapRef.current?.querySelector('.notif-panel')
+          const next = panel?.querySelector<HTMLElement>('.notif-delete:not([disabled])')
+            || panel?.querySelector<HTMLElement>('.notif-close')
+          next?.focus()
+        })
       }
     } catch {
       if (companyRef.current === forCompany) setLoadError(t("تعذر حذف الإشعار"))
@@ -283,6 +319,7 @@ export function NotificationsCenter({ companyId, onNavigate, view }: { companyId
       await clearNotifications(forCompany)
       if (companyRef.current === forCompany) {
         setItems([]); setCount(0); setLoadError(null)
+        requestAnimationFrame(() => wrapRef.current?.querySelector<HTMLElement>('.notif-close')?.focus())
       }
     } catch {
       if (companyRef.current === forCompany) setLoadError(t("تعذر حذف الإشعار"))
@@ -316,7 +353,7 @@ export function NotificationsCenter({ companyId, onNavigate, view }: { companyId
                 {t("مسح كل الإشعارات")}
               </button>
             )}
-            <button type="button" className="btn btn-secondary btn-sm notif-close" onClick={closePanel} aria-label={t("إغلاق")}>
+            <button type="button" className="btn btn-secondary btn-sm notif-close" onClick={() => closePanel()} aria-label={t("إغلاق")}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg>
             </button>
           </div>

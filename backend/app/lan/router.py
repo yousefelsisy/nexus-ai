@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app import db
@@ -25,6 +25,11 @@ def _admin(user: User = Depends(get_current_user)) -> User:
 
 
 class StartRequest(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     port: int | None = Field(default=None, ge=MIN_PORT, le=MAX_PORT)
     # None keeps the saved choice; True serves TLS with the stored
     # self-signed certificate, False plain HTTP.

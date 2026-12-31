@@ -9,6 +9,28 @@ from app.models.memory import MemoryScope, MemorySource
 from app.memory.service import MemoryService, contains_secret
 
 
+def _expire_memory(memory_id):
+    """Move a memory's expiry into the past directly in the DB.
+
+    The API rejects creating an already-expired memory (cycle hunt
+    2026-12-30 23:33), so retention tests seed expiry the way time
+    passing would.
+    """
+    import asyncio
+
+    from app import db
+    from app.models.memory import Memory
+
+    async def _do():
+        async with db.async_session_factory() as session:
+            memory = await session.get(Memory, memory_id)
+            memory.expires_at = datetime.now(timezone.utc).replace(
+                tzinfo=None
+            ) - timedelta(days=1)
+            await session.commit()
+
+    asyncio.run(_do())
+
 class TestMemoryService:
     """Unit tests for MemoryService."""
 
@@ -496,19 +518,18 @@ class TestMemoryAPI:
         """Test retention purge archives expired memories."""
         token, company_id = self._setup_user_and_company(client)
 
-        # Create expired memory
-        past_date = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        # Create a memory, then let it expire (seeded in the DB).
         create_resp = client.post(
             "/memory",
             json={
                 "title": "Expired",
                 "content": "Should be archived",
                 "scope": "user",
-                "expires_at": past_date,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
         memory_id = create_resp.json()["id"]
+        _expire_memory(memory_id)
 
         # Run retention with archive policy
         resp = client.post(
@@ -536,19 +557,18 @@ class TestMemoryAPI:
         """Test retention purge deletes expired memories."""
         token, company_id = self._setup_user_and_company(client)
 
-        # Create expired memory
-        past_date = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        # Create a memory, then let it expire (seeded in the DB).
         create_resp = client.post(
             "/memory",
             json={
                 "title": "Expired",
                 "content": "Should be deleted",
                 "scope": "user",
-                "expires_at": past_date,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
         memory_id = create_resp.json()["id"]
+        _expire_memory(memory_id)
 
         # Run retention with delete policy
         resp = client.post(

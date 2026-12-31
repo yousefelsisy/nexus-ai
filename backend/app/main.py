@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
 from app import db
@@ -26,6 +26,7 @@ from app.auth import (
     get_current_user,
     get_user_by_id,
     hash_token,
+    normalize_email,
     refresh_token_lifetime,
 )
 from app.boards.router import router as boards_router
@@ -126,10 +127,20 @@ class HealthResponse(BaseModel):
 
 
 class RefreshRequest(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     refresh_token: str = Field(min_length=1, max_length=8192)
 
 
 class LogoutRequest(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     # Optional: logout also identifies the session by the access
     # token's sid claim, and a client with neither token left must
     # still get the always-ok answer ({} / null), not a 422.
@@ -444,6 +455,8 @@ async def startup_event():
             logger.info("schema_columns_added", columns=added)
         if not await conn.run_sync(db.sync_tool_grant_unique_index):
             logger.warning("tool_grant_unique_index_blocked_by_duplicates")
+        if not await conn.run_sync(db.sync_skill_unique_index):
+            logger.warning("skill_unique_index_blocked_by_duplicates")
         from app.memory.fts import ensure_memory_fts
 
         await conn.run_sync(ensure_memory_fts)
@@ -554,7 +567,7 @@ async def register(user_in: UserCreate, request: Request):
     code.execute and mcp.* grants, private provider URLs, global
     skills). Only failed attempts count against the rate limit.
     """
-    email = user_in.email.strip().lower()
+    email = normalize_email(user_in.email)
     _host = rate_limit_host(request)
     _rate_key = f"register:{_host}:{email}"
     _auth_rate_check(_rate_key, settings.MAX_REGISTER_ATTEMPTS)
@@ -637,9 +650,9 @@ async def login(
     remember_me: bool = Form(True),
     device_name: str | None = Form(None, max_length=80),
 ):
-    _rate_key = f"login:{rate_limit_host(request)}:{form_data.username.strip().lower()}"
+    _rate_key = f"login:{rate_limit_host(request)}:{normalize_email(form_data.username)}"
     _auth_rate_check(_rate_key, settings.MAX_LOGIN_ATTEMPTS)
-    user = await authenticate_user(form_data.username.strip().lower(), form_data.password)
+    user = await authenticate_user(form_data.username, form_data.password)
     if not user:
         _auth_rate_record(_rate_key)
         raise HTTPException(
@@ -783,6 +796,7 @@ async def refresh_token(body: RefreshRequest, request: Request):
             last_seen_at=now_utc,
             remember_me=remember_me,
             device_name=getattr(stored_token, "device_name", None),
+            family_id=getattr(stored_token, "family_id", None) or stored_token.id,
         )
         # Claim the old token atomically: concurrent refreshes with
         # the same token (two tabs, or a stolen copy racing the real
@@ -856,12 +870,33 @@ async def logout(request: Request, body: LogoutRequest | None = None):
         rows = (
             await session.execute(select(RefreshToken).where(or_(*conditions)))
         ).scalars().all()
+        # A rotated-out refresh token names a revoked row, but its
+        # session lives on in the successor row (same family).
+        # Logout must kill the whole family, not skip the revoked
+        # row and leave the successor's access+refresh working
+        # (mega sweep 2026-12-31, backend cycle D).
+        family_ids = {
+            (getattr(r, "family_id", None) or r.id) for r in rows
+        }
+        if family_ids:
+            fam_rows = (
+                await session.execute(
+                    select(RefreshToken).where(
+                        or_(
+                            RefreshToken.family_id.in_(family_ids),
+                            RefreshToken.id.in_(family_ids),
+                        )
+                    )
+                )
+            ).scalars().all()
+            seen = {r.id for r in rows}
+            rows = rows + [r for r in fam_rows if r.id not in seen]
         for stored in rows:
-            if stored.is_revoked:
+            if stored.is_revoked and stored.disconnected_at is not None:
                 continue
             await session.execute(
                 update(RefreshToken)
-                .where(RefreshToken.id == stored.id, RefreshToken.is_revoked == False)
+                .where(RefreshToken.id == stored.id)
                 .values(
                     is_revoked=True,
                     disconnected_at=datetime.now(UTC).replace(tzinfo=None),
@@ -884,6 +919,11 @@ async def get_current_user_endpoint(current_user: User = Depends(get_current_use
 
 
 class OnboardingUpdate(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     status: str | None = Field(default=None, max_length=20)
     # reject_bool: JSON true must not coerce to step 1.
     step: Annotated[int | None, BeforeValidator(reject_bool)] = Field(

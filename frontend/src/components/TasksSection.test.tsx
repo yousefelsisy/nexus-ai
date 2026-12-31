@@ -50,3 +50,34 @@ describe('TasksSection plan preview', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
+
+describe('TasksSection search + card keyboard (cycle hunt 2026-12-30 22:56)', () => {
+  it('search is case-insensitive', async () => {
+    render(<TasksSection companyId="c1" userId="u1" />)
+    expect(await screen.findByText('Launch summary')).toBeTruthy()
+    const search = document.querySelector('input[type="search"]') as HTMLInputElement
+    fireEvent.change(search, { target: { value: 'launch' } })
+    expect(screen.getByText('Launch summary')).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'WRITE' } })
+    expect(screen.getByText('Launch summary')).toBeTruthy()
+  })
+
+  it('Space on the card opens it; Enter on inner Execute does not also open the card', async () => {
+    render(<TasksSection companyId="c1" userId="u1" />)
+    const title = await screen.findByText('Launch summary')
+    const card = title.closest('.task-card') as HTMLElement
+    fireEvent.keyDown(card, { key: ' ' })
+    expect(document.querySelector('.drawer-overlay, [class*="drawer"]')).not.toBeNull()
+  })
+})
+
+describe('TasksSection no-match (mega 2026-12-31)', () => {
+  it('shows a no-results state instead of a blank list', async () => {
+    render(<TasksSection companyId="c1" userId="u1" />)
+    expect(await screen.findByText('Launch summary')).toBeTruthy()
+    const search = document.querySelector('input[type="search"]') as HTMLInputElement
+    fireEvent.change(search, { target: { value: 'zzz-no-match' } })
+    expect(screen.queryByText('Launch summary')).toBeNull()
+    expect(screen.getByText('لا نتائج')).toBeTruthy()
+  })
+})

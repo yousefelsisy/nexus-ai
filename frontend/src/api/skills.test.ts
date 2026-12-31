@@ -3,6 +3,8 @@ import { importSkillZip } from './skills'
 
 vi.mock('./auth', () => ({
   apiFetch: vi.fn(),
+  // Mega hunt cycle 6: raw-fetch modules go through authFetch.
+  authFetch: (url: string, options?: RequestInit) => fetch(url, options),
   getAccessToken: () => 'test-token',
 }))
 

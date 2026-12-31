@@ -164,11 +164,19 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
     } finally {
       setSending(false)
       setIsTyping(false)
+      // Mega hunt cycle 8: the composer is disabled while sending,
+      // so focus dropped to BODY and the next message needed a
+      // click. Return focus to the composer for the same thread.
+      if (activeThreadRef.current?.id === sentThread.id) {
+        requestAnimationFrame(() => document.getElementById('chat-composer')?.focus())
+      }
     }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Enter that confirms an IME composition (Arabic/CJK input) must
+    // not send the half-composed message.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleSendMessage()
     }
@@ -435,6 +443,7 @@ export function ChatSection({ companyId, myRole, userId }: ChatSectionProps) {
               }}>
                 <div style={{ display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'flex-end' }}>
                   <textarea
+                    id="chat-composer"
                     value={newMessage}
                     onChange={e => setNewMessage(e.target.value)}
                     onKeyDown={handleKeyDown}

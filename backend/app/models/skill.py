@@ -31,6 +31,10 @@ class Skill(Base):
         DateTime, server_default=None, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
     )
 
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_skills_company_name"),
+    )
+
     company = relationship("Company", backref="skills")
     owner = relationship("User", backref="owned_skills")
     employees: Mapped[list["EmployeeSkill"]] = relationship("EmployeeSkill", back_populates="skill")

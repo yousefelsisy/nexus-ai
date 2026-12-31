@@ -1,7 +1,7 @@
 """Admin board: everything needing the app user's reply/decision, one inbox."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app import db
@@ -20,6 +20,11 @@ router = APIRouter(prefix="/admin-board", tags=["admin-board"])
 
 
 class ActionIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     company_id: str
     kind: str = Field(max_length=32)
     item_id: str

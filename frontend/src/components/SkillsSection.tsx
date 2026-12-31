@@ -62,15 +62,23 @@ export function SkillsSection({ companyId }: { companyId: string }) {
   }, [empId, companyId, skills])
 
   const assignedIds = new Set(assigned.map(a => a.skill_id))
-  const act = async (fn: () => Promise<any>, ok: string) => {
-    try { await fn(); setMsg(ok); notify('success', ok); await load() } catch (err: any) { setMsg(friendlyError(err, t("فشل التنفيذ"))) }
+  const act = async (fn: () => Promise<any>, ok: string, focusAfter?: string) => {
+    try {
+      await fn(); setMsg(ok); notify('success', ok); await load()
+      // Deleting the focused card's button would drop focus to body;
+      // land on the next delete button (or the create name field).
+      if (focusAfter) requestAnimationFrame(() => {
+        (document.querySelector<HTMLElement>(focusAfter)
+          || document.querySelector<HTMLElement>('#skill-name'))?.focus()
+      })
+    } catch (err: any) { setMsg(friendlyError(err, t("فشل التنفيذ"))) }
   }
 
   return (
     <div className="skills-section">
       <div className="section-header"><h2>{t("المهارات وMCP لكل موظف")}</h2></div>
       <p>{t("كل موظف له مهاراته الخاصة وخوادم MCP المرتبطة به وحده. الأسرار تُحفظ مشفرة ولا تظهر أبدًا.")}</p>
-      {msg && <div className="card" role="status" style={{ padding: '14px 18px', marginBottom: 16, overflowWrap: 'anywhere' }}>{msg}</div>}
+      {msg && <div className="card" role="status" ref={el => { el?.scrollIntoView?.({ block: 'center' }) }} style={{ padding: '14px 18px', marginBottom: 16, overflowWrap: 'anywhere' }}>{msg}</div>}
       {loadError && (
         <div className="error-message error-state" role="alert">
           <span>{loadError}</span>
@@ -91,7 +99,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
         {skills.map(s => {
           const a = assigned.find(x => x.skill_id === s.id)
           return (
-            <div key={s.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
+            <div key={s.id} className="card" style={{ padding: 20, display: 'grid', gap: 10, minWidth: 0, overflowWrap: 'anywhere' }}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                 <strong>{s.display_name || s.name}</strong>
                 <span className="badge">{t(SOURCE_LABEL[s.source] ?? s.source)}</span>
@@ -105,7 +113,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
                   <button className="btn btn-secondary" onClick={() => act(() => api.toggleEmployeeSkill(companyId, empId, s.id, !a.enabled), a.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{a.enabled ? t("تعطيل") : t("تفعيل")}</button>
                   <button className="btn btn-danger" onClick={() => act(() => api.unassignSkill(companyId, empId, s.id), t("تم إلغاء التعيين"))}>{t("إلغاء التعيين")}</button>
                 </>}
-                {!s.is_builtin && <button className="btn btn-danger" onClick={() => { if (window.confirm(`${t("حذف من المكتبة")}: ${s.display_name || s.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteSkill(companyId, s.id), t("تم الحذف")) }}>{t("حذف من المكتبة")}</button>}
+                {!s.is_builtin && <button className="btn btn-danger" data-skill-delete onClick={() => { if (window.confirm(`${t("حذف من المكتبة")}: ${s.display_name || s.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteSkill(companyId, s.id), t("تم الحذف"), '[data-skill-delete]') }}>{t("حذف من المكتبة")}</button>}
               </div>
             </div>
           )
@@ -124,9 +132,9 @@ export function SkillsSection({ companyId }: { companyId: string }) {
       <div className="form" style={{ display: 'grid', gap: 12 }}>
         <div className="form-group"><label htmlFor="skill-import">{t("محتوى SKILL.md أو رابط GitHub")}</label><textarea id="skill-import" rows={4} value={imp} onChange={e => setImp(e.target.value)} /></div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={() => act(() => api.importSkill({ company_id: companyId, kind: imp.trim().startsWith('http') ? 'github' : 'markdown', content: imp, url: imp.trim() }), t("تم الاستيراد بعد الفحص"))}>{t("استيراد نص/رابط")}</button>
+          <button className="btn btn-secondary" onClick={() => { if (!imp.trim()) { setMsg(t("لا يمكن ترك هذا الحقل فارغًا.")); document.getElementById('skill-import')?.focus(); return } act(() => api.importSkill({ company_id: companyId, kind: imp.trim().startsWith('http') ? 'github' : 'markdown', content: imp, url: imp.trim() }), t("تم الاستيراد بعد الفحص")) }}>{t("استيراد نص/رابط")}</button>
           <label className="btn btn-secondary">{t("استيراد ZIP")}
-            <input type="file" accept=".zip" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) act(() => api.importSkillZip(companyId, f), t("تم استيراد ZIP بعد الفحص")) }} />
+            <input type="file" accept=".zip" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) act(() => api.importSkillZip(companyId, f), t("تم استيراد ZIP بعد الفحص")) }} />
           </label>
         </div>
       </div>
@@ -134,7 +142,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
       <h3>{t("خوادم MCP المرتبطة بهذا الموظف")}</h3>
       <div style={{ display: 'grid', gap: 16 }}>
         {mcps.map(m => (
-          <div key={m.id} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
+          <div key={m.id} className="card" style={{ padding: 20, display: 'grid', gap: 10, minWidth: 0, overflowWrap: 'anywhere' }}>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <strong>{m.name}</strong><span className="badge">{m.transport}</span>
               <span className="badge">{t("الحالة:")} {tDynamic(m.health_status)}</span>
@@ -146,7 +154,7 @@ export function SkillsSection({ companyId }: { companyId: string }) {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-secondary" onClick={() => act(async () => { const r = await api.discoverMcp(companyId, m.id); if (r.error) throw new Error(r.error) }, t("تم اكتشاف الأدوات"))}>{t("اختبار واكتشاف الأدوات")}</button>
               <button className="btn btn-secondary" onClick={() => act(() => api.patchMcp(companyId, m.id, { enabled: !m.enabled }), m.enabled ? t("تم التعطيل") : t("تم التفعيل"))}>{m.enabled ? t("تعطيل") : t("تفعيل")}</button>
-              <button className="btn btn-danger" onClick={() => { if (window.confirm(`${t("حذف")}: ${m.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteMcp(companyId, m.id), t("تم الحذف")) }}>{t("حذف")}</button>
+              <button className="btn btn-danger" data-mcp-delete onClick={() => { if (window.confirm(`${t("حذف")}: ${m.name}\n${t("هل أنت متأكد؟ لا يمكن التراجع عن هذا الإجراء.")}`)) act(() => api.deleteMcp(companyId, m.id), t("تم الحذف"), '[data-mcp-delete]') }}>{t("حذف")}</button>
             </div>
           </div>
         ))}
@@ -165,7 +173,12 @@ export function SkillsSection({ companyId }: { companyId: string }) {
           <div className="form-group"><label htmlFor="skill-mcp-args">{t("الوسائط (مفصولة بمسافات)")}</label><input id="skill-mcp-args" dir="ltr" value={mcpForm.args} onChange={e => setMcpForm({ ...mcpForm, args: e.target.value })} /></div>
         </> : <div className="form-group"><label htmlFor="skill-mcp-url">{t("الرابط")}</label><input id="skill-mcp-url" dir="ltr" value={mcpForm.url} onChange={e => setMcpForm({ ...mcpForm, url: e.target.value })} /></div>}
         <div className="form-group"><label htmlFor="skill-mcp-secret">{t("سر/مفتاح (اختياري، يُحفظ مشفرًا)")}</label><PasswordInput id="skill-mcp-secret" autoComplete="off" value={mcpForm.secret_value} onChange={e => setMcpForm({ ...mcpForm, secret_value: e.target.value })} /></div>
-        <button className="btn btn-primary" disabled={!empId} onClick={() => act(() => api.createMcp(companyId, { name: mcpForm.name, transport: mcpForm.transport, command: mcpForm.command || undefined, args: mcpForm.args ? mcpForm.args.split(/\s+/) : undefined, url: mcpForm.url || undefined, secret_value: mcpForm.secret_value || undefined, employee_id: empId }), t("تم ربط MCP بالموظف"))}>{t("ربط بالموظف")}</button>
+        <button className="btn btn-primary" disabled={!empId} onClick={() => {
+          const missing = !mcpForm.name.trim() ? 'skill-mcp-name'
+            : mcpForm.transport === 'stdio' && !mcpForm.command.trim() ? 'skill-mcp-command'
+            : mcpForm.transport === 'http' && !mcpForm.url.trim() ? 'skill-mcp-url' : null
+          if (missing) { setMsg(t("لا يمكن ترك هذا الحقل فارغًا.")); document.getElementById(missing)?.focus(); return }
+          act(() => api.createMcp(companyId, { name: mcpForm.name, transport: mcpForm.transport, command: mcpForm.command || undefined, args: mcpForm.args ? mcpForm.args.split(/\s+/) : undefined, url: mcpForm.url || undefined, secret_value: mcpForm.secret_value || undefined, employee_id: empId }), t("تم ربط MCP بالموظف")) }}>{t("ربط بالموظف")}</button>
       </div>
     </div>
   )

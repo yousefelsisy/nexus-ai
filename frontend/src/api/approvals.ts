@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface ApprovalRequest {
   id: string
   company_id: string
@@ -21,13 +21,13 @@ function getHeaders(): Record<string, string> {
 }
 
 export async function listApprovals(companyId: string): Promise<ApprovalRequest[]> {
-  const r = await fetch(`${API_BASE}/approvals?company_id=${companyId}`, { headers: getHeaders() })
+  const r = await authFetch(`${API_BASE}/approvals?company_id=${companyId}`, { headers: getHeaders() })
   if (!r.ok) throw new Error('Failed to list approvals')
   return r.json()
 }
 
 export async function approveRequest(companyId: string, id: string): Promise<ApprovalRequest> {
-  const r = await fetch(`${API_BASE}/approvals/${id}/approve?company_id=${companyId}`, {
+  const r = await authFetch(`${API_BASE}/approvals/${id}/approve?company_id=${companyId}`, {
     method: 'POST', headers: getHeaders(), body: JSON.stringify({}),
   })
   if (!r.ok) throw new Error('Failed to approve')
@@ -35,7 +35,7 @@ export async function approveRequest(companyId: string, id: string): Promise<App
 }
 
 export async function rejectRequest(companyId: string, id: string, reason: string): Promise<ApprovalRequest> {
-  const r = await fetch(`${API_BASE}/approvals/${id}/reject?company_id=${companyId}`, {
+  const r = await authFetch(`${API_BASE}/approvals/${id}/reject?company_id=${companyId}`, {
     method: 'POST', headers: getHeaders(), body: JSON.stringify({ reason }),
   })
   if (!r.ok) throw new Error('Failed to reject')

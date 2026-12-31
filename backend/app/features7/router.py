@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy import update as sql_update
+from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.auth import get_current_user
@@ -42,6 +43,7 @@ from app.features7.models import (
     VisualMemory,
     WorkSchedule,
 )
+from app.memory.service import contains_secret
 from app.models.approval_request import ApprovalRequest, ApprovalStatus
 from app.models.company import Company
 from app.models.department import Department
@@ -180,7 +182,10 @@ async def create_notification(
 
 
 class MeetingCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     title: str = Field(min_length=1, max_length=255)
     agenda: str = Field(default="", max_length=10_000)
     participant_ids: list[str] = Field(min_length=1, max_length=20)
@@ -192,7 +197,23 @@ class MeetingCreate(BaseModel):
 
 
 class InterveneIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     message: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def _message_not_blank(cls, v: str) -> str:
+        # A whitespace-only intervention appended an empty user
+        # turn and still triggered a responder reply (provider
+        # spend for "Got your note: .") (mega sweep 2026-12-31,
+        # cycle F).
+        if not v.strip():
+            raise ValueError("Message cannot be empty")
+        return v.strip()
 
 
 def _meeting_public(m: Meeting) -> dict:
@@ -295,6 +316,13 @@ async def _provider_turn(session, employee: Employee, meeting: Meeting, prior: l
             timeout=35,
         )
         text = adapter.extract_text_from_completion(completion).strip()
+        # Count meeting spend toward the monthly budget (cycle C).
+        from app.budgets.service import BudgetService
+
+        await BudgetService.record_provider_cost(
+            session, meeting.company_id, employee.id,
+            getattr(completion, "usage", None), employee.provider_model_id,
+        )
         return text or None
     except Exception:
         logger.info("meeting_provider_turn_failed", employee_id=employee.id)
@@ -359,6 +387,21 @@ async def run_meeting(company_id: str, meeting_id: str, user: User = Depends(get
             raise ConflictError(
                 "All meeting participants are inactive; reactivate someone first"
             )
+        # Monthly budget gate (cycle C): tasks pause at the cap,
+        # meetings must not spend past it. Deterministic-only
+        # meetings (no provider on any participant) still run.
+        if any(
+            e.provider_connection_id and e.provider_model_id
+            for e in _participants
+            if e.status not in ("inactive", "archived")
+        ):
+            from app.budgets.service import BudgetService
+
+            if await BudgetService.company_budget_reached(session, company_id):
+                raise ConflictError(
+                    "Company monthly budget reached; raise the budget "
+                    "in Budgets to run this meeting"
+                )
         if meeting.status == "actions_approved":
             raise ConflictError("Meeting actions already approved; create a new meeting to re-run")
         # Claim the run atomically: two concurrent runs would each call
@@ -470,6 +513,18 @@ async def intervene_meeting(
             (e for e in participants if e.status not in ("inactive", "archived")),
             None,
         )
+        if (
+            responder is not None
+            and responder.provider_connection_id
+            and responder.provider_model_id
+        ):
+            from app.budgets.service import BudgetService
+
+            if await BudgetService.company_budget_reached(session, company_id):
+                raise ConflictError(
+                    "Company monthly budget reached; raise the budget "
+                    "in Budgets to continue this meeting"
+                )
         if responder is not None:
             text = await _provider_turn(session, responder, meeting, transcript)
             source = "provider" if text else "deterministic"
@@ -585,18 +640,44 @@ def _validate_task_template(v):
     if isinstance(v, str):
         if len(v) > 10_000:
             raise ValueError("task_template must be at most 10000 characters")
+        if v and not v.strip():
+            raise ValueError("task_template cannot be blank")
         return v
     if isinstance(v, dict):
         if len(json.dumps(v, ensure_ascii=False, default=str)) > 20_000:
             raise ValueError("task_template is too large")
+        # Unknown keys (titel/promt) used to be dropped, so the
+        # schedule ran with title/prompt defaulted to its own name
+        # instead of the intended task (cycle hunt 2026-12-30 23:33).
+        _unknown = sorted(set(v) - {"title", "prompt"})
+        if _unknown:
+            raise ValueError(
+                "task_template has unknown field(s): " + ", ".join(_unknown)
+            )
         for _k, _cap in (("title", 255), ("prompt", 10_000)):
+            # A non-string title/prompt (123, true, [...], {...}) was
+            # silently str()-coerced by _template_dict, so the
+            # schedule ran a task titled "123" / "True" / "['x']"
+            # instead of refusing the malformed template (mega
+            # sweep 2026-12-31, cycle E). null keeps meaning
+            # "fall back to the schedule name".
+            if _k in v and v[_k] is not None and not isinstance(v[_k], str):
+                raise ValueError(f"task_template.{_k} must be a string")
             if isinstance(v.get(_k), str) and len(v[_k]) > _cap:
                 raise ValueError(f"task_template.{_k} must be at most {_cap} characters")
+            # A whitespace-only title/prompt created a task with a
+            # blank title and prompt on run-now, bypassing the task
+            # blank checks (mega sweep 2026-12-31, cycle F).
+            if isinstance(v.get(_k), str) and v[_k] and not v[_k].strip():
+                raise ValueError(f"task_template.{_k} cannot be blank")
     return v
 
 
 class ScheduleCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     cron_or_time: str = Field(min_length=1, max_length=100)
 
@@ -616,6 +697,11 @@ class ScheduleCreate(BaseModel):
 
 
 class SchedulePatch(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     name: str | None = Field(default=None, max_length=255)
 
     @field_validator("name")
@@ -697,11 +783,14 @@ def _validate_cron_or_time(value: str) -> str:
 
 def _template_dict(template: dict | str, fallback_title: str) -> dict:
     if isinstance(template, str):
-        return {"title": fallback_title, "prompt": template}
-    return {
-        "title": str(template.get("title") or fallback_title)[:255],
-        "prompt": str(template.get("prompt") or template.get("title") or fallback_title)[:10000],
-    }
+        return {"title": fallback_title, "prompt": template.strip() or fallback_title}
+    _title = str(template.get("title") or "").strip() or fallback_title
+    _prompt = (
+        str(template.get("prompt") or "").strip()
+        or str(template.get("title") or "").strip()
+        or fallback_title
+    )
+    return {"title": _title[:255], "prompt": _prompt[:10000]}
 
 
 def _schedule_public(s: WorkSchedule) -> dict:
@@ -1070,10 +1159,20 @@ EMPLOYEE_TEMPLATES = [
 
 
 class InstallSkillIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     url: str = Field(min_length=1, max_length=500)
 
 
 class EmployeeTemplateIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     template_id: str = Field(min_length=1, max_length=100)
     name: str | None = Field(default=None, max_length=255)
     department_id: str | None = None
@@ -1186,7 +1285,7 @@ async def marketplace_install_skill(
             await session.execute(
                 select(Skill).where(Skill.company_id == company_id, Skill.name == slugify(slug))
             )
-        ).scalar_one_or_none()
+        ).scalars().first()
         if existing:
             raise ConflictError("Skill with this name already exists in company")
         skill = Skill(
@@ -1205,7 +1304,11 @@ async def marketplace_install_skill(
             is_builtin=False,
         )
         session.add(skill)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise ConflictError("Skill with this name already exists in company") from None
         await session.refresh(skill)
         return _skill_public(skill)
 
@@ -1294,7 +1397,10 @@ def visual_memory_dir() -> Path:
 
 
 class VisualMemoryCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     caption: str = Field(default="", max_length=2000)
     employee_id: str | None = None
     task_id: str | None = None
@@ -1326,6 +1432,19 @@ async def create_visual_memory(
     # Authorize before decoding up to 5MB of attacker-supplied base64.
     async with db.async_session_factory() as _auth_session:
         await require_company_role(_auth_session, company_id, user, CompanyRole.MEMBER)
+    # The caption is stored and shown to every company viewer, so it
+    # gets the same secret scan as company memory text: a labeled
+    # secret in a caption was stored verbatim (mega sweep
+    # 2026-12-31, cycle E).
+    if contains_secret(body.caption) or (
+        body.file_name and contains_secret(body.file_name)
+    ):
+        # The stored file_name is shown to every viewer too:
+        # "password: Hunter2.png" was sanitized to
+        # "password__Hunter2.png", value still readable (cycle F).
+        raise ValidationError(
+            "Caption appears to contain secrets. Visual memory creation rejected."
+        )
     encoded = body.content_base64
     if body.image_data_url:
         m = re.fullmatch(r"data:image/[a-zA-Z0-9.+-]+;base64,(.+)", body.image_data_url.strip(), re.S)
@@ -1487,6 +1606,11 @@ RETAIL_COD_EMPLOYEES = [
 
 
 class RetailCodTemplateIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     name: str | None = Field(default=None, max_length=255)
 
     @field_validator("name")
@@ -1574,6 +1698,11 @@ async def create_retail_cod_company(
 
 
 class SubscribeIn(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     endpoint: str = Field(min_length=1, max_length=4000)
     keys: dict = Field(default_factory=dict)
 
@@ -1587,6 +1716,14 @@ class SubscribeIn(BaseModel):
         # a 65-byte uncompressed P-256 point, auth a 16-byte secret.
         # Storing garbage ("!!!", "") only fails later, silently.
         # An empty dict stays allowed (keys are optional in the API).
+        # Unknown keys (a "p256d" typo) were stored and ignored the
+        # same silent way (cycle hunt 2026-12-30 23:54).
+        unknown = sorted(set(v) - {"p256dh", "auth"})
+        if unknown:
+            raise ValueError(
+                f"unknown push key field(s): {', '.join(unknown)}; "
+                "allowed: auth, p256dh"
+            )
         import base64
 
         for name, size in (("p256dh", 65), ("auth", 16)):
@@ -1766,14 +1903,14 @@ async def subscribe_push(company_id: str, body: SubscribeIn, user: User = Depend
     if _port is not None and not 1 <= _port <= 65535:
         raise ValidationError("Push endpoint port must be between 1 and 65535")
     _host = (_parsed.hostname or "").lower()
-    if _host in ("localhost",) or _host.endswith((".local", ".internal")):
-        raise ValidationError("Push endpoint host not allowed")
-    # literal_ip also catches inet_aton forms (2130706433, 0x7f000001,
-    # 0177.0.0.1) that ipaddress rejects but resolvers accept.
-    from app.netenv import literal_ip as _literal_ip
+    # is_local_host covers localhost/*.localhost/*.local/*.internal,
+    # literal IPs in inet_aton forms (2130706433, 0x7f000001,
+    # 0177.0.0.1) and a missing host (https:///path was stored);
+    # sub.localhost slipped through the hand-rolled copy here
+    # (cycle hunt 2026-12-30 23:54).
+    from app.netenv import is_local_host as _is_local_host
 
-    _ip = _literal_ip(_host)
-    if _ip is not None and not _ip.is_global:
+    if _is_local_host(_host):
         raise ValidationError("Push endpoint host not allowed")
     endpoint_hash = hashlib.sha256(endpoint.encode()).hexdigest()
     async with db.async_session_factory() as session:
@@ -1831,7 +1968,10 @@ _SAFE_WORDS = ("free", "مجاني", "organic", "عضوي", "test", "تجربة"
 
 
 class SimulationCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
     title: str = Field(min_length=1, max_length=255)
     scenario: str = Field(default="", max_length=10000)
 
@@ -1839,13 +1979,62 @@ class SimulationCreate(BaseModel):
     @classmethod
     def _title_not_blank(cls, v: str) -> str:
         return clean_display_name(v, "Title")
-    options: list[Any] = Field(min_length=1, max_length=20)
+    # A decision simulation needs at least two options to compare;
+    # a single option "won" by default (mega sweep 2026-12-31,
+    # cycle E).
+    options: list[Any] = Field(min_length=2, max_length=20)
 
     @field_validator("options")
     @classmethod
     def _options_size(cls, v):
         if len(json.dumps(v, ensure_ascii=False, default=str)) > 50_000:
             raise ValueError("options are too large (max 50000 characters total)")
+        # Unknown keys inside an option dict were silently ignored
+        # while scoring fell back to defaults: {"name": "opt1",
+        # "cost_usdd": 5} created a simulation whose estimated cost
+        # was null (cycle hunt 2026-12-30 23:54). Only the keys the
+        # scorer actually reads are allowed, with sane types.
+        allowed = {"name", "title", "description", "estimated_cost_usd"}
+        for option in v:
+            if isinstance(option, str):
+                continue
+            if not isinstance(option, dict):
+                raise ValueError("each simulation option must be a string or an object")
+            unknown = sorted(set(option) - allowed)
+            if unknown:
+                raise ValueError(
+                    f"unknown simulation option field(s): {', '.join(unknown)}; "
+                    f"allowed: {', '.join(sorted(allowed))}"
+                )
+            for field in ("name", "title", "description"):
+                if field in option and not isinstance(option[field], str):
+                    raise ValueError(f"simulation option {field} must be a string")
+            cost = option.get("estimated_cost_usd")
+            if cost is not None and (
+                isinstance(cost, bool)
+                or not isinstance(cost, int | float)
+                or not 0 <= cost <= 1_000_000_000
+            ):
+                raise ValueError(
+                    "simulation option estimated_cost_usd must be a number "
+                    "between 0 and 1000000000"
+                )
+        # Duplicate option names make the ranked result ambiguous
+        # (two rows both called "a" with different scores/costs,
+        # mega sweep 2026-12-31, cycle C).
+        names = [
+            (o if isinstance(o, str) else str(o.get("name") or o.get("title") or ""))
+            .strip()
+            .casefold()
+            for o in v
+        ]
+        # Blank/whitespace option names ("", "   ", {"name": " "})
+        # produced unnamed ranked rows and a recommendation naming
+        # nobody (same cycle).
+        if any(not name for name in names):
+            raise ValueError("simulation options must have non-empty names")
+        if len(names) != len(set(names)):
+            raise ValueError("simulation options must have unique names")
         return v
 
 

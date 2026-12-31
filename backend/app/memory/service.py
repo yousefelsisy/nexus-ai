@@ -1,6 +1,7 @@
 """Memory Service: CRUD, access control, search, retention, and secret detection."""
 
 import re
+import unicodedata
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -19,15 +20,26 @@ logger = structlog.get_logger()
 
 # Secret patterns to reject on write
 _KEYWORD = (
-    r"(api[._-]?key|apikey|secret|pass\s*word|passwd|passphrase|pwd|token|"
+    r"(api[\s._-]?key|apikey|(?:secret|private|access)[\s_-]?key|secret|"
+    r"pass\s*word|passwd|passphrase|pwd|token|"
     r"auth[_-]?token|access[_-]?token|bearer|account[_-]?key|"
-    r"shared[_-]?access[_-]?key)"
+    r"shared[_-]?access[_-]?key|credentials?|login\s+(?:details?|info(?:rmation)?))"
 )
 SECRET_PATTERNS = [
     re.compile(_KEYWORD + r"[\s=:]+[\"']?[\w\-]{12,}", re.IGNORECASE),
     # "my password is <long value>" prose form (long value avoids
     # matching "password is required ..." documentation text)
-    re.compile(_KEYWORD + r"\s+is\s+[\"']?[\w\-]{12,}", re.IGNORECASE),
+    re.compile(_KEYWORD + r"\s+(?:is|are)\s+[\"']?[\w\-]{12,}", re.IGNORECASE),
+    # "credentials are admin / hunter2hunter2" / "login details:
+    # user@example.com / hunter2hunter2" — a user/password pair after
+    # a credentials label (cycle hunt 2026-12-30 23:33). Benign prose
+    # ("credentials are required ...", "login details are in the
+    # vault") has no slash pair and still passes.
+    re.compile(
+        r"(?:credentials?|login\s+(?:details?|info(?:rmation)?))"
+        r"\s*(?:is|are|:|=)\s*[\"']?[\w.@\-]{1,64}\s*/\s*[\"']?[\w\-]{6,}",
+        re.IGNORECASE,
+    ),
     # Any PEM private-key header: RSA/EC/DSA/OPENSSH/PGP/ENCRYPTED/...
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----", re.IGNORECASE),
     # OpenAI-style keys. 20+ (not 32+) after the prefix: shorter
@@ -100,9 +112,329 @@ SECRET_PATTERNS = [
         r"\s*[:=]\s*(?:[a-z]{3,8}\s+){7,}[a-z]{3,8}",
         re.IGNORECASE,
     ),
+    # Bare "pass: <value>" label (cycle hunt 2026-12-30 23:54). Only
+    # the colon/equals form: "pass" is a common verb, so the prose
+    # form ("the pass is valid ...") must keep passing.
+    re.compile(r"\bpass\s*[:=]\s*[\"']?[\w\-]{12,}", re.IGNORECASE),
+    # Arabic secret labels (cycle hunt 2026-12-30 23:54): the scan
+    # only knew English labels, so «كلمة السر هي …», «كلمة المرور: …»
+    # and «الباسورد …» were stored while the English forms were
+    # refused. The value must contain a digit or Latin letter, so
+    # benign Arabic prose («كلمة السر مطلوبة للدخول», «الباسورد عند
+    # المدير») still passes; a purely Arabic-word password after the
+    # label is the accepted trade-off.
+    re.compile(
+        r"(?:كلم[ةه]\s+(?:السر|المرور|الدخول)|الباسورد|باسورد)"
+        r"(?:\s+(?:هي|هو)\s+|\s*[:\uff1a=]\s*)"
+        r"[\"'«]?(?=[\w\-]*[0-9A-Za-z])[\w\-]{6,}"
+    ),
+    re.compile(
+        r"(?:كلم[ةه]\s+(?:السر|المرور|الدخول)|الباسورد|باسورد)"
+        r"\s+[\"'«]?(?=[\w\-]*[0-9A-Za-z])[\w\-]{8,}"
+    ),
+    # Symbol/dotted values after a label (cycle hunt 2026-12-31
+    # 00:21): "password: Abc!def#12345" and "api_key:
+    # abc.def.ghi.jkl" were stored because the value class was
+    # [\w-] only, so each symbol broke the run below 12. A value of
+    # 8+ non-space chars containing a digit or symbol after an
+    # explicit label assignment counts; plain prose words after the
+    # label ("password: required") still pass.
+    re.compile(
+        _KEYWORD
+        + r"(?:\s*[:=]\s*|\s+(?:is|are)\s+)[\"']?"
+        r"(?=[^\s\"']*[0-9!@#$%^&*._+\-/])[^\s\"']{8,}",
+        re.IGNORECASE,
+    ),
+    # PIN / OTP / verification & recovery codes (same cycle): the
+    # label plus a short digit/grouped code. Prose without a code
+    # ("the pin is required", «كود التحقق مطلوب») still passes.
+    re.compile(
+        r"\b(?:pin|otp|verification\s+code|recovery\s+codes?|backup\s+codes?"
+        r")\s*(?:[:=]|\s+(?:is|are)\s+)\s*[\"']?"
+        r"(?:\d{4,8}|[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){1,3})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bsecret\s+answer\s*(?:[:=]|\s+(?:is|are)\s+)\s*[\"']?"
+        r"(?:(?=[^\s\"']*[0-9])[^\s\"']{6,}|[\w\-]{12,})",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:كود\s+التحقق|الرمز\s+السري|رمز\s+التحقق)"
+        r"(?:\s+(?:هي|هو)\s+|\s*[:\uff1a=]\s*)[\"'«]?\d{4,8}\b"
+    ),
+    # «باسورد الحساب: …» — a qualifier word between the Arabic label
+    # and the colon slipped past the label patterns above.
+    re.compile(
+        r"(?:الباسورد|باسورد)(?:\s+\S+)?\s*[:\uff1a=]\s*"
+        r"[\"'«]?(?=[\w\-]*[0-9A-Za-z])[\w\-]{6,}"
+    ),
+    # Other-language / transliterated-Arabic password labels (same
+    # cycle): French, Spanish, German, and Franco-Arabic spellings
+    # were stored while the English/Arabic forms were refused.
+    # Benign prose ("mot de passe requis…") has no assignment/value
+    # shape and still passes.
+    re.compile(
+        r"(?:mot\s+de\s+passe|contrase(?:ñ|n)a|passwort"
+        r"|kalemat\s+(?:el|al)\s+(?:ser|sirr|moroor|murur)"
+        r"|el\s+password\s+beta3(?:\s+\S+){0,3}?)"
+        r"(?:\s*[:=]\s*|\s+(?:is|are|hiya|huwa)\s+|\s+)"
+        r"[\"']?(?=[\w\-]*[0-9A-Za-z])[\w\-]{8,}",
+        re.IGNORECASE,
+    ),
+    # Short labeled values + more languages + code/session/wifi
+    # labels (mega sweep 2026-12-31, cycle A): "password: Hunter2",
+    # "passwd=abc123", "senha: ...", "пароль: ...", "totp: 123456",
+    # "cvv: 123", "session_id=...", "wifi key: ..." were stored
+    # because values under 8-12 chars (or unknown labels) slipped
+    # every rule. An explicit assignment after a strong label is a
+    # secret even when short; prose values ("password: required",
+    # "password is in the vault") are stopworded/short and pass.
+    re.compile(
+        r"(?:pass\s*word|passwd|passphrase|pwd|api[\s._-]?key|apikey"
+        r"|(?:secret|private|access)[\s_-]?key|auth[_-]?token"
+        r"|access[_-]?token|account[_-]?key|shared[_-]?access[_-]?key"
+        r"|senha|wachtwoord|kennwort|passwort|contrase(?:ñ|n)a|clave"
+        r"|mot\s*de\s*passe|parola(?:\s+d'ordine)?|şifre|sifre"
+        r"|пароль|парола|лозинка|hasło|haslo|heslo|lozinka|geslo"
+        r"|jelszó|salasana|adgangskode|lösenord|passord|parolă|parola"
+        r"|slaptažodis|parole|parool|contrasenya|pasahitza"
+        r"|κωδικός|κωδικος|סיסמה|رمز\s+عبور|گذرواژه|पासवर्ड"
+        r"|รหัสผ่าน|密码|密碼|パスワード|비밀번호|암호"
+        r"|kata\s+sandi|mật\s+khẩu|mat\s+khau|পাসওয়ার্ড|پاس\s*ورڈ)"
+        r"\s*(?:[:=]|->|=>|→|\s+(?:is|are|hiya|huwa|é|es|ist|est)\s+)\s*"
+        r"[\"'«]?(?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|correct|incorrect|forgotten|unknown|empty"
+        r"|none|null|enabled|disabled|policy|manager|vault|stored"
+        r"|hidden|redacted|placeholder|example|field|prompt|hint"
+        r"|recovery|strength|length|format|rules?|check|validation"
+        r"|entry|login|screen|page|form|input|box|label|text)\b)"
+        r"[^\s\"'«»]{4,}",
+        re.IGNORECASE,
+    ),
+    # Spaced-out label letters: "p a s s w o r d: Hunter2".
+    re.compile(
+        r"\bp\s+a\s+s\s+s\s*w\s*o\s*r\s*d\s*(?:[:=]|->|=>|→)\s*"
+        r"[\"']?[^\s\"']{4,}",
+        re.IGNORECASE,
+    ),
+    # One-time / authenticator / card codes.
+    re.compile(
+        r"\b(?:totp|authenticator(?:\s+code)?|2fa(?:\s+code)?"
+        r"|mfa(?:\s+code)?|one[\s-]?time(?:\s+(?:code|password|pin))?"
+        r"|security\s+code|cvv2?|cvc|card\s+pin|atm\s+pin"
+        r"|access\s+code|login\s+code|confirmation\s+code|sms\s+code"
+        r"|رمز\s+الدخول|كود\s+الدخول)"
+        r"\s*(?:[:=]|->|=>|→|\s+(?:is|are)\s+)?\s*[\"']?"
+        r"(?:\d{3,8}|[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){1,3})\b",
+        re.IGNORECASE,
+    ),
+    # Session identifiers / cookies.
+    re.compile(
+        r"\b(?:session[_-]?id|sessionid|connect\.sid|phpsessid"
+        r"|jsessionid|auth[_-]?cookie|session[_-]?cookie"
+        r"|csrf[_-]?token|xsrf[_-]?token)"
+        r"\s*[:=]\s*[\"']?[^\s\"';,]{4,}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:cookie|session)\s*[:=]\s*[\"']?"
+        r"(?=[^\s\"';,]*\d)[^\s\"';,]{6,}",
+        re.IGNORECASE,
+    ),
+    # Wi-Fi / network keys ("wifi key: ...", "network key: ...",
+    # "wpa psk: ..."); a bare "network: office" still passes.
+    re.compile(
+        r"\b(?:wi-?fi|wlan|network|router|ssid|wpa2?|wpa3)"
+        r"(?:\s+(?:password|passphrase|key|psk))?"
+        r"\s*(?:[:=]|->|=>|→)\s*[\"']?"
+        r"(?=[^\s\"']*\d)[^\s\"']{4,}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:wi-?fi|wlan|network|router|wpa2?|wpa3)"
+        r"\s+(?:password|passphrase|key|psk)"
+        r"\s*(?:[:=]|->|=>|→|\s+(?:is|are)\s+)\s*[\"']?[^\s\"']{4,}",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bpsk\s*[:=]\s*[\"']?[^\s\"']{4,}", re.IGNORECASE),
+    # Quoted / JSON-style labels (mega sweep 2026-12-31, cycle B):
+    # "'password': 'hunter2'" and '{"client_secret": "abc123"}'
+    # slipped every rule because the quote sat between label and
+    # colon. The quoted value is unambiguous, so even a short one
+    # counts; stopword values still pass.
+    re.compile(
+        r"[\"'](?:pass\s*word|passwd|passphrase|pwd|pass|secret|token"
+        r"|api[\s._-]?key|apikey|client[\s_-]?secret"
+        r"|consumer[\s_-]?secret|auth[_-]?token|access[_-]?token"
+        r"|refresh[_-]?token|private[\s_-]?key)[\"']\s*[:=]\s*"
+        r"[\"'](?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|unknown|empty|none|null|redacted"
+        r"|placeholder|example)[\"'])[^\"'\s]{4,}[\"']",
+        re.IGNORECASE,
+    ),
+    # Short values after ambiguous labels (same cycle): "pass:
+    # hunter2", "secret: hunter2", "token: hunter2" were stored
+    # (only 12+ char values counted). These labels have benign
+    # prose uses ("secret: recipe", "token: expired"), so a short
+    # value must carry a digit or symbol; client_secret and kin
+    # are unambiguous and any 4+ value counts.
+    re.compile(
+        r"\b(?:pass|secret|token)\s*(?:[:=]|->|=>|→)\s*[\"'«]?"
+        r"(?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|correct|incorrect|forgotten|unknown|empty"
+        r"|none|null|enabled|disabled|policy|manager|vault|stored"
+        r"|hidden|redacted|placeholder|example|field|prompt|hint"
+        r"|recovery|strength|length|format|rules?|check|validation"
+        r"|entry|login|screen|page|form|input|box|label|text)\b)"
+        r"(?=[^\s\"'«»]*[0-9!@#$%^&*._+\-/])[^\s\"'«»]{4,}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:client[\s_-]?secret|consumer[\s_-]?secret"
+        r"|app[\s_-]?secret|webhook[\s_-]?secret|signing[\s_-]?secret"
+        r"|encryption[\s_-]?key|master[\s_-]?key|seed[\s_-]?key)"
+        r"\s*(?:[:=]|->|=>|→|\s+(?:is|are)\s+)\s*[\"'«]?"
+        r"(?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|unknown|empty|none|null|redacted"
+        r"|placeholder|example)\b)[^\s\"'«»]{4,}",
+        re.IGNORECASE,
+    ),
+    # Arabic label with no separator at all (same cycle): the
+    # Arabic password label glued to a Latin value — the Latin/digit value
+    # glued straight onto the label. Benign Arabic prose always
+    # has a space or an Arabic word after the label, so this
+    # cannot false-positive on it.
+    re.compile(
+        r"(?:كلم[ةه]\s+(?:السر|المرور|الدخول)|الباسورد|باسورد)"
+        r"(?:\s+(?:هي|هو))?(?=[A-Za-z0-9])"
+        r"(?=[\w\-]*[0-9A-Za-z])[\w\-]{6,}"
+    ),
+    # Entry/access codes (mega sweep 2026-12-31, cycle C):
+    # "passcode: 1234", "door code: 1234", «الرقم السري: 1234»
+    # were stored. A code label plus a digit/grouped value is a
+    # credential; prose without a value still passes.
+    re.compile(
+        r"\b(?:passcode|pass\s+code|door\s+code|alarm\s+code|gate\s+code"
+        r"|entry\s+code|unlock\s+code|key\s+code|access\s+code"
+        r"|safe\s+combination|combination)"
+        r"\s*(?:[:=]|->|=>|→|\s+(?:is|are)\s+)\s*[\"'«]?"
+        r"(?:\d{3,8}|\d{2,4}(?:-\d{2,4}){1,3}"
+        r"|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,})"
+        r"(?=[\s\"'«».,;]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:الرقم\s+السري|رمز\s+الدخول|كود\s+الدخول|رمز\s+الباب)"
+        r"(?:\s+(?:هي|هو)\s+|\s*[:\uff1a=]\s*)[\"'«]?\d{3,8}\b"
+    ),
+    # Bank identifiers with their labels (same cycle): account /
+    # routing / sort-code numbers. Prose ("account number is
+    # required") has no digit run and passes.
+    re.compile(
+        r"\b(?:account\s+(?:number|no\.?|#)|routing\s+(?:number|no\.?)"
+        r"|sort\s+code|iban)\s*(?:[:=]|->|=>|→|\s+(?:is|are)\s+)\s*"
+        r"[\"'«]?(?:\d[\d\s\-]{5,}\d|[A-Za-z]{2}\d{2}[\w\s\-]{8,})",
+        re.IGNORECASE,
+    ),
+    # Short bearer tokens (same cycle): "Authorization: Bearer
+    # abc123xyz" slipped because only Basic auth and 12+ char
+    # keyword values counted.
+    re.compile(
+        r"\bauthorization\s*:\s*bearer\s+[A-Za-z0-9._\-]{6,}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bbearer\s+(?=[A-Za-z0-9._\-]*\d)[A-Za-z0-9._\-]{8,}",
+        re.IGNORECASE,
+    ),
+    # License / activation / recovery / product / serial /
+    # redemption / gift-card keys (mega sweep 2026-12-31, cycle D):
+    # short labeled keys ("license key: AB12-CD34", "recovery key:
+    # ABCD-1234", «مفتاح الترخيص: …») were stored. The value must
+    # carry a digit or a grouped shape, so prose ("license key is
+    # required", "recovery key is in the vault") still passes.
+    # Coupon/promo codes are deliberately not blocked: they are
+    # meant to be shared.
+    re.compile(
+        r"\b(?:license|licence|activation|recovery|product|serial"
+        r"|redemption|gift[\s-]?card|registration)"
+        r"(?:\s+(?:key|code|number|no\.?))?\s*(?:[:=]|->|=>|\u2192|\s+(?:is|are)\s+)\s*"
+        r"[\"'\u00ab]?(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9]{3,}"
+        r"(?:-[A-Za-z0-9]{3,})*\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\u0645\u0641\u062a\u0627\u062d\s+(?:\u0627\u0644\u062a\u0631\u062e\u064a\u0635|\u0627\u0644\u0627\u0633\u062a\u0631\u062f\u0627\u062f|\u0627\u0644\u062a\u0641\u0639\u064a\u0644)"
+        r"|\u0643\u0648\u062f\s+(?:\u0627\u0644\u0627\u0633\u062a\u0631\u062f\u0627\u062f|\u0627\u0644\u062a\u0641\u0639\u064a\u0644|\u0627\u0644\u062a\u0631\u062e\u064a\u0635))"
+        r"(?:\s+(?:\u0647\u064a|\u0647\u0648)\s+|\s*[:\uff1a=]\s*)"
+        r"[\"'\u00ab]?(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9]{3,}"
+        r"(?:-[A-Za-z0-9]{3,})*\b"
+    ),
+    # Identity documents, bank account, signing key, Docker PAT
+    # and leetspeak password labels (mega sweep 2026-12-31,
+    # cycle E): "ssn: 123-45-6789", "passport: A1234567",
+    # the Arabic national-id label, "tax id: ...",
+    # "bank account: 123456789", "signing key: ...",
+    # "dckr_pat_..." and "p@ssw0rd: ..." were all stored. The
+    # identity/bank values must carry a digit, so prose
+    # ("passport is required for travel", "bank account is
+    # required", "signing key is in the vault") still passes.
+    re.compile(
+        r"\b(?:ssn|social\s+security(?:\s+(?:number|no\.?))?"
+        r"|passport(?:\s+(?:number|no\.?|#))?"
+        r"|tax\s+(?:id|identification(?:\s+number)?)"
+        r"|national\s+(?:id|identification)(?:\s+(?:number|no\.?))?"
+        r"|driver'?s?\s+licen[cs]e(?:\s+(?:number|no\.?))?)"
+        r"\s*(?:[:=]|->|=>|\u2192|\s+(?:is|are)\s+)\s*[\"'\u00ab]?"
+        r"(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9][A-Za-z0-9\-]{4,}\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:\u0627\u0644\u0631\u0642\u0645\s+\u0627\u0644\u0642\u0648\u0645\u064a|\u0631\u0642\u0645\s+\u0642\u0648\u0645\u064a"
+        r"|\u0628\u0637\u0627\u0642\u0629\s+\u0627\u0644\u0631\u0642\u0645\u064a?\s+\u0627\u0644\u0642\u0648\u0645\u064a"
+        r"|\u0631\u0642\u0645\s+\u062c\u0648\u0627\u0632\s+\u0627\u0644\u0633\u0641\u0631|\u062c\u0648\u0627\u0632\s+\u0627\u0644\u0633\u0641\u0631)"
+        r"(?:\s+(?:\u0647\u064a|\u0647\u0648)\s+|\s*[:\uff1a=]\s*)[\"'\u00ab]?"
+        r"(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9][A-Za-z0-9\-]{4,}\b"
+    ),
+    re.compile(
+        r"\bbank\s+account(?:\s+(?:number|no\.?|#))?"
+        r"\s*(?:[:=]|->|=>|\u2192|\s+(?:is|are)\s+)\s*"
+        r"[\"'\u00ab]?(?:\d[\d\s\-]{5,}\d|[A-Za-z]{2}\d{2}[\w\s\-]{8,})",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bsigning[\s_-]?key\s*(?:[:=]|->|=>|\u2192|\s+(?:is|are)\s+)\s*"
+        r"[\"'\u00ab]?(?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|unknown|empty|none|null|redacted"
+        r"|placeholder|example|vault|stored|hidden)\b)[^\s\"'\u00ab\u00bb]{4,}",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bdckr_pat_[A-Za-z0-9_\-]{8,}"),  # Docker Hub PAT
+    # Leetspeak password label: p@ssw0rd / p455w0rd / passw0rd /
+    # pa55word with an assignment or "is".
+    re.compile(
+        r"\bp(?:@|4|a)(?:s|5|\$){2}w(?:o|0)rd"
+        r"\s*(?:[:=]|->|=>|\u2192|\s+(?:is|are)\s+)\s*"
+        r"[\"'\u00ab]?(?!(?:required|mandatory|needed|missing|changed|reset"
+        r"|expired|invalid|correct|incorrect|forgotten|unknown|empty"
+        r"|none|null|enabled|disabled|policy|manager|vault|stored"
+        r"|hidden|redacted|placeholder|example|field|prompt|hint"
+        r"|recovery|strength|length|format|rules?|check|validation"
+        r"|entry|login|screen|page|form|input|box|label|text)\b)"
+        r"[^\s\"'\u00ab\u00bb]{4,}",
+        re.IGNORECASE,
+    ),
 ]
 
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
+# Arabic diacritics (tashkeel) and tatweel: «كلمة السرّ» / «كلمةـ
+# السر» must scan like the plain spelling, so they are stripped
+# before matching (cycle hunt 2026-12-31 00:21).
+_ARABIC_MARKS = re.compile(r"[ً-ٰٟـ]")
+
+_IBAN = re.compile(
+    r"\b[A-Za-z]{2}\d{2}(?:[ ]?[A-Za-z0-9]{4}){2,7}(?:[ ]?[A-Za-z0-9]{1,3})?\b"
+)
 # AWS secret access key shape: exactly 40 base64-ish chars including a
 # "/" or "+", mixed case. The lookarounds keep it from
 # matching a slice of a longer token or a URL path segment.
@@ -110,7 +442,7 @@ _AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=
 
 
 def _iban_ok(candidate: str) -> bool:
-    compact = candidate.replace(" ", "")
+    compact = candidate.replace(" ", "").upper()
     if not (15 <= len(compact) <= 34):
         return False
     rearranged = compact[4:] + compact[:4]
@@ -139,8 +471,31 @@ def _luhn_ok(digits: str) -> bool:
     return total % 10 == 0
 
 
+_ZERO_WIDTH = re.compile(
+    "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]"
+)
+_ARABIC_INDIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"
+)
+
+
+def _normalize_for_scan(text: str) -> str:
+    """Fold lookalike spellings so labels cannot hide behind them:
+    fullwidth letters/colons (NFKC), zero-width/bidi characters
+    inside a label, Arabic-Indic digits in a code, and Arabic
+    diacritics/tatweel (mega sweep 2026-12-31, cycle A)."""
+    text = unicodedata.normalize("NFKC", text)
+    # Markdown emphasis around a label ("**password:** hunter2")
+    # must scan like the plain label (cycle C).
+    text = text.replace("**", "").replace("__", "")
+    text = _ZERO_WIDTH.sub("", text)
+    text = text.translate(_ARABIC_INDIC_DIGITS)
+    return _ARABIC_MARKS.sub("", text)
+
+
 def contains_secret(text: str) -> bool:
     """Check if text contains potential secrets."""
+    text = _normalize_for_scan(text)
     if any(pattern.search(text) for pattern in SECRET_PATTERNS):
         return True
     # Payment-card numbers (Luhn-valid, so order/phone numbers pass).
@@ -651,6 +1006,36 @@ class MemoryService:
             stmt = stmt.where(Memory.company_id == company_id)
         else:
             stmt = stmt.where(Memory.owner_user_id == user_id)
+
+        # Archived-company freeze: retention without company_id
+        # filters by owner only, so it deleted/archived expired
+        # memories inside a frozen company (mega sweep 2026-12-31,
+        # cycle A). Exclude anything belonging to an archived
+        # company, directly or via its employee/task.
+        from sqlalchemy import not_ as _not
+
+        from app.models.company import Company as _Company
+
+        _archived_ids = select(_Company.id).where(
+            _Company.status == "archived"
+        )
+        stmt = stmt.where(
+            _not(Memory.company_id.in_(_archived_ids)),
+            _not(
+                Memory.employee_id.in_(
+                    select(Employee.id).where(
+                        Employee.company_id.in_(_archived_ids)
+                    )
+                )
+            ),
+            _not(
+                Memory.task_id.in_(
+                    select(Task.id).where(
+                        Task.company_id.in_(_archived_ids)
+                    )
+                )
+            ),
+        )
 
         result = await session.execute(stmt)
         expired_memories = result.scalars().all()

@@ -90,3 +90,60 @@ describe('ChatSection empty state (sweep 2026-12-29 17:54)', () => {
     expect(screen.queryByText(/من الشريط الجانبي، اختر موظفًا|From the sidebar, select an employee/)).not.toBeInTheDocument()
   })
 })
+
+describe('ChatSection IME composition (cycle hunt 2026-12-30 22:56)', () => {
+  it('Enter confirming an IME composition does not send', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    vi.mocked(employeesApi.listEmployees).mockResolvedValue([
+      { id: 'e1', name: 'Worker One', rank: 'member', status: 'active' },
+    ] as never)
+    vi.mocked(chatApi.listChatThreads).mockResolvedValue([
+      {
+        id: 't1', company_id: 'c1', employee_id: 'e1', user_id: 'u1', title: null,
+        is_active: true, last_message_at: '2026-12-30T00:00:00Z', messages: [],
+        created_at: '2026-12-30T00:00:00Z', updated_at: '2026-12-30T00:00:00Z',
+      },
+    ] as never)
+    vi.mocked(chatApi.getThreadMessages).mockResolvedValue([] as never)
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    render(<ChatSection companyId="c1" myRole="owner" userId="u1" />)
+    const threads = await screen.findAllByText('Worker One')
+    fireEvent.click(threads[0])
+    const box = await screen.findByPlaceholderText(/Enter/)
+    fireEvent.change(box, { target: { value: 'composing' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(chatApi.postMessage).not.toHaveBeenCalled()
+    expect((box as HTMLTextAreaElement).value).toBe('composing')
+  })
+})
+
+describe('ChatSection send focus (mega hunt cycle 8)', () => {
+  it('returns focus to the composer after sending', async () => {
+    const { fireEvent, waitFor } = await import('@testing-library/react')
+    vi.mocked(employeesApi.listEmployees).mockResolvedValue([
+      { id: 'e1', name: 'Worker One', rank: 'member', status: 'active' },
+    ] as never)
+    const thread = {
+      id: 't1', company_id: 'c1', employee_id: 'e1', user_id: 'u1', title: null,
+      is_active: true, last_message_at: '2026-12-31T00:00:00Z', messages: [],
+      created_at: '2026-12-31T00:00:00Z', updated_at: '2026-12-31T00:00:00Z',
+    }
+    vi.mocked(chatApi.listChatThreads).mockResolvedValue([thread] as never)
+    vi.mocked(chatApi.getThreadMessages).mockResolvedValue([] as never)
+    vi.mocked(chatApi.postMessage).mockResolvedValue({
+      id: 'm2', thread_id: 't1', role: 'employee', content: 'ok',
+      is_visible: true, created_at: '2026-12-31T00:00:01Z',
+    } as never)
+    vi.mocked(chatApi.getChatThread).mockResolvedValue(thread as never)
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    render(<ChatSection companyId="c1" myRole="owner" userId="u1" />)
+    const threads = await screen.findAllByText('Worker One')
+    fireEvent.click(threads[0])
+    const box = await screen.findByPlaceholderText(/Enter/)
+    fireEvent.change(box, { target: { value: 'hello' } })
+    ;(box as HTMLElement).focus()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(chatApi.postMessage).toHaveBeenCalled())
+    await waitFor(() => expect(document.activeElement).toBe(box))
+  })
+})

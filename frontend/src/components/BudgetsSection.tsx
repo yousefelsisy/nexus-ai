@@ -5,6 +5,8 @@ import { getCompanyBudget, updateCompanyBudget, BudgetInfo } from '../api/budget
 import { listTasks } from '../api/tasks'
 import { t } from '../i18n'
 
+const money = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
 export function BudgetsSection({ companyId }: { companyId: string }) {
   const [budget, setBudget] = useState<BudgetInfo | null>(null)
   const [value, setValue] = useState('')
@@ -42,7 +44,15 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
 
   const save = async () => {
     const v = parseFloat(value)
-    if (isNaN(v) || v < 0) { setError({ msg: t("أدخل ميزانية صفرًا أو أكثر"), retry: false }); return }
+    if (isNaN(v) || v < 0) {
+      setError({ msg: t("أدخل ميزانية صفرًا أو أكثر"), retry: false })
+      // Mega hunt cycle 7: banner is at the section top, off-screen
+      // from the Save card on phones; focus the field instead.
+      const field = document.getElementById('budget-monthly')
+      try { field?.scrollIntoView({ block: 'center' }) } catch { /* jsdom */ }
+      field?.focus()
+      return
+    }
     const previous = budget?.monthly_budget_usd
     const savedCompanyId = companyId
     try {
@@ -84,9 +94,9 @@ export function BudgetsSection({ companyId }: { companyId: string }) {
       {budget && (
         <div className="budgets-grid">
           <div className="card" style={{ padding: 16 }}>
-            <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${budget.monthly_budget_usd}</bdi> : <span>{t("غير محددة")}</span>}</div>
-            <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${budget.current_month_costs_usd.toFixed(2)}</bdi></div>
-            <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${budget.total_costs_usd.toFixed(2)}</bdi></div>
+            <div className="budget-row"><span>{t("الميزانية الشهرية:")}</span>{budget.monthly_budget_usd != null ? <bdi dir="ltr" className="money">${money(budget.monthly_budget_usd)}</bdi> : <span>{t("غير محددة")}</span>}</div>
+            <div className="budget-row"><span>{t("المصروف هذا الشهر:")}</span><bdi dir="ltr" className="money">${money(budget.current_month_costs_usd)}</bdi></div>
+            <div className="budget-row"><span>{t("إجمالي المصروف:")}</span><bdi dir="ltr" className="money">${money(budget.total_costs_usd)}</bdi></div>
             {budget.monthly_budget_usd != null && <>
             <div style={{ height: 14, background: '#e5e7eb', borderRadius: 7, overflow: 'hidden', marginTop: 12 }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#dc2626' : '#2563eb' }} />

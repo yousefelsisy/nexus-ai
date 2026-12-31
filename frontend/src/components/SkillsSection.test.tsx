@@ -9,6 +9,7 @@ vi.mock('../api/skills', () => ({
   listMcp: vi.fn(async () => []),
   deleteSkill: vi.fn(async () => ({})),
   deleteMcp: vi.fn(async () => ({})),
+  importSkillZip: vi.fn(async () => ({})),
 }))
 vi.mock('../api/employees', () => ({
   listEmployees: vi.fn(async () => [{ id: 'emp-1', name: 'Worker', role: 'Writer' }]),
@@ -65,5 +66,52 @@ describe('SkillsSection destructive confirmations (sweep 2026-12-29 17:54)', () 
     } finally {
       confirmSpy.mockRestore()
     }
+  })
+})
+
+describe('SkillsSection ZIP re-select (cycle 2026-12-30 23:33)', () => {
+  afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+  // The file input kept its value after import, so choosing the
+  // same ZIP a second time fired no change event and silently did
+  // nothing. The handler must reset the input value.
+  it('resets the file input so the same ZIP can be chosen again', async () => {
+    const { container } = render(<SkillsSection companyId="company-1" />)
+    await screen.findByLabelText((_c, el) => el?.id === 'skill-import')
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    expect(input).toBeTruthy()
+    const file = new File(['zip-bytes'], 'skill.zip', { type: 'application/zip' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    fireEvent.change(input)
+    await waitFor(() => expect(skillsApi.importSkillZip).toHaveBeenCalledTimes(1))
+    expect(input.value).toBe('')
+  })
+})
+
+describe('SkillsSection delete focus + long names (cycle hunt 2026-12-31 00:21)', () => {
+  afterEach(() => { cleanup(); vi.clearAllMocks() })
+  it('wraps long unbroken skill text and focus lands on next delete', async () => {
+    const long = 'Y'.repeat(140)
+    vi.mocked(skillsApi.listSkills)
+      .mockResolvedValueOnce([
+        { id: 'sk1', name: 'a' + long, display_name: 'A' + long, description: 'D' + long, source: 'manual', vetting_status: 'ok', version: '1', is_builtin: false },
+        { id: 'sk2', name: 'b', display_name: 'Bee', description: 'd', source: 'manual', vetting_status: 'ok', version: '1', is_builtin: false },
+      ] as never)
+      .mockResolvedValue([
+        { id: 'sk2', name: 'b', display_name: 'Bee', description: 'd', source: 'manual', vetting_status: 'ok', version: '1', is_builtin: false },
+      ] as never)
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      const { container } = render(<SkillsSection companyId="company-1" />)
+      const card = (await screen.findByText('A' + long)).closest('.card') as HTMLElement
+      expect(card.style.overflowWrap).toBe('anywhere')
+      const deletes = container.querySelectorAll('[data-skill-delete]')
+      expect(deletes.length).toBe(2)
+      ;(deletes[0] as HTMLElement).focus()
+      fireEvent.click(deletes[0])
+      await waitFor(() => expect(skillsApi.deleteSkill).toHaveBeenCalledWith('company-1', 'sk1'))
+      await waitFor(() => expect(document.activeElement).toBe(container.querySelector('[data-skill-delete]')))
+      expect(document.activeElement).not.toBe(document.body)
+    } finally { confirmSpy.mockRestore() }
   })
 })

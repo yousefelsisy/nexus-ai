@@ -158,7 +158,8 @@ async def _archived_company_ids(found: dict[str, set[str]]) -> set[str]:
         return set(rows)
 
 
-async def _any_archived_company() -> bool:
+async def any_archived_company() -> bool:
+    """True when any company is archived (whole-instance freeze)."""
     async with db.async_session_factory() as session:
         row = (
             await session.execute(
@@ -283,14 +284,13 @@ async def archived_company_guard(request: Request, call_next):
         return await call_next(request)
 
     # Whole-instance restore/import would rewrite a frozen company
-    # along with everything else; require unarchive/delete first.
-    # Backup creation (export) is a read and stays allowed.
+    # along with everything else, so a VALID backup is refused while
+    # any company is archived (unarchive/delete first). That check
+    # lives in the updates router, after backup validation: checking
+    # here first told admins a corrupt upload was an archive problem.
+    # The router is admin-only, so non-admins still get 401/403 with
+    # no freeze hint. Backup creation (export) is a read, allowed.
     if path in ("/updates/import", "/updates/restore-local"):
-        # Only instance admins may import/restore at all; everyone
-        # else gets the router's 401/403, not a freeze hint.
-        caller = await _caller(request)
-        if caller is not None and caller[1] and await _any_archived_company():
-            return _frozen_response()
         return await call_next(request)
 
     found: dict[str, set[str]] = {}

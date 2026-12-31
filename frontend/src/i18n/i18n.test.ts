@@ -43,6 +43,38 @@ describe('locale parity', () => {
       }
     }
   })
+
+  // Regression (mega hunt 2026-12-31, cycle 6): memory Pin/Unpin was
+  // translated as Install/Uninstall in most locales (Arabic تثبيت is
+  // ambiguous), so unpinning a memory looked like uninstalling software.
+  it('pin/unpin are not install/uninstall in any locale', () => {
+    for (const lang of LANGUAGES) {
+      const dict = localeFiles[`./locales/${lang.code}.json`]
+      expect(dict['تثبيت'], `${lang.code} pin`).not.toBe(dict['إلغاء التثبيت'])
+      expect(dict['تثبيت'], `${lang.code} pin vs install`).not.toBe(dict['تثبيت المهارة'])
+    }
+    const de = localeFiles['./locales/de.json']
+    expect(de['تثبيت']).toBe('Anheften')
+    expect(de['إلغاء التثبيت']).toBe('Anheftung lösen')
+    const fr = localeFiles['./locales/fr.json']
+    expect(fr['إلغاء التثبيت']).toBe('Désépingler')
+    const zh = localeFiles['./locales/zh-CN.json']
+    expect(zh['إلغاء التثبيت']).toBe('取消置顶')
+  })
+
+  // Regression (mega hunt cycle 7): office zoom-out read "Minimize"
+  // and the invite-code placeholder "Enter call code" in English
+  // (and minimize/maximize/call variants in a dozen locales).
+  it('zoom and invite-code labels are not minimize/call', () => {
+    const en = localeFiles['./locales/en.json']
+    expect(en['تصغير']).toBe('Zoom out')
+    expect(en['تكبير']).toBe('Zoom in')
+    expect(en['أدخل كود الدعوة']).toBe('Enter invite code')
+    const ru = localeFiles['./locales/ru.json']
+    expect(ru['تصغير']).toBe('Уменьшить')
+    const pt = localeFiles['./locales/pt.json']
+    expect(pt['أدخل كود الدعوة']).toBe('Insira o código de convite')
+  })
 })
 
 describe('English-first default', () => {

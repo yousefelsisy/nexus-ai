@@ -140,6 +140,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
         setOrgChart({ ...orgChart, departments: [dept, ...orgChart.departments] })
       }
       setShowCreateForm(false)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-dept-create]')?.focus())
       setCreateName('')
       setCreateDescription('')
       setCreateColor('#22d3ee')
@@ -173,6 +174,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
         })
       }
       setEditingDept(null)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-dept-create]')?.focus())
     } catch (err) {
       setEditError(friendlyError(err, t("فشل تحديث القسم")))
     }
@@ -191,6 +193,11 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
         })
       }
       setDeleteConfirm(null)
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>('[data-dept-delete]')
+          || document.querySelector<HTMLElement>('[data-dept-create]')
+        next?.focus()
+      })
     } catch (err) {
       setError(friendlyError(err, t("فشل حذف القسم")))
     }
@@ -304,7 +311,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
       <div className="section-header">
         <h2>{t("الأقسام")}</h2>
         {canManage(myRole) && (
-          <button className="btn btn-primary" onClick={() => setShowCreateForm(true)}>
+          <button className="btn btn-primary" data-dept-create onClick={() => setShowCreateForm(true)}>
             {t("إضافة قسم")}
           </button>
         )}
@@ -439,6 +446,7 @@ export function DepartmentsSection({ companyId, myRole }: DepartmentsSectionProp
                       </button>
                       <button
                         className="btn btn-danger"
+                        data-dept-delete
                         onClick={() => setDeleteConfirm({ id: dept.id, name: dept.name })}
                         style={{ padding: 'var(--spacing-xs) var(--spacing-sm)', fontSize: '0.82rem' }}
                       >

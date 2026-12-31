@@ -87,6 +87,18 @@ describe('actionable notifications (3)', () => {
     expect(container.querySelector('.notif-panel')?.className).toContain('is-closing')
   })
 
+  // Mega hunt cycle 8: Escape from inside the panel dropped focus to BODY.
+  it('Escape returns focus to the bell', async () => {
+    mockNotifs.mockResolvedValue({ notifications: [approvalNotif], unread_count: 1 })
+    render(<NotificationsCenter companyId="c1" onNavigate={vi.fn()} />)
+    const bell = screen.getByRole('button', { name: /الإشعارات/ })
+    fireEvent.click(bell)
+    const close = await screen.findByRole('button', { name: 'إغلاق' })
+    close.focus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(bell))
+  })
+
   it('closes the panel when the app view changes (hash/shortcut navigation)', async () => {
     mockNotifs.mockResolvedValue({ notifications: [approvalNotif], unread_count: 1 })
     const { rerender } = render(
@@ -196,6 +208,10 @@ describe('ui prefs: simple/advanced + customization (9, 15)', () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ mode: 'simple' }))
     fireEvent.click(screen.getAllByRole('button', { name: /نقل لأسفل/ })[0])
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sidebarOrder: ['tasks', 'dashboard'] }))
+    // Mega hunt cycle 8: Hide/Show buttons were all named just
+    // "Hide" for screen readers; font slider read "1" not "100%".
+    expect(screen.getByRole('button', { name: /إخفاء: Tasks/ })).toBeTruthy()
+    expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toBe('100%')
   })
 })
 
@@ -444,7 +460,7 @@ describe('audit fixes: customization', () => {
         onClose={() => {}}
       />,
     )
-    const hideButtons = screen.getAllByRole('button', { name: 'إخفاء' })
+    const hideButtons = screen.getAllByRole('button', { name: /^إخفاء: / })
     expect((hideButtons[0] as HTMLButtonElement).disabled).toBe(true)
     expect((hideButtons[1] as HTMLButtonElement).disabled).toBe(false)
   })
@@ -512,5 +528,22 @@ describe('audit fixes: device sync', () => {
     expect(onPage).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+})
+
+describe('tour focus restore (mega 2026-12-31)', () => {
+  it('Escape returns focus to the opener instead of body', async () => {
+    const opener = document.createElement('button')
+    opener.textContent = 'Guided tour'
+    document.body.appendChild(opener)
+    opener.focus()
+    const onClose = vi.fn()
+    const view = render(<InteractiveTour onNavigate={() => {}} onClose={onClose} userId="u1" />)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalled()
+    view.unmount()
+    await act(async () => { await new Promise(r => requestAnimationFrame(r)) })
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
   })
 })

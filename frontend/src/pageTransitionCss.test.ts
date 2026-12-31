@@ -192,3 +192,58 @@ describe('.board-card footer CSS', () => {
     expect(block).toMatch(/max-width:\s*100%/)
   })
 })
+
+// Regression (cycle hunt 2026-12-30 23:33): the toast stack sat at
+// z-index 300, under create/edit modals (400) and the wizard (1200),
+// so an Undo toast was dimmed and unclickable if a modal opened
+// during its window. A long unbroken company name also stretched
+// its grid track past every small viewport (761px at 390px wide).
+describe('toast + card-grid CSS (cycle 2026-12-30 23:33)', () => {
+  it('keeps toasts above modals/wizard, below the palette', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const z = Number(css.match(/\.toast-stack\{[^}]*z-index:(\d+)/)?.[1] ?? 0)
+    expect(z).toBeGreaterThan(1200)
+    expect(z).toBeLessThan(1300)
+  })
+  it('wraps long unbroken card text instead of widening the grid', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/\.companies-list > \*[\s\S]*?min-width: 0/)
+    expect(css).toMatch(/\.company-info, \.company-desc[\s\S]*?overflow-wrap: anywhere/)
+  })
+})
+
+// Cycle hunt 2026-12-30 23:54: a long unbroken project name stretched
+// its card to 843px on a 390px phone; the grid track must shrink.
+describe('.project-grid CSS', () => {
+  it('lets project cards shrink and wrap long names', () => {
+    const css = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    expect(css).toMatch(/\.project-grid > \* \{ min-width: 0; \}/)
+    expect(css).toMatch(/\.project-card h3, \.project-card p \{ overflow-wrap: anywhere; \}/)
+  })
+  it('global shortcuts treat nx-modal overlays as overlays', () => {
+    const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8')
+    expect(app).toContain("'.modal-overlay, .nx-modal-overlay, .drawer-overlay, .language-dropdown:not(.is-closing), .notif-panel:not(.is-closing)'")
+  })
+})
+
+// Regression (mega hunt cycle 7): light --muted #7c7362 on --bg
+// #f7f4ee is 4.26:1, below WCAG AA 4.5:1 for the small text that
+// uses it everywhere (descriptions, badges, breadcrumbs).
+describe('--muted contrast', () => {
+  it('light muted text meets WCAG AA on the app background', () => {
+    const appCss = readFileSync(join(process.cwd(), 'src/App.css'), 'utf8')
+    const muted = appCss.match(/--muted:\s*(#[0-9a-f]{6})/i)?.[1] ?? ''
+    const bg = appCss.match(/--bg:\s*(#[0-9a-f]{6})/i)?.[1] ?? ''
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const ratio = (lum(bg) + 0.05) / (lum(muted) + 0.05)
+    expect(ratio).toBeGreaterThanOrEqual(4.5)
+  })
+})

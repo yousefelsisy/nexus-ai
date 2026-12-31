@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface CompanyPublic {
   id: string
   name: string
@@ -55,7 +55,7 @@ async function fail(response: Response, fallback: string): Promise<never> {
 }
 
 export async function listCompanies(): Promise<CompanyPublic[]> {
-  const response = await fetch(`${API_BASE}/companies`, {
+  const response = await authFetch(`${API_BASE}/companies`, {
     headers: getHeaders(),
   })
   if (!response.ok) return fail(response, 'Failed to list companies')
@@ -63,7 +63,7 @@ export async function listCompanies(): Promise<CompanyPublic[]> {
 }
 
 export async function createCompany(name: string, description: string): Promise<CompanyPublic> {
-  const response = await fetch(`${API_BASE}/companies`, {
+  const response = await authFetch(`${API_BASE}/companies`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify({ name, description: description || null }),
@@ -73,7 +73,7 @@ export async function createCompany(name: string, description: string): Promise<
 }
 
 export async function updateCompany(id: string, data: CompanyUpdate): Promise<CompanyPublic> {
-  const response = await fetch(`${API_BASE}/companies/${encodeURIComponent(id)}`, {
+  const response = await authFetch(`${API_BASE}/companies/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -90,7 +90,7 @@ export async function updateCompany(id: string, data: CompanyUpdate): Promise<Co
  * when can_delete_company / permissions allow.
  */
 export async function deleteCompany(id: string): Promise<CompanyPublic> {
-  const response = await fetch(`${API_BASE}/companies/${encodeURIComponent(id)}`, {
+  const response = await authFetch(`${API_BASE}/companies/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -103,7 +103,7 @@ export async function deleteCompany(id: string): Promise<CompanyPublic> {
  * admin+. Data is kept; restore via PATCH status="active".
  */
 export async function archiveCompany(id: string): Promise<CompanyPublic> {
-  const response = await fetch(`${API_BASE}/companies/${encodeURIComponent(id)}/archive`, {
+  const response = await authFetch(`${API_BASE}/companies/${encodeURIComponent(id)}/archive`, {
     method: 'POST',
     headers: getHeaders(),
   })

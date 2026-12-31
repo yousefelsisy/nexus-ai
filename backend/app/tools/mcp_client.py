@@ -200,6 +200,10 @@ class StdioMcpSession:
                 if "error" in response:
                     raise McpConnectionError(f"MCP initialize error: {response['error']}")
                 result = response.get("result", {})
+                if not isinstance(result, dict):
+                    raise McpConnectionError(
+                        "MCP initialize result was not an object"
+                    )
                 break
         # Spec: client confirms with notifications/initialized. Strict
         # servers (official SDKs) reject tools/list without it; the HTTP
@@ -272,16 +276,29 @@ class StdioMcpSession:
             raise McpConnectionError("Process terminated unexpectedly")
 
         try:
-            return json.loads(line.decode().strip())
-        except json.JSONDecodeError as e:
+            parsed = json.loads(line.decode().strip())
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             raise McpConnectionError(f"Invalid JSON response: {e}") from None
+        if not isinstance(parsed, dict):
+            # A bare list/string/number line crashed callers with
+            # AttributeError -> 500 (mega sweep 2026-12-31, cycle A).
+            raise McpConnectionError(
+                "MCP response was not a JSON-RPC object"
+            )
+        return parsed
 
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""
         response = await self._send_request("tools/list")
-        if "result" in response:
-            return response["result"].get("tools", [])
-        return []
+        if "error" in response:
+            raise McpConnectionError(f"MCP error: {response['error']}")
+        result = response.get("result", {})
+        if not isinstance(result, dict):
+            raise McpConnectionError("MCP tools/list result was not an object")
+        tools = result.get("tools", [])
+        if not isinstance(tools, list):
+            raise McpConnectionError("MCP tools/list tools was not a list")
+        return tools
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""
@@ -292,11 +309,12 @@ class StdioMcpSession:
                 "arguments": arguments,
             },
         )
-        if "result" in response:
-            return response["result"]
         if "error" in response:
             raise McpConnectionError(f"Tool call error: {response['error']}")
-        return {}
+        result = response.get("result", {})
+        if not isinstance(result, dict):
+            raise McpConnectionError("MCP tool result was not an object")
+        return result
 
     async def close(self) -> None:
         """Close the MCP session."""
@@ -340,18 +358,43 @@ class HttpMcpSession:
         return headers
 
     @staticmethod
-    def _parse_body(text: str) -> dict:
-        """Parse a JSON or SSE (text/event-stream) JSON-RPC reply."""
+    def _parse_body(text: str, expected_id=None) -> dict:
+        """Parse a JSON or SSE (text/event-stream) JSON-RPC reply.
+
+        The stdio transport only accepts the response carrying our
+        request id; HTTP accepted any id (a stale/other response was
+        treated as the answer) and a batch array reply silently
+        became "no tools" (cycle hunt 2026-12-31 00:21).
+        """
         text = text.strip()
         if not text:
             return {}
         try:
             data = json.loads(text)
-            return data if isinstance(data, dict) else {}
         except json.JSONDecodeError:
-            pass
-        # SSE: take the last data: line that parses and carries a result/id.
-        parsed: dict = {}
+            data = None
+        if isinstance(data, list):
+            # JSON-RPC batch: pick our response out of the array.
+            for item in data:
+                if isinstance(item, dict) and item.get("id") == expected_id:
+                    return item
+            raise McpConnectionError(
+                "No response with matching id from MCP server"
+            )
+        if isinstance(data, dict):
+            if (
+                expected_id is not None
+                and "id" in data
+                and data.get("id") != expected_id
+            ):
+                raise McpConnectionError(
+                    "No response with matching id from MCP server"
+                )
+            return data
+        # SSE: notifications may precede the response; take the
+        # data: line carrying our id (or the last one when the
+        # request was a notification with no id).
+        candidates: list[dict] = []
         for line in text.splitlines():
             line = line.strip()
             if line.startswith("data:"):
@@ -360,10 +403,18 @@ class HttpMcpSession:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(candidate, dict):
-                    parsed = candidate
-        if not parsed:
+                    candidates.append(candidate)
+        if not candidates:
             raise McpConnectionError("Invalid JSON/SSE response from MCP server")
-        return parsed
+        if expected_id is not None:
+            for candidate in candidates:
+                if candidate.get("id") == expected_id:
+                    return candidate
+            if any("id" in c for c in candidates):
+                raise McpConnectionError(
+                    "No response with matching id from MCP server"
+                )
+        return candidates[-1]
 
     async def _post(self, payload: dict) -> dict:
         if self._client is None:
@@ -390,7 +441,7 @@ class HttpMcpSession:
             raise McpConnectionError(f"HTTP error: {redact_secret(str(e), self.secret)}") from e
         if session_id:
             self._session_id = session_id
-        return self._parse_body(body)
+        return self._parse_body(body, expected_id=payload.get("id"))
 
     async def connect(self) -> dict:
         """Connect to MCP server and send initialize handshake."""
@@ -417,7 +468,12 @@ class HttpMcpSession:
             # fatal for servers that do not expect it.
             with contextlib.suppress(McpConnectionError):
                 await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            return data.get("result", {})
+            result = data.get("result", {})
+            if not isinstance(result, dict):
+                raise McpConnectionError(
+                    "MCP initialize result was not an object"
+                )
+            return result
         except Exception:
             await self.close()
             raise
@@ -436,13 +492,21 @@ class HttpMcpSession:
         if "error" in data:
             raise McpConnectionError(f"MCP error: {data['error']}")
         if "result" in data:
-            return data["result"]
+            result = data["result"]
+            if not isinstance(result, dict):
+                # result=[] crashed list_tools/call_tool with
+                # AttributeError -> 500 (mega sweep 2026-12-31).
+                raise McpConnectionError("MCP result was not an object")
+            return result
         return data
 
     async def list_tools(self) -> list[dict]:
         """Get list of tools from the MCP server."""
         result = await self._send_request("tools/list")
-        return result.get("tools", [])
+        tools = result.get("tools", [])
+        if not isinstance(tools, list):
+            raise McpConnectionError("MCP tools/list tools was not a list")
+        return tools
 
     async def call_tool(self, name: str, arguments: dict) -> dict:
         """Call a tool on the MCP server."""

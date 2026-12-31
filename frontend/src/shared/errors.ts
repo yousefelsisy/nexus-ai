@@ -26,6 +26,14 @@ export function friendlyError(err: unknown, fallback: string): string {
   if (/local\/private .* urls require the instance admin/i.test(msg)) {
     return t("روابط المزود المحلية/الخاصة تتطلب مسؤول النسخة.")
   }
+  // Raw pydantic validation leaked to users ("title: Value error,
+  // Title cannot be empty", "expiry_hours: Value error, … must be
+  // between 1 and 8760") for whitespace-only names and bad invite
+  // numbers (mega hunt 2026-12-31).
+  if (/cannot be empty/i.test(msg)) return t("لا يمكن ترك هذا الحقل فارغًا.")
+  const between = /must be between (\d+) and (\d+)/i.exec(msg)
+  if (between) return t("القيمة يجب أن تكون بين {min} و{max}.", { min: between[1], max: between[2] })
+  if (/value error/i.test(msg)) return fallback
   const tooLong = /string should have at most (\d+) characters/i.exec(msg)
   if (tooLong) return t("النص طويل جدًا: الحد الأقصى {max} حرفًا.", { max: tooLong[1] })
   // Own-session 401 (sweep 2026-12-29 17:54): the refresh token is

@@ -62,6 +62,7 @@ function OrderList({
               <button type="button" className="btn btn-secondary btn-sm"
                 disabled={lockedIds.includes(item.id) && !hidden.includes(item.id)}
                 aria-pressed={!hidden.includes(item.id)}
+                aria-label={`${hidden.includes(item.id) ? t("إظهار") : t("إخفاء")}: ${item.label}`}
                 onClick={() => onToggleHidden(item.id)}>
                 {hidden.includes(item.id) ? t("إظهار") : t("إخفاء")}
               </button>
@@ -174,6 +175,7 @@ export function CustomizePanel({
             <span aria-hidden="true">A</span>
             <input type="range" min={0.9} max={1.25} step={0.05} value={prefs.fontScale}
               aria-label={t("حجم الخط")}
+              aria-valuetext={`${Math.round(prefs.fontScale * 100)}%`}
               onChange={e => onChange({ ...prefs, fontScale: Number(e.target.value) })} />
             <span aria-hidden="true" style={{ fontSize: '1.3em' }}>A</span>
             <span dir="ltr">{Math.round(prefs.fontScale * 100)}%</span>
@@ -334,6 +336,7 @@ export function InteractiveTour({
   const [index, setIndex] = useState(0)
   const step = TOUR_STEPS[index]
   const cardRef = useRef<HTMLDivElement>(null)
+  const prevFocusRef = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null)
 
   useEffect(() => {
     onNavigate(step.view)
@@ -352,7 +355,17 @@ export function InteractiveTour({
     }
   }, [index])
 
-  const finish = () => { markTourDone(userId); onClose() }
+  const finish = () => {
+    markTourDone(userId); onClose()
+    // Closing (Escape/Skip/Finish) unmounts the focused card and
+    // dropped focus to <body>. Return it to the opener, or to the
+    // current page heading when the tour navigated away from it.
+    requestAnimationFrame(() => {
+      if (prevFocusRef.current?.isConnected) { prevFocusRef.current.focus(); return }
+      const h = document.querySelector<HTMLElement>('.app-content h2, main h2, h2')
+      if (h) { h.tabIndex = -1; h.focus() }
+    })
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') finish() }
     window.addEventListener('keydown', onKey)

@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface ToolManifest {
   name: string
   description: string
@@ -118,7 +118,7 @@ function getHeaders(): Record<string, string> {
 
 export async function listTools(employeeId?: string): Promise<ToolManifest[]> {
   const params = employeeId ? `?employee_id=${encodeURIComponent(employeeId)}` : ''
-  const response = await fetch(`${API_BASE}/tools${params}`, {
+  const response = await authFetch(`${API_BASE}/tools${params}`, {
     headers: getHeaders(),
   })
 
@@ -132,7 +132,7 @@ export async function listTools(employeeId?: string): Promise<ToolManifest[]> {
 export async function listGrants(companyId: string, employeeId?: string): Promise<GrantPublic[]> {
   const params = new URLSearchParams({ company_id: companyId })
   if (employeeId) params.append('employee_id', employeeId)
-  const response = await fetch(`${API_BASE}/tools/grants?${params}`, {
+  const response = await authFetch(`${API_BASE}/tools/grants?${params}`, {
     headers: getHeaders(),
   })
 
@@ -144,7 +144,7 @@ export async function listGrants(companyId: string, employeeId?: string): Promis
 }
 
 export async function createGrant(companyId: string, grant: GrantCreate): Promise<GrantPublic> {
-  const response = await fetch(`${API_BASE}/tools/grants?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/grants?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(grant),
@@ -159,7 +159,7 @@ export async function createGrant(companyId: string, grant: GrantCreate): Promis
 }
 
 export async function updateGrant(companyId: string, grantId: string, grant: GrantUpdate): Promise<GrantPublic> {
-  const response = await fetch(`${API_BASE}/tools/grants/${grantId}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/grants/${grantId}?company_id=${companyId}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify(grant),
@@ -174,7 +174,7 @@ export async function updateGrant(companyId: string, grantId: string, grant: Gra
 }
 
 export async function deleteGrant(companyId: string, grantId: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/tools/grants/${grantId}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/grants/${grantId}?company_id=${companyId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -192,7 +192,7 @@ export async function listExecutions(
 ): Promise<ExecutionPublic[]> {
   const params = new URLSearchParams({ company_id: companyId, limit: limit.toString() })
   if (employeeId) params.append('employee_id', employeeId)
-  const response = await fetch(`${API_BASE}/tools/executions?${params}`, {
+  const response = await authFetch(`${API_BASE}/tools/executions?${params}`, {
     headers: getHeaders(),
   })
 
@@ -204,7 +204,7 @@ export async function listExecutions(
 }
 
 export async function listMcpServers(companyId: string): Promise<McpServerPublic[]> {
-  const response = await fetch(`${API_BASE}/tools/mcp-servers?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/mcp-servers?company_id=${companyId}`, {
     headers: getHeaders(),
   })
 
@@ -216,7 +216,7 @@ export async function listMcpServers(companyId: string): Promise<McpServerPublic
 }
 
 export async function createMcpServer(companyId: string, server: McpServerCreate): Promise<McpServerPublic> {
-  const response = await fetch(`${API_BASE}/tools/mcp-servers?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/mcp-servers?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(server),
@@ -231,7 +231,7 @@ export async function createMcpServer(companyId: string, server: McpServerCreate
 }
 
 export async function deleteMcpServer(companyId: string, serverId: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/tools/mcp-servers/${serverId}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/mcp-servers/${serverId}?company_id=${companyId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -243,7 +243,7 @@ export async function deleteMcpServer(companyId: string, serverId: string): Prom
 }
 
 export async function discoverMcpServer(companyId: string, serverId: string): Promise<DiscoverResponse> {
-  const response = await fetch(`${API_BASE}/tools/mcp-servers/${serverId}/discover?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tools/mcp-servers/${serverId}/discover?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
   })

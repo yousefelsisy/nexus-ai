@@ -126,7 +126,7 @@
   "إغلاق": "Uždaryti",
   "إلغاء": "Atšaukti",
   "إلغاء الأرشفة": "Išarchyvuoti",
-  "إلغاء التثبيت": "Atjungti",
+  "إلغاء التثبيت": "Atsegti",
   "إلغاء التعيين": "Atribuoti",
   "إلغاء دعوة": "Atšaukti kvietimą",
   "إنشاء": "Sukurti",
@@ -1229,5 +1229,7 @@
   "المحادثة نصية فقط: لا يمكن إرفاق صور أو ملفات هنا بعد.": "Chat is text-only: images and files cannot be attached here yet.",
   "الوصول المحلي متاح لمسؤول النسخة فقط. اطلب من المسؤول تشغيله من حسابه.": "Local access is available to the instance admin only. Ask the admin to start it from their account.",
   "إلغاء الدعوة": "Revoke invite",
-  "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue."
+  "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue.",
+  "لا يمكن ترك هذا الحقل فارغًا.": "This field cannot be left empty.",
+  "القيمة يجب أن تكون بين {min} و{max}.": "The value must be between {min} and {max}."
 }

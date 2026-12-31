@@ -53,7 +53,10 @@ class ApprovalRequestPublic(BaseModel):
 
 
 class ApprovalAction(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     reason: str | None = Field(default=None, max_length=2000)
     reviewer_note: str | None = Field(default=None, max_length=2000)

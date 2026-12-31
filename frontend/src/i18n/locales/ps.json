@@ -43,7 +43,7 @@
   "أدخل عنوان البطاقة": "Enter a card title",
   "أدخل عنوان المهمة ووصفها واختر موظفًا": "Enter a task title and prompt, and choose an employee",
   "أدخل عنوان طلب التوظيف والدور": "Enter the hiring request title and role",
-  "أدخل كود الدعوة": "داخل کد دعوت",
+  "أدخل كود الدعوة": "د بلنې کوډ دننه کړئ",
   "أدخل معرف النموذج": "Enter the model ID",
   "أدخل منفذًا صحيحًا بين 1024 و65535.": "Enter a valid port between 1024 and 65535.",
   "أدخل ميزانية صفرًا أو أكثر": "Enter a budget of 0 or more",
@@ -504,7 +504,7 @@
   "تصدير نسخة احتياطية": "شاتړ صادر کړئ",
   "تصدير واستيراد بياناتك": "Export and import your data",
   "تصعيد": "تسوي",
-  "تصغير": "کمتر شلوغ",
+  "تصغير": "کوچنی کول",
   "تصفية بموظف:": "تپلید بموظف:",
   "تصفية حسب الحالة": "Filter by status",
   "تصفية حسب النطاق": "تپلید سره د ديره",
@@ -554,7 +554,7 @@
   "تفعيل": "بېزار",
   "تفعيل إشعارات المتصفح": "Enable browser notifications",
   "تقرير اليوم الماضي": "د وروستۍ ورځې راپور",
-  "تكبير": "په په",
+  "تكبير": "لوی کول",
   "تكلفة آخر 24 ساعة (دولار)": "Cost in the last 24 hours (USD)",
   "تكلفة كل مهمة": "د هر مهلتې څو",
   "تكلفة متوقعة": "اټکلي لګښت",
@@ -1229,5 +1229,7 @@
   "المحادثة نصية فقط: لا يمكن إرفاق صور أو ملفات هنا بعد.": "Chat is text-only: images and files cannot be attached here yet.",
   "الوصول المحلي متاح لمسؤول النسخة فقط. اطلب من المسؤول تشغيله من حسابه.": "Local access is available to the instance admin only. Ask the admin to start it from their account.",
   "إلغاء الدعوة": "Revoke invite",
-  "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue."
+  "انتهت جلستك. سجّل الدخول من جديد للمتابعة.": "Your session has expired. Sign in again to continue.",
+  "لا يمكن ترك هذا الحقل فارغًا.": "This field cannot be left empty.",
+  "القيمة يجب أن تكون بين {min} و{max}.": "The value must be between {min} and {max}."
 }

@@ -9,7 +9,7 @@ import jwt
 from fastapi import Depends, Query
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError as JWTError
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
 from app import db
 from app.config import settings
@@ -90,6 +90,11 @@ class UserPublic(BaseModel):
 
 
 class UserCreate(BaseModel):
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
+
     email: EmailStr
     password: str
     # Defaults to the historical long session for API clients that do
@@ -98,6 +103,15 @@ class UserCreate(BaseModel):
     # Optional label sent by an app client (shown in the devices list
     # instead of OS/browser). Plain label only, never trusted.
     device_name: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email_local_part_limit(cls, v: str) -> str:
+        # EmailStr accepts a >64-char local part, which mail systems
+        # reject (RFC 5321 limit is 64) (cycle hunt 2026-12-30 22:56).
+        if len(str(v).rsplit("@", 1)[0]) > 64:
+            raise ValueError("Email local part must be at most 64 characters")
+        return v
 
     @field_validator("device_name")
     @classmethod
@@ -114,14 +128,16 @@ class UserCreate(BaseModel):
         # that sends decomposed (NFD) accents still matches (real-use
         # sweep 2026-12-30 12:54: NFD login was refused).
         v = unicodedata.normalize("NFC", v)
+        # Control/format characters (NUL, bidi overrides, ...) can be
+        # pasted at registration but not typed back at login, locking
+        # the account out (cycle hunt 2026-12-30 22:56).
+        if any(unicodedata.category(ch).startswith("C") for ch in v):
+            raise ValueError("Password must not contain control characters")
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
         if len(v.encode()) > 72:
             raise ValueError("Password must be at most 72 bytes")
         return v
-
-    class Config:
-        from_attributes = True
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -218,11 +234,23 @@ async def get_user_by_id(user_id: str) -> User | None:
         return result
 
 
+def normalize_email(email: str) -> str:
+    """Canonical email form for storage and lookup.
+
+    Registration goes through EmailStr, which NFC-normalizes, so the
+    stored address is composed; the login form is a raw string, so
+    the same address typed with decomposed (NFD) accents missed the
+    row and login failed with 401 (cycle hunt 2026-12-30 23:54).
+    Every email entry point (register, login, lookup) must use this.
+    """
+    return unicodedata.normalize("NFC", email.strip().lower())
+
+
 async def get_user_by_email(email: str) -> User | None:
     async with db.async_session_factory() as session:
         from sqlalchemy import select
 
-        stmt = select(User).where(User.email == email)
+        stmt = select(User).where(User.email == normalize_email(email))
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -234,7 +262,7 @@ _DUMMY_HASH = "$2b$12$Be5dETi5YMyan/nlgn663OHyU584aMSYkkw66QKSjCc3Up1efvPdi"
 
 
 async def authenticate_user(email: str, password: str) -> User | None:
-    user = await get_user_by_email(email.strip().lower())
+    user = await get_user_by_email(email)
     if not user:
         await verify_password_async(password, _DUMMY_HASH)  # equalize timing
         return None

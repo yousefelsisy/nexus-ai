@@ -84,7 +84,7 @@ def test_archived_company_writes_all_409_reads_ok(client):
         ("patch", f"/budgets?company_id={cid}", {"monthly_budget_usd": 10}),
         ("post", "/memory", {"company_id": cid, "title": "m", "content": "c", "scope": "company"}),
         ("post", "/hiring/requests", {"company_id": cid, "role": "Dev", "reason": "r"}),
-        ("post", f"/companies/{cid}/simulations", {"title": "s", "options": ["a"]}),
+        ("post", f"/companies/{cid}/simulations", {"title": "s", "options": ["a", "b"]}),
         ("post", f"/companies/{cid}/notifications/read-all", None),
         ("delete", f"/companies/{cid}/notifications", None),
         ("patch", f"/companies/{cid}", {"name": "Renamed while frozen"}),

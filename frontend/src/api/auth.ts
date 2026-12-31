@@ -354,3 +354,41 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   }
   return response
 }
+
+/**
+ * Raw-fetch counterpart of apiFetch for the API modules that parse
+ * their own error bodies (mega hunt 2026-12-31, cycle 6): they used
+ * plain fetch, so when the 30-minute access token expired mid-session
+ * every company/task/employee/… action failed with a raw
+ * "Not authenticated" banner — and friendlyError then logged the user
+ * out — even though the refresh token was still valid and apiFetch
+ * sections refreshed silently. One silent refresh + retry with the
+ * new Authorization header; a second 401 means the session is over.
+ * Returns the Response untouched otherwise (callers keep their own
+ * error parsing). FormData bodies are not replayed.
+ */
+export async function authFetch(
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  let response = await fetch(url, options)
+  if (
+    response.status === 401 &&
+    !(options.body instanceof FormData) &&
+    getRefreshToken() &&
+    (await refreshSession())
+  ) {
+    const token = getAccessToken()
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        ...((options.headers as Record<string, string>) || {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    })
+  }
+  if (response.status === 401) {
+    window.dispatchEvent(new CustomEvent('nexus-session-expired'))
+  }
+  return response
+}

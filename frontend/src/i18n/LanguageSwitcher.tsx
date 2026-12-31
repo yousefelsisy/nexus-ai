@@ -77,9 +77,12 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
 
   const current = getLocale()
 
+  const needle = search.trim().toLowerCase()
   const filteredLanguages = LANGUAGES.filter(l =>
-    l.nativeName.toLowerCase().includes(search.toLowerCase()) ||
-    l.code.toLowerCase().includes(search.toLowerCase())
+    !needle ||
+    l.nativeName.toLowerCase().includes(needle) ||
+    l.name.toLowerCase().includes(needle) ||
+    l.code.toLowerCase().includes(needle)
   )
 
   const close = useCallback(() => {
@@ -203,6 +206,30 @@ export function LanguageSwitcher({ collapsed = false }: { collapsed?: boolean })
           dir={document.documentElement.dir || undefined}
           aria-label={t('قائمة اللغات')}
           aria-hidden={closing || undefined}
+          onKeyDown={(e) => {
+            // Keyboard: arrows move between the search box and the
+            // options (Tab through 57 languages is not navigation);
+            // Enter in the search box picks the first match.
+            const options = Array.from(
+              menuRef.current?.querySelectorAll<HTMLElement>('.language-option') ?? [],
+            )
+            const active = document.activeElement as HTMLElement | null
+            const idx = active ? options.indexOf(active) : -1
+            if (e.key === 'ArrowDown' && options.length > 0) {
+              e.preventDefault()
+              options[Math.min(idx + 1, options.length - 1)].focus()
+            } else if (e.key === 'ArrowUp' && idx >= 0) {
+              e.preventDefault()
+              if (idx === 0) searchRef.current?.focus()
+              else options[idx - 1].focus()
+            } else if (
+              e.key === 'Enter' && idx === -1 && filteredLanguages.length > 0
+              && !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault()
+              handleSelect(filteredLanguages[0].code)
+            }
+          }}
           style={{
             left: position.left,
             width: position.width,

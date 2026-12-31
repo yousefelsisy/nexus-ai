@@ -33,11 +33,125 @@ def literal_ip(host: str):
     return None
 
 
+# Public wildcard-DNS names that always resolve to loopback
+# (lvh.me / localtest.me and every subdomain). The resolved-host
+# check cannot see them behind a fake-IP proxy DNS, which answers
+# a public-looking 198.18.x address for every name, so they must be
+# classified by name (cycle hunt 2026-12-31 00:21).
+_LOOPBACK_ALIAS_SUFFIXES = (
+    "lvh.me",
+    "localtest.me",
+    "vcap.me",
+    "traefik.me",
+    "fuf.me",
+)
+
+
+def _embedded_ip_host(host: str):
+    """IP named inside a wildcard-DNS hostname, or None.
+
+    Covers dotted/dashed quads (127.0.0.1.nip.io,
+    192-168-1-1.sslip.io) and the single-label decimal/hex forms
+    (2130706433.nip.io, 0x7f000001.sslip.io) that the dotted-quad
+    scan missed.
+    """
+    import re
+
+    # Dotted/dashed quads, including octal (0177.0.0.1.nip.io) and
+    # hex (0x7f.0.0.1.nip.io) octets: inet_aton parses those the
+    # way the resolver does, where a decimal read of 0177 gave a
+    # global 177.x and the host counted as public (mega sweep
+    # 2026-12-31, cycle A).
+    for m in re.finditer(
+        r"(?:^|[.-])((?:0x[0-9a-f]+|[0-9a-f]{1,4})[.-](?:0x[0-9a-f]+|[0-9a-f]{1,4})"
+        r"[.-](?:0x[0-9a-f]+|[0-9a-f]{1,4})[.-](?:0x[0-9a-f]+|[0-9a-f]{1,4}))(?:[.-]|$)",
+        host,
+    ):
+        parts = re.split(r"[.-]", m.group(1))
+        # Bare-hex quad (7f.0.0.1.nip.io): wildcard-DNS services
+        # also parse hex octets without the 0x prefix, so a quad
+        # containing a-f letters is hex throughout (mega sweep
+        # 2026-12-31, cycle B). A pure-digit quad keeps the
+        # decimal/octal reading above.
+        bare_hex = any(any(c in "abcdef" for c in p) for p in parts)
+        if bare_hex and not host.endswith(
+            ("nip.io", "sslip.io", "xip.io", "traefik.me", "vcap.me", "fuf.me")
+        ):
+            # a.b.c.d.example.com is just subdomains; only the
+            # wildcard-DNS services decode bare-hex quads.
+            continue
+        octets = []
+        for part in parts:
+            try:
+                if part.startswith("0x") or bare_hex:
+                    value = int(part, 16)
+                elif len(part) > 1 and part.startswith("0"):
+                    value = int(part, 8)
+                else:
+                    value = int(part, 10)
+            except ValueError:
+                octets = []
+                break
+            if not 0 <= value <= 255:
+                octets = []
+                break
+            octets.append(value)
+        if len(octets) == 4:
+            return ipaddress.ip_address(bytes(octets))
+    # Single-label forms under every wildcard-DNS suffix, including
+    # bare 8-digit hex (7f000001.sslip.io) and a subdomain prefix.
+    m = re.match(
+        r"^(?:[^.]+\.)?(0x[0-9a-f]+|[0-9a-f]{8}|\d+)"
+        r"\.(?:nip\.io|sslip\.io|xip\.io|traefik\.me|vcap\.me|fuf\.me)$",
+        host,
+    )
+    if m:
+        label = m.group(1)
+        with contextlib.suppress(OSError, ValueError):
+            if len(label) == 8 and any(c in "abcdef" for c in label):
+                return ipaddress.ip_address(int(label, 16))
+            return ipaddress.ip_address(socket.inet_aton(label))
+    return None
+
+
 def is_local_host(host: str | None) -> bool:
     host = (host or "").lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith((".local", ".internal")):
+    # *.localhost is loopback too (RFC 6761): sub.localhost was
+    # classified public, so a non-admin could create an https
+    # provider for it and the server connected to the local service
+    # (cycle hunt 2026-12-30 23:54, verified live against a loopback
+    # mock).
+    if (
+        not host
+        # A single-label hostname (db, redis, intranet, metadata)
+        # is never a public FQDN: it resolves via search domains /
+        # container & Kubernetes service discovery, i.e. the local
+        # network (mega sweep 2026-12-31, cycle B). Admin-owned
+        # local providers may still use one.
+        or "." not in host
+        or host in ("localhost", "home.arpa")
+        or host.endswith(
+            (
+                ".localhost",
+                ".local",
+                ".internal",
+                ".home.arpa",
+                ".lan",
+                ".home",
+                ".localdomain",
+                ".intranet",
+                # Kubernetes service DNS (api.svc,
+                # api.default.svc.cluster.local) and Consul.
+                ".svc",
+                ".cluster",
+                ".consul",
+            )
+        )
+        or host in _LOOPBACK_ALIAS_SUFFIXES
+        or host.endswith(tuple("." + s for s in _LOOPBACK_ALIAS_SUFFIXES))
+    ):
         return True
-    ip = literal_ip(host)
+    ip = literal_ip(host) or _embedded_ip_host(host)
     return ip is not None and not ip.is_global
 
 
@@ -131,17 +245,20 @@ async def resolved_host_is_nonpublic(url: str) -> bool:
         host = (urlparse(url or "").hostname or "").lower().rstrip(".")
     except ValueError:  # malformed IPv6 literal: block rather than allow
         return True
-    if not host or literal_ip(host) is not None:
+    if not host:
         return False
-    # Embedded-IP hostnames (127.0.0.1.nip.io, 192-168-1-1.sslip.io)
-    # name their target in the hostname itself; catch them even
-    # where local DNS is a fake-IP proxy that masks the real answer.
-    import re
-
-    for m in re.finditer(r"(?:^|[.-])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})(?:[.-]|$)", host):
-        with contextlib.suppress(ValueError):
-            if _ip_is_nonpublic(ipaddress.ip_address(".".join(m.groups()))):
-                return True
+    if is_local_host(host):
+        return True
+    if literal_ip(host) is not None:
+        return False
+    # Embedded-IP hostnames (127.0.0.1.nip.io, 192-168-1-1.sslip.io,
+    # 2130706433.nip.io) name their target in the hostname itself;
+    # catch them even where local DNS is a fake-IP proxy that masks
+    # the real answer (is_local_host covers the non-global ones;
+    # this also covers embedded addresses in the nonpublic nets).
+    embedded = _embedded_ip_host(host)
+    if embedded is not None and _ip_is_nonpublic(embedded):
+        return True
     try:
         infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
     except OSError:

@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface ProviderPublic {
   id: string
   name: string
@@ -39,7 +39,7 @@ export async function listProviders(companyId?: string): Promise<ProviderPublic[
   // actually be saved on that company's employees (owned by the
   // company owner); without one, the caller's own providers.
   const query = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
-  const response = await fetch(`${API_BASE}/providers${query}`, {
+  const response = await authFetch(`${API_BASE}/providers${query}`, {
     headers: getHeaders(),
   })
 
@@ -55,7 +55,7 @@ export async function createProvider(
   baseUrl: string,
   secret: string
 ): Promise<ProviderPublic> {
-  const response = await fetch(`${API_BASE}/providers`, {
+  const response = await authFetch(`${API_BASE}/providers`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify({ name, base_url: baseUrl, secret }),
@@ -70,7 +70,7 @@ export async function createProvider(
 }
 
 export async function updateProvider(id: string, data: Partial<ProviderCreate>): Promise<ProviderPublic> {
-  const response = await fetch(`${API_BASE}/providers/${id}`, {
+  const response = await authFetch(`${API_BASE}/providers/${id}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -85,7 +85,7 @@ export async function updateProvider(id: string, data: Partial<ProviderCreate>):
 }
 
 export async function deleteProvider(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/providers/${id}`, {
+  const response = await authFetch(`${API_BASE}/providers/${id}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -97,7 +97,7 @@ export async function deleteProvider(id: string): Promise<void> {
 }
 
 export async function probeProvider(id: string): Promise<ModelInfo[]> {
-  const response = await fetch(`${API_BASE}/providers/${id}/probe`, {
+  const response = await authFetch(`${API_BASE}/providers/${id}/probe`, {
     method: 'POST',
     headers: getHeaders(),
   })

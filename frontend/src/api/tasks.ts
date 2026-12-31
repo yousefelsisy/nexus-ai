@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 export interface TaskPublic {
   id: string
   company_id: string
@@ -43,7 +43,7 @@ function getHeaders(): Record<string, string> {
 }
 
 export async function listTasks(companyId: string): Promise<TaskPublic[]> {
-  const response = await fetch(`${API_BASE}/tasks?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tasks?company_id=${companyId}`, {
     headers: getHeaders(),
   })
 
@@ -61,7 +61,7 @@ export async function createTask(
   employeeId: string,
   requiresApproval = false
 ): Promise<TaskPublic> {
-  const response = await fetch(`${API_BASE}/tasks?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tasks?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify({ title, prompt, employee_id: employeeId, requires_approval: requiresApproval }),
@@ -76,7 +76,7 @@ export async function createTask(
 }
 
 export async function runTask(companyId: string, taskId: string): Promise<TaskPublic> {
-  const response = await fetch(`${API_BASE}/tasks/${taskId}/run?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tasks/${taskId}/run?company_id=${companyId}`, {
     method: 'POST',
     headers: getHeaders(),
   })
@@ -94,7 +94,7 @@ export async function updateTask(
   id: string,
   data: Partial<Omit<TaskCreate, 'employee_id'>>
 ): Promise<TaskPublic> {
-  const response = await fetch(`${API_BASE}/tasks/${id}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tasks/${id}?company_id=${companyId}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -109,7 +109,7 @@ export async function updateTask(
 }
 
 export async function deleteTask(companyId: string, id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/tasks/${id}?company_id=${companyId}`, {
+  const response = await authFetch(`${API_BASE}/tasks/${id}?company_id=${companyId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })

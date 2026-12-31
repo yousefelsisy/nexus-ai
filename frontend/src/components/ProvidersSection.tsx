@@ -100,6 +100,7 @@ export function ProvidersSection() {
       })
       setProviders(prev => prev.map(p => p.id === id ? updated : p))
       setEditingId(null)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-provider-edit="${id}"]`)?.focus())
       setEditSecret('')
       setError(null)
       notify('success', `${t("المزود")}: ${updated.name}`)
@@ -114,6 +115,11 @@ export function ProvidersSection() {
       await deleteProvider(id)
       notify('success', t("تم حذف المزود"))
       setProviders(prev => prev.filter(p => p.id !== id))
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLElement>('[data-provider-delete]')
+        if (next) next.focus()
+        else createToggleRef.current?.focus()
+      })
       setModelsCache(prev => { const next = { ...prev }; delete next[id]; return next })
     } catch (err) {
       setError({ msg: friendlyError(err, t("فشل حذف المزود")), retry: true })
@@ -263,6 +269,7 @@ export function ProvidersSection() {
               <div className="provider-actions">
                 <button
                   className="btn btn-secondary"
+                  data-provider-edit={provider.id}
                   onClick={() => {
                     setEditingId(provider.id)
                     setEditName(provider.name)
@@ -281,6 +288,7 @@ export function ProvidersSection() {
                 </button>
                 <button
                   className="btn btn-danger"
+                  data-provider-delete
                   onClick={() => handleDeleteProvider(provider.id)}
                 >
                   {t("حذف")}

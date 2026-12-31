@@ -385,6 +385,14 @@ def _stage(path: Path, manifest: dict) -> dict:
             "restart_required": True}
 
 
+def stage_validated_backup(path: Path, manifest: dict) -> dict:
+    """Stage a backup that validate_backup already accepted. Split
+    from validation so the router can refuse a valid backup for
+    other reasons (archived-company freeze) before anything is
+    staged, while a corrupt file reports its own error first."""
+    return _stage(path, manifest)
+
+
 def stage_import(path: Path) -> dict:
     """Stage an UPLOADED backup. Secret entries are refused: an
     uploaded file must never plant a jwt.secret / secret store."""
@@ -406,17 +414,23 @@ def list_local_backups() -> list[dict]:
     return out
 
 
-def stage_local_restore(name: str) -> dict:
-    """Stage a local backup (which may contain the encrypted secret
-    store) for restore. Only a plain file name inside the backups
-    directory is accepted — this is the same-machine counterpart of
-    stage_import, not a way to upload secrets."""
+def validate_local_restore(name: str) -> tuple[Path, dict]:
+    """Resolve + validate a local backup without staging it. Only a
+    plain file name inside the backups directory is accepted."""
     if not name or Path(name).name != name or not name.endswith(".zip"):
         raise ValueError("Invalid local backup name")
     path = data_dir() / "backups" / name
     if path.is_symlink() or not path.is_file():
         raise ValueError("Local backup not found")
-    return _stage(path, validate_backup(path, allow_secrets=True))
+    return path, validate_backup(path, allow_secrets=True)
+
+
+def stage_local_restore(name: str) -> dict:
+    """Stage a local backup (which may contain the encrypted secret
+    store) for restore. This is the same-machine counterpart of
+    stage_import, not a way to upload secrets."""
+    path, manifest = validate_local_restore(name)
+    return _stage(path, manifest)
 
 
 def _clear_tree(root: Path, keep: set[str]) -> None:

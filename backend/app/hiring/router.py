@@ -29,7 +29,10 @@ router = APIRouter(prefix="/hiring", tags=["hiring"])
 
 
 class HiringRequestCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str = Field(min_length=1, max_length=255)
     role_needed: str = Field(min_length=1, max_length=255)
@@ -50,7 +53,10 @@ class HiringRequestCreate(BaseModel):
 
 
 class HiringRequestUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
     role_needed: str | None = Field(default=None, max_length=255)
@@ -71,7 +77,10 @@ class HiringRequestUpdate(BaseModel):
 
 
 class HiringRequestPropose(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     # Deterministic proposal - no LLM needed
     proposed_name: str = Field(min_length=1, max_length=255)

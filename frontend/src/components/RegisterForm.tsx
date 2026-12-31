@@ -13,27 +13,39 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError(null)
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(t("أدخل بريدًا إلكترونيًا صحيحًا")); return }
-    if (password.length < 8) { setError(t("كلمة المرور قصيرة جدًا (8 أحرف على الأقل)")); return }
+    // Mega hunt 2026-12-31 cycle 6: validation stopped at the first
+    // problem, so a bad email + short + mismatched passwords took
+    // three submit round-trips to discover. Report all at once and
+    // focus the first invalid field.
+    const problems: Array<[string, string]> = []
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      problems.push(['email-register', t("أدخل بريدًا إلكترونيًا صحيحًا")])
+    }
+    if (password.length < 8) {
+      problems.push(['password-register', t("كلمة المرور قصيرة جدًا (8 أحرف على الأقل)")])
+    }
     if (password !== confirmPassword) {
-      setError(t("كلمتا المرور غير متطابقتان"))
+      problems.push(['confirm-password', t("كلمتا المرور غير متطابقتان")])
+    }
+    if (problems.length) {
+      setErrors(problems.map(([, msg]) => msg))
+      document.getElementById(problems[0][0])?.focus()
       return
     }
+    setErrors([])
 
     setLoading(true)
 
     try {
       onRegisterSuccess(await register(email, password, rememberMe))
     } catch (err) {
-      setError(friendlyError(err, t("فشل التسجيل")))
+      setErrors([friendlyError(err, t("فشل التسجيل"))])
     } finally {
       setLoading(false)
     }
@@ -83,7 +95,11 @@ export function RegisterForm({ onRegisterSuccess }: RegisterFormProps) {
 
       <RememberMeField id="remember-me-register" checked={rememberMe} disabled={loading} onChange={setRememberMe} />
 
-      {error && <div className="error-message small">{error}</div>}
+      {errors.length > 0 && (
+        <div className="error-message small" role="alert">
+          {errors.map((msg) => <div key={msg}>{msg}</div>)}
+        </div>
+      )}
 
       <button type="submit" className="btn btn-primary" disabled={loading}>
         {loading ? t("جاري التسجيل...") : t("إنشاء حساب")}

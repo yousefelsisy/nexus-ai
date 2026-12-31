@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-library/react'
 import { TeamSection } from './TeamSection'
 
 // Mock localStorage
@@ -252,6 +252,19 @@ describe('TeamSection', () => {
       expect(screen.getByText('الانضمام عبر الكود')).toBeInTheDocument()
       expect(screen.getByLabelText('كود الدعوة')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'انضمام' })).toBeInTheDocument()
+    })
+  })
+
+  // Mega hunt cycle 7: empty/whitespace invite code silently did nothing.
+  it('join with empty code shows an error and focuses the field', async () => {
+    setupDefaultMocks()
+    render(<TeamSection companyId={companyId} />)
+    const input = await screen.findByLabelText('كود الدعوة')
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'انضمام' }))
+    await waitFor(() => {
+      expect(screen.getAllByText('أدخل كود الدعوة').length).toBeGreaterThan(0)
+      expect(document.activeElement).toBe(input)
     })
   })
 

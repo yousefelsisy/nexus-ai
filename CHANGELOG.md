@@ -5,6 +5,330 @@ desktop/backend/frontend versions are kept in lockstep.
 
 ## [Unreleased]
 
+## [0.11.7] - 2026-12-31
+
+### Fixed
+- Sending a chat message dropped keyboard focus to the page body
+  (the composer disables while sending); focus returns to the
+  composer. Customize-interface Hide/Show buttons were all named
+  just "Hide" for screen readers; they now name their item, and
+  the font-size slider announces percent instead of "1". Choosing
+  a Ctrl+K result navigated but left focus on the body; it now
+  lands on the new section heading. Closing the notifications
+  panel with Escape from inside it dropped focus to the body; it
+  returns to the bell (mega hunt 2026-12-31, frontend cycle 8).
+- Office zoom-out read "Minimize" (and minimize/maximize/call-code
+  variants in a dozen locales; the invite placeholder read "Enter
+  call code"); zoom and invite labels now say what they do. An
+  invalid Local Network port and an invalid budget showed their
+  error banner at the section top, off-screen on phones; the field
+  is now scrolled into view and focused. Downloading a backup and
+  restoring a bad backup file dropped keyboard focus to the page
+  body (busy-disabled buttons); focus returns to the button.
+  Light-theme muted text was 4.26:1 on the app background, below
+  WCAG AA for small text; it is now 5.17:1. Joining by invite code
+  with an empty/whitespace code silently did nothing; it now shows
+  an error and focuses the field
+  (mega hunt 2026-12-31, frontend cycle 7).
+- Importing a corrupt backup zip while any company was archived
+  returned 409 "Company is archived and frozen", blaming the
+  archive for a bad file, because the freeze guard ran before
+  backup validation; a missing local restore had the same
+  misleading answer. The file is now validated first (corrupt
+  upload / missing local backup report their own 422), and only a
+  valid backup is refused 409 while a company stays archived
+  (mega sweep 2026-12-31, backend final fix).
+- Memory Pin/Unpin was translated as Install/Uninstall in 54 of 57
+  locales (German "Installieren/Deinstallieren", French
+  "Installer/Désinstaller", …), so unpinning a memory read like
+  uninstalling software; every locale now says pin/unpin. API
+  modules that used raw fetch (companies, tasks, employees, memory,
+  office, providers, tools, …) never refreshed an expired
+  30-minute access token, so mid-session actions failed with raw
+  "Not authenticated" and logged the user out despite a valid
+  refresh token; they now share apiFetch's silent refresh + retry.
+  Opening the mobile nav drawer left keyboard focus on the Menu
+  button tabbing through the page behind the backdrop; focus now
+  moves into the drawer and returns to Menu on close. Collapsed
+  sidebar nav buttons and the company switcher had only a title,
+  no accessible name; they now carry aria-labels. An unknown or
+  wrong-case hash (#nonexistent, #OFFICE2D, #tasks/123) left the
+  URL naming a section not on screen and Back kept landing on the
+  dead hash; hashes are now normalised to the shown section.
+  Register validation reported one problem at a time (bad email,
+  then short password, then mismatch — three round-trips); all
+  problems now show together with focus on the first invalid field
+  (mega hunt 2026-12-31, frontend cycle 6).
+- A whitespace-only meeting intervention appended an empty user
+  turn and still triggered a responder reply (provider spend for
+  "Got your note: ."); blank interventions are now refused. A
+  visual-memory file_name containing a labeled secret was stored
+  sanitized but still readable ("password__Hunter2.png"); file
+  names now get the same secret scan as captions. A schedule
+  task_template with a whitespace-only title/prompt created a
+  blank task on run-now, bypassing the task blank checks; blank
+  templates are now refused and legacy ones fall back to the
+  schedule name. An inactive/archived employee could be assigned
+  an office desk, occupying it while unable to work; seating
+  them now conflicts (unassigning still works). And a company
+  viewer (read-only) could trigger the project data-file write,
+  which writes files to disk; it now requires member+
+  (mega sweep 2026-12-31, backend cycle F).
+- A visual-memory caption containing a labeled secret was stored
+  and shown to every company viewer; captions now get the same
+  secret scan as company memory. Decision simulations accepted a
+  single option (it "won" by default) and blank/whitespace option
+  names (unnamed ranked rows); at least two named options are now
+  required. An office desk could point at a room that is not in
+  the layout, an orphan that renders nowhere; saving such a
+  layout is now refused (legacy layouts still load). Company
+  memory stored labeled identity/bank secrets (ssn, passport,
+  national id including the Arabic label, tax id, bank account,
+  signing key), Docker Hub tokens (dckr_pat_...) and leetspeak
+  password labels ("p@ssw0rd: ..."); all are now refused while
+  benign prose still passes. And a schedule task_template with a
+  non-string title/prompt (123, true, a list) was silently
+  coerced to text, so the schedule ran a task titled "123";
+  non-string template fields are now refused
+  (mega sweep 2026-12-31, backend cycle E).
+- Keyboard focus dropped to the page body after archiving a
+  memory, saving a board-card edit, creating a task, saving a
+  company edit, completing/archiving a project and saving a
+  department edit; focus now lands on the memory search field,
+  the card, the create-task button, the company's Edit button,
+  the project card and the add-department button. The English
+  label for unpinning a memory read "Uninstall"; it now reads
+  "Unpin" (mega hunt 2026-12-31, frontend cycle 5).
+- Keyboard focus dropped to the page body after hiding the
+  dashboard "Start here" card, saving an employee edit, creating
+  a meeting / schedule / simulation (busy-disabled submit
+  buttons), and saving a provider edit; focus now lands on the
+  page heading, the create-employee button, the section heading
+  and the provider's Edit button respectively
+  (mega hunt 2026-12-31, frontend cycle 4).
+- A board card with board="hr" was created (201) but no board or
+  column set renders hr cards (the HR tab shows hiring requests),
+  so it was silently lost; hr cards are now refused and legacy
+  ones can only be deleted. Company memory stored short labeled
+  license/activation/recovery/product/serial/redemption/gift-card
+  keys (including Arabic labels); all are now refused while benign
+  prose and coupon codes still pass. Logging out with a
+  rotated-out refresh token left the session alive — the
+  successor access and refresh tokens kept working; logout now
+  revokes the whole session family. Opening a chat thread or the
+  office layout in an archived company created rows through a
+  GET, bypassing the freeze (a viewer could do it); archived
+  reads no longer write. And concurrent skill creates with the
+  same name in one company mostly all succeeded, leaving twin
+  rows that later 500'd lookups; a (company, name) unique index
+  plus race-tolerant create paths now keep exactly one
+  (mega sweep 2026-12-31, backend cycle D).
+- Keyboard focus dropped to the page body after marking all
+  notifications read or clearing them, creating a project (the
+  reset disabled the focused submit button), creating a
+  department, and archiving a company; focus now lands on the
+  panel close button, the project name field, the add-department
+  button and the create-company toggle respectively. Empty skill
+  import / MCP link submitted to the server and its message
+  banner rendered far above the form; both now validate locally,
+  focus the empty field, and the banner scrolls into view
+  (mega hunt 2026-12-31, frontend cycle 3).
+- Adding a board card and closing Getting Started (Escape/Skip)
+  both dropped keyboard focus to the page body; focus now lands on
+  the new card / the page heading. Whitespace-only meeting and
+  schedule titles and out-of-range invite numbers showed raw
+  backend validation text ("title: Value error, Title cannot be
+  empty"); they now show a plain localized message. Saving an
+  employee with an empty name/role showed its error at the modal
+  top, far from the Save button; the first empty field is now
+  scrolled into view and focused. A failed update re-check kept
+  claiming "You are on the latest version" from the previous
+  check; it now reports the check could not run
+  (mega hunt 2026-12-31, frontend cycle 2).
+- Company memory stored entry/access codes ("passcode: 1234",
+  "door code: 1234", «الرقم السري: 1234»), markdown-bold labels
+  ("**password:** …"), short bearer tokens and labeled bank
+  account/routing/sort-code numbers; all are now refused while
+  benign prose still passes. The company monthly budget only
+  gated tasks: with the cap reached, chat still replied and
+  meetings still ran on provider quota, and their spend was
+  never counted toward the budget; chat/meeting/intervene now
+  stop at the cap (409) and their provider costs are recorded.
+  A filesystem grant folder with a wildcard ("/tmp/*") was
+  accepted and stored but never matched any real path, silently
+  doing nothing; wildcard patterns are now refused with a clear
+  message. Decision simulations accepted duplicate option names,
+  making the ranked result ambiguous; option names must now be
+  unique. And a provider returning HTTP 200 with an error body
+  (quota, unknown model) failed tasks with the misleading
+  "Provider returned no choices"; the provider's real error
+  message is now surfaced (mega sweep 2026-12-31, backend
+  cycle C).
+- Ctrl+K search found nothing for Arabic queries in an English UI
+  ("المهام") or multi-word queries ("alpha dashboard"); it now
+  matches both languages and token by token. Closing the guided
+  tour (Escape/Skip) dropped keyboard focus to the page body; it
+  now returns to the opener or the page heading. Memory search
+  with no match claimed "No memories yet" and clearing the query
+  left the stale empty list; it now says "No results" and clearing
+  restores the list. Task search with no match showed a blank
+  list; it now shows "No results". The empty company-name error
+  rendered off-screen above the form on phones; the name field is
+  now scrolled into view and focused. The topbar notifications
+  bell shrank to 22px wide on phones; it is now at least 40px.
+  Budget figures printed unformatted ("$1000000000"); they now use
+  thousands separators and two decimals
+  (mega hunt 2026-12-31, frontend cycle 1).
+- Company memory's secret scan missed short labeled passwords
+  ("password: Hunter2"), many other-language labels, lowercase
+  IBANs, totp/cvv/session/wifi labels, fullwidth/zero-width/spaced
+  labels, arrow separators and Arabic-Indic digits; then quoted
+  JSON-style labels ("'password': 'hunter2'"), short
+  pass:/secret:/token: values, client_secret:, and Arabic labels
+  with no separator («كلمة السرHunter2») slipped through too. All
+  are now refused while benign prose still passes. Loopback
+  wildcard-DNS domains (sslip/nip/xip/traefik.me/vcap.me/fuf.me),
+  home.arpa/.lan/.home and octal embedded quads counted as public
+  hosts; then the bare-hex quad 7f.0.0.1.nip.io, single-label
+  hostnames (db, intranet, metadata) and Kubernetes .svc names
+  did too — all are now treated as local everywhere, so only the
+  instance admin can point a provider or MCP server at them.
+  Approving an agent-action proposal silently ignored an edited
+  action_payload and executed the original; it now executes the
+  edited payload (and refuses one on reject, or a malformed one,
+  leaving the proposal pending). Running memory retention without
+  a company_id deleted expired memories inside archived
+  companies, breaking the archived freeze; archived companies are
+  now skipped. An MCP server returning a non-object JSON-RPC
+  result crashed with a 500; it is now a clean connection error
+  on both transports. The same user racing an invite with
+  max_uses=1 got one 200 and seven 410s instead of the idempotent
+  membership; all racers now get the one membership (and an
+  existing member re-joining a revoked/expired/exhausted invite
+  gets it back too). Board cards accepted a negative position on
+  create and edit; position must now be >= 0. And chat accepted
+  role="system"/"employee" from clients while silently storing
+  the message as a user message; client messages must now have
+  role "user" (mega sweep 2026-12-31, backend cycles A+B).
+- Global shortcuts still acted behind the language dropdown and the
+  notifications panel (Alt+T navigated away with either open); both
+  now count as overlays. Language search only matched native names
+  verbatim, so "Arabic", "Spanish" or " ar " found nothing; it now
+  matches the English name too and ignores surrounding spaces. A
+  long unbroken skill name/description stretched Skills & MCP to
+  1781px on a 390px phone; skill and MCP cards now wrap. Deleting a
+  skill, MCP server or schedule dropped keyboard focus to the page
+  body; focus now lands on the next delete button (or the
+  create/name field) (cycle hunt 2026-12-31 00:21, frontend).
+- Company memory still stored secrets written with symbols or dots
+  ("password: Abc!def#12345", "api_key: abc.def.ghi.jkl"), PIN/OTP
+  and verification/recovery codes, French/Spanish/German and
+  transliterated-Arabic labels ("mot de passe: …", "kalemat el ser
+  hiya …"), Arabic labels with diacritics/tatweel, and "باسورد
+  الحساب: …"; all are now refused while benign prose still passes.
+  Loopback-alias wildcard DNS (lvh.me, localtest.me) and the
+  decimal form 2130706433.nip.io counted as public hosts, so a
+  non-admin could point a provider or MCP server at loopback; they
+  are now treated as local everywhere. Agent-action payloads with
+  flat or mistyped keys were silently ignored while defaults took
+  their place ({"name": "DeptX"} created a department literally
+  named "New Department"); unknown payload keys are now refused.
+  The same user joining via invite concurrently got 409 conflicts
+  instead of the documented idempotent membership. And HTTP MCP
+  accepted a JSON-RPC response carrying the wrong id and silently
+  turned a batch-array reply into "no tools"; it now matches ids
+  like the stdio transport (cycle hunt 2026-12-31 00:21, backend).
+- Company memory's secret scan only knew English labels, so Arabic
+  phrasings ("كلمة السر هي …", "كلمة المرور: …", "الباسورد …") and a
+  bare "pass: …" were stored while the English forms were refused;
+  both are now detected, while benign Arabic prose ("كلمة السر
+  مطلوبة للدخول") still passes. Login with a decomposed (NFD) email
+  failed although registration stored the composed form; emails are
+  now normalized consistently. Unknown keys nested inside a
+  simulation option, grant constraints, push-subscription keys and
+  employee action_permissions were silently stored/ignored (a
+  "cost_usdd" typo left the estimated cost null, a "create_taskk"
+  permission granted nothing); they are now refused. And
+  *.localhost was classified as a public host, so a non-admin could
+  point an https provider at sub.localhost and the server connected
+  to the loopback service; it is now treated as local everywhere
+  (cycle hunt 2026-12-30 23:54, backend).
+- Global shortcuts (Alt+letter navigation, "?", Ctrl+K) acted on the
+  page behind the employee/department modals, because those dialogs
+  use a different overlay class the shortcut guard did not know —
+  Alt+T while creating an employee navigated away and lost the form.
+  A long unbroken project name stretched its card to 843px on a
+  390px phone (1083px on a tablet) and a long meeting title widened
+  Meetings & growth to 985px; both now wrap inside their cards.
+  Deleting an employee, provider or department dropped keyboard
+  focus to the page body; focus now lands on the next delete button
+  (or the create button). The employee/task drawer never took focus
+  when opened (it stayed on the covered card) and Escape dropped it
+  to the body; it now focuses its close button and returns focus to
+  the opener. The Boards tabs had no tab semantics and ignored
+  arrow keys; they now expose role/aria-selected and arrows
+  (RTL-aware), Home and End move and select
+  (cycle hunt 2026-12-30 23:54, frontend).
+- A mistyped field name in an API request was silently ignored
+  while a default took its place: a company budget cap typo left
+  the company uncapped, a task approval-gate typo created a task
+  that ran without approval, a provider URL typo paired the new
+  secret with the old endpoint, and a schedule "enable: false"
+  typo created an enabled schedule. Unknown fields are now refused
+  on mutating endpoints (including schedule task-template keys);
+  the employee form's flat can_* permission checkboxes, which were
+  among the silently ignored fields, now actually save and show.
+  Company memory also accepted "credentials are user / password"
+  and "login details: user / password" phrasings, and a memory
+  created with an expiry date in the past was accepted but
+  immediately invisible in every list; both are now rejected
+  (cycle hunt 2026-12-30 23:33, backend).
+- A long unbroken company name stretched its card past every small
+  viewport (761px wide on a 390px phone); card text now wraps
+  inside the grid. Re-selecting the same skill ZIP a second time
+  silently did nothing because the file input kept its value; it
+  now resets after each pick. An Undo toast was dimmed and
+  unclickable behind create/edit modals and the wizard (z-index
+  300 under 400/1200); toasts now sit above them. The Enter that
+  confirms an IME composition navigated away in the Ctrl+K palette
+  and fired memory search / office rename-resize with half-composed
+  text; all are composition-guarded like chat. Deciding an approval
+  and deleting a notification, memory or project dropped keyboard
+  focus to the page body; focus now lands on the next item (or the
+  heading/search box). Copying the LAN address always failed on the
+  plain-http LAN origin, where navigator.clipboard does not exist;
+  copy now falls back like the invite-code copy. The Meetings &
+  growth tabs ignored arrow keys despite their tablist role; arrows
+  (RTL-aware), Home and End now move and select
+  (cycle hunt 2026-12-30 23:33, frontend).
+- Company memory accepted a secret written with a spaced label
+  ("api key is …", "secret key is …", "private key is …") because
+  the secret scan only knew the joined forms (api_key/apikey);
+  spaced labels are now detected too, while benign prose ("the api
+  key is required …") still passes. Assigning an employee to a desk
+  with a mistyped field name (seat_id for desk_id) silently
+  unassigned them instead of rejecting the request; unknown fields
+  are now refused. Registration accepted passwords containing
+  control characters (e.g. a pasted NUL byte) that cannot be typed
+  back at login, and emails with a local part over the 64-character
+  mail limit; both are now rejected up front
+  (cycle hunt 2026-12-30 22:56, backend).
+- Pressing Enter on an employee/task card's inner Edit/Execute
+  button also opened the card's profile/detail drawer behind the
+  form (the keydown bubbled to the card), and Space did nothing on
+  the focused card; cards now react only to keys pressed on the
+  card itself, Enter or Space. Task search was case-sensitive
+  ("approveme" found nothing), unlike every other search; it now
+  ignores case. In chat, the Enter that confirms an IME
+  composition (Arabic/CJK input) sent the half-composed message;
+  it no longer sends. The language menu ignored ArrowUp/ArrowDown
+  and Enter in its search box, forcing Tab through 57 languages;
+  arrows now move between search and options and Enter picks the
+  first match. Scrolling the page while a number field (budget,
+  port, tokens) still had focus silently stepped its value; the
+  field now blurs on wheel so a scroll cannot change a number
+  unnoticed (cycle hunt 2026-12-30 22:56, frontend).
+
 ## [0.11.6] - 2026-12-30
 
 ### Fixed

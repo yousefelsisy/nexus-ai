@@ -4,7 +4,7 @@
 // Honesty rule mirrored from the backend: provider quota is unknown
 // (null), remaining budget is company-scope only — the UI must say so
 // instead of inventing a per-model/per-employee balance.
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 import { t, tDynamic } from '../i18n'
 import type { PresenceItem } from './office'
 
@@ -33,7 +33,7 @@ async function handle<T>(response: Response): Promise<T> {
 }
 
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return handle(await fetch(`${API_BASE}${path}`, { ...init, headers: headers() }))
+  return handle(await authFetch(`${API_BASE}${path}`, { ...init, headers: headers() }))
 }
 
 const c = (companyId: string) => `/companies/${encodeURIComponent(companyId)}`

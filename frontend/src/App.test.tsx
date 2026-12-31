@@ -386,11 +386,16 @@ describe('Companies List', () => {
     await waitFor(() => {
       expect(container.querySelector('.mobile-nav-open')).toBeTruthy()
       expect(menuBtn).toHaveAttribute('aria-expanded', 'true')
+      // Mega hunt cycle 6: focus moves into the drawer nav, not
+      // left on Menu tabbing through the page behind the backdrop.
+      expect(document.activeElement?.closest('.app-header')).toBeTruthy()
+      expect(document.activeElement?.classList.contains('nav_button')).toBe(true)
     })
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {
       expect(container.querySelector('.mobile-nav-open')).toBeNull()
       expect(menuBtn).toHaveAttribute('aria-expanded', 'false')
+      expect(document.activeElement).toBe(menuBtn)
     })
     fireEvent.click(menuBtn)
     await waitFor(() => {
@@ -401,6 +406,60 @@ describe('Companies List', () => {
     await waitFor(() => {
       expect(container.querySelector('.mobile-nav-open')).toBeNull()
     })
+    window.location.hash = ''
+  })
+
+  // Mega hunt 2026-12-31 cycle 6: #nonexistent/#OFFICE2D left the
+  // URL naming a section not on screen; collapsed nav buttons had
+  // only a title, no aria-label.
+  it('normalises unknown/wrong-case hashes and labels collapsed nav', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-14', email: 'owner@example.com', is_active: true,
+          is_admin: true, created_at: '', updated_at: '',
+          default_company_id: 'company-14',
+          default_company: { id: 'company-14', name: 'HashNorm Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{
+          id: 'company-14', name: 'HashNorm Co', description: null,
+          status: 'active', created_at: '', updated_at: '', my_role: 'owner',
+        }]) }
+      }
+      if (/\/(projects|tasks|employees)(\?|$)/.test(String(url))) {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    window.location.hash = ''
+    const { container } = render(<App />)
+    await waitFor(() => {
+      expect(screen.getAllByText('HashNorm Co').length).toBeGreaterThan(0)
+    })
+    window.location.hash = '#nonexistent'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => {
+      expect(window.location.hash).not.toBe('#nonexistent')
+    })
+    window.location.hash = '#SETTINGS'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => {
+      expect(document.getElementById('settings-language')).toBeTruthy()
+      expect(window.location.hash).toBe('#settings')
+    })
+    const collapseBtn = container.querySelector('.sidebar-collapse-btn') as HTMLElement
+    fireEvent.click(collapseBtn)
+    await waitFor(() => {
+      expect(container.querySelector('.sidebar-collapsed')).toBeTruthy()
+    })
+    const navBtns = [...container.querySelectorAll('.nav_button')]
+    expect(navBtns.length).toBeGreaterThan(5)
+    for (const b of navBtns) expect(b.getAttribute('aria-label')?.trim()).toBeTruthy()
     window.location.hash = ''
   })
 
@@ -460,5 +519,38 @@ describe('Companies List', () => {
     expect(sectionDocumentTitle('tasks')).not.toBe('NEXUS AI')
     expect(sectionDocumentTitle('settings')).not.toBe(sectionDocumentTitle('tasks'))
     expect(sectionDocumentTitle('login')).toBe('NEXUS AI')
+  })
+})
+
+describe('App shortcuts behind panels (cycle hunt 2026-12-31 00:21)', () => {
+  afterEach(() => { cleanup(); mockFetch.mockReset(); document.querySelectorAll('.notif-panel,.language-dropdown').forEach(e => e.remove()) })
+  it('Alt+T does not navigate while notifications/language panel is open', async () => {
+    localStorageStore['access_token'] = 'mock-access-token'
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return { ok: true, json: async () => ({
+          id: 'user-21', email: 'owner@example.com', is_active: true, is_admin: true,
+          created_at: '', updated_at: '', default_company_id: 'company-21',
+          default_company: { id: 'company-21', name: 'Panel Co', my_role: 'owner' },
+          company_count: 1, has_company: true,
+          onboarding: { status: 'completed', should_show: false, path: 'done' },
+        }) }
+      }
+      if (String(url).endsWith('/companies')) {
+        return { ok: true, json: async () => ([{ id: 'company-21', name: 'Panel Co', description: null, status: 'active', created_at: '', updated_at: '', my_role: 'owner' }]) }
+      }
+      return { ok: true, json: async () => ({ items: [], count: 0, members: [], my_role: 'owner' }) }
+    })
+    window.location.hash = '#dashboard'
+    render(<App />)
+    await waitFor(() => expect(screen.getAllByText('Panel Co').length).toBeGreaterThan(0))
+    for (const cls of ['notif-panel', 'language-dropdown']) {
+      const panel = document.createElement('div'); panel.className = cls; document.body.appendChild(panel)
+      fireEvent.keyDown(window, { key: 't', altKey: true })
+      expect(window.location.hash).not.toBe('#tasks')
+      panel.remove()
+    }
+    fireEvent.keyDown(window, { key: 't', altKey: true })
+    await waitFor(() => expect(window.location.hash).toBe('#tasks'))
   })
 })

@@ -188,14 +188,27 @@ def test_task_patch_cannot_fake_status(client):
 
 def test_memory_expired_not_listed_and_employee_scope_shared(client):
     owner, admin, cid, emp = _setup(client)
-    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    # API rejects already-expired memories (cycle hunt 2026-12-30
+    # 23:33); seed expiry in the DB as time passing would.
     r = client.post(
         "/memory",
         json={"title": "Old fact", "content": "expired content here", "scope": "company",
-              "company_id": cid, "expires_at": past},
+              "company_id": cid},
         headers=_h(owner),
     )
     assert r.status_code == 201, r.text
+    import asyncio
+
+    from app import db
+    from app.models.memory import Memory
+
+    async def _expire():
+        async with db.async_session_factory() as session:
+            memory = await session.get(Memory, r.json()["id"])
+            memory.expires_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=1)
+            await session.commit()
+
+    asyncio.run(_expire())
     listed = client.get(f"/memory?company_id={cid}", headers=_h(owner)).json()
     assert all(m["title"] != "Old fact" for m in listed)
     # Employee-scope memory created by owner is visible to company admin

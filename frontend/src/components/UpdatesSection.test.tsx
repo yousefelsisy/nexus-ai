@@ -34,6 +34,15 @@ describe('UpdatesSection', () => {
       .toBeGreaterThanOrEqual(2)
   })
 
+  // Mega hunt cycle 7: busy-disabled export button dropped focus to BODY.
+  it('export backup returns focus to the export button', async () => {
+    render(<UpdatesSection />)
+    const btn = await screen.findByRole('button', { name: /تنزيل ملف النسخة الاحتياطية/ })
+    btn.focus()
+    fireEvent.click(btn)
+    await waitFor(() => expect(document.activeElement).toBe(btn))
+  })
+
   // Regression (sweep 2026-12-28 19:54): when the GitHub check fails
   // (offline / rate-limited) the backend returns checked:false with
   // update_available:false, and the page claimed "You are on the

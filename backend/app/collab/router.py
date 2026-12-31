@@ -9,6 +9,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
@@ -116,7 +117,10 @@ class InvitePublic(BaseModel):
 
 
 class JoinInviteRequest(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     code: str
 
@@ -129,7 +133,10 @@ class JoinInviteRequest(BaseModel):
 
 
 class MemberUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     role: str
 
@@ -404,20 +411,9 @@ async def join_by_invite(
         if not invite:
             raise NotFoundError("Invalid invite code")
 
-        # Validate invite
-        if invite.revoked:
-            raise HTTPException(status_code=410, detail="Invite has been revoked")
-
-        now = datetime.now(UTC)
-        # Handle naive vs aware datetime comparison
-        expires_at = invite.expires_at
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=UTC)
-        if expires_at < now:
-            raise HTTPException(status_code=410, detail="Invite has expired")
-
-        # Check if already a member (idempotent even if the invite
-        # has since been exhausted)
+        # Check if already a member first: joining is idempotent,
+        # so an existing member gets their membership back even if
+        # the invite has since been exhausted, revoked or expired.
         stmt = select(CompanyMembership).where(
             CompanyMembership.company_id == invite.company_id, CompanyMembership.user_id == user.id
         )
@@ -435,6 +431,16 @@ async def join_by_invite(
                 updated_at=existing.updated_at,
             )
 
+        # Validate invite (only non-members reach here)
+        if invite.revoked:
+            raise HTTPException(status_code=410, detail="Invite has been revoked")
+        now = datetime.now(UTC)
+        expires_at = invite.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if expires_at < now:
+            raise HTTPException(status_code=410, detail="Invite has expired")
+
         # Atomically claim one use: a read-then-increment race let
         # concurrent joins exceed max_uses.
         from sqlalchemy import update as _update
@@ -449,31 +455,87 @@ async def join_by_invite(
             .values(use_count=CompanyInvite.use_count + 1)
         )
         if claimed.rowcount != 1:
+            # Same user racing themselves with max_uses=1: the
+            # winner claimed the only use but may not have
+            # committed the membership yet, so the losers got 410
+            # instead of the idempotent membership (mega sweep
+            # 2026-12-31, cycle B: 1x200 + 7x410). Poll briefly
+            # for the winner's row before giving up.
+            import asyncio
+
+            invite_company_id = invite.company_id
+            for _ in range(20):
+                await session.rollback()
+                existing = (
+                    await session.execute(
+                        select(CompanyMembership).where(
+                            CompanyMembership.company_id == invite_company_id,
+                            CompanyMembership.user_id == user.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is not None:
+                    user_email = await get_user_email(session, user.id)
+                    return MemberPublic(
+                        id=existing.id,
+                        user_id=existing.user_id,
+                        email=user_email or "",
+                        role=existing.role,
+                        invited_by=existing.invited_by,
+                        created_at=existing.created_at,
+                        updated_at=existing.updated_at,
+                    )
+                await asyncio.sleep(0.05)
             raise HTTPException(status_code=410, detail="Invite has reached maximum uses")
+
+        # Capture before commit: a rollback expires the invite row.
+        invite_company_id = invite.company_id
+        invite_role = invite.role
 
         # Create membership
         membership = CompanyMembership(
-            company_id=invite.company_id,
+            company_id=invite_company_id,
             user_id=user.id,
-            role=invite.role,
+            role=invite_role,
             invited_by=invite.created_by,
         )
         session.add(membership)
 
-        # Audit log
-        await log_membership_event(
-            session,
-            invite.company_id,
-            user.id,
-            "member_joined",
-            target_user_id=user.id,
-            detail=f"Joined via invite as {invite.role}",
-        )
-        await session.commit()
-        await session.refresh(membership)
+        try:
+            # Audit log (its flush is where a concurrent duplicate
+            # membership actually raises, not the commit).
+            await log_membership_event(
+                session,
+                invite_company_id,
+                user.id,
+                "member_joined",
+                target_user_id=user.id,
+                detail=f"Joined via invite as {invite_role}",
+            )
+            await session.commit()
+        except IntegrityError:
+            # Same user joining concurrently: the winner created the
+            # membership, so the documented idempotent answer is the
+            # existing row, not a 409 conflict (cycle hunt
+            # 2026-12-31 00:21). The rollback also undoes this
+            # request's use_count claim.
+            await session.rollback()
+            existing = (
+                await session.execute(
+                    select(CompanyMembership).where(
+                        CompanyMembership.company_id == invite_company_id,
+                        CompanyMembership.user_id == user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                raise
+            membership = existing
+        else:
+            await session.refresh(membership)
 
         user_email = await get_user_email(session, user.id)
-        logger.info("member_joined", company_id=invite.company_id, user_id=user.id, role=invite.role)
+        logger.info("member_joined", company_id=invite_company_id, user_id=user.id, role=invite_role)
 
         return MemberPublic(
             id=membership.id,

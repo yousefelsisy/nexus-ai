@@ -15,7 +15,7 @@ from app.errors import (
     ValidationError,
 )
 from app.models.provider_connection import ProviderConnection, ProviderConnectionStatus
-from app.netenv import literal_ip
+from app.netenv import is_local_host
 from app.secret_store import delete_secret, retrieve_secret, store_secret
 from app.text_validation import clean_display_name, clean_secret_value
 
@@ -25,7 +25,10 @@ router = APIRouter(prefix="/providers", tags=["providers"])
 
 
 class ProviderCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     # Caps match the rest of the API (names 255, URLs 2000); these were
     # unbounded, so a 10k-char name/URL or 100k-char secret was stored.
@@ -52,7 +55,10 @@ class ProviderCreate(BaseModel):
 
 
 class ProviderUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     name: str | None = Field(default=None, max_length=255)
     base_url: str | None = Field(default=None, max_length=2000)
@@ -161,12 +167,13 @@ def validate_provider_url(url: str, user: User) -> str:
     if port is not None and not 1 <= port <= 65535:
         raise ValidationError("Base URL port must be between 1 and 65535")
     host = parsed.hostname.lower().rstrip(".")
-    is_local_name = host in ("localhost",) or host.endswith((".local", ".internal"))
-    # Literal IPs in any resolver-accepted form (2130706433, 0x7f000001,
-    # 0177.0.0.1, 127.1 all mean 127.0.0.1) count as private targets.
-    ip = literal_ip(host)
-    is_private_ip = ip is not None and not ip.is_global
-    if is_local_name or is_private_ip:
+    # Local names (localhost, *.localhost, *.local, *.internal) and
+    # literal IPs in any resolver-accepted form (2130706433,
+    # 0x7f000001, 0177.0.0.1, 127.1 all mean 127.0.0.1) count as
+    # private targets. Shared with netenv so the classification
+    # cannot drift (sub.localhost slipped through the copy here,
+    # cycle hunt 2026-12-30 23:54).
+    if is_local_host(host):
         if not getattr(user, "is_admin", False):
             raise ValidationError("Local/private provider URLs require the instance admin")
     elif parsed.scheme != "https":

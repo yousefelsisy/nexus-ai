@@ -1,4 +1,4 @@
-import { getAccessToken } from './auth'
+import { authFetch, getAccessToken } from './auth'
 import { t } from '../i18n'
 export interface MemberPublic {
   id: string
@@ -69,7 +69,7 @@ function getHeaders(): Record<string, string> {
 }
 
 export async function listMembers(companyId: string): Promise<MemberListResponse> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/members`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/members`, {
     headers: getHeaders(),
   })
 
@@ -82,7 +82,7 @@ export async function listMembers(companyId: string): Promise<MemberListResponse
 }
 
 export async function createInvite(companyId: string, data: InviteCreate): Promise<InviteCreateResponse> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/invites`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/invites`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(data),
@@ -97,7 +97,7 @@ export async function createInvite(companyId: string, data: InviteCreate): Promi
 }
 
 export async function listInvites(companyId: string): Promise<InvitePublic[]> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/invites`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/invites`, {
     headers: getHeaders(),
   })
 
@@ -110,7 +110,7 @@ export async function listInvites(companyId: string): Promise<InvitePublic[]> {
 }
 
 export async function revokeInvite(companyId: string, inviteId: string): Promise<InvitePublic> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/invites/${inviteId}`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/invites/${inviteId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -124,7 +124,7 @@ export async function revokeInvite(companyId: string, inviteId: string): Promise
 }
 
 export async function joinByInvite(code: string): Promise<MemberPublic> {
-  const response = await fetch(`${API_BASE}/companies/invites/join`, {
+  const response = await authFetch(`${API_BASE}/companies/invites/join`, {
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify({ code }),
@@ -139,7 +139,7 @@ export async function joinByInvite(code: string): Promise<MemberPublic> {
 }
 
 export async function updateMemberRole(companyId: string, userId: string, role: string): Promise<MemberPublic> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/members/${userId}`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/members/${userId}`, {
     method: 'PATCH',
     headers: getHeaders(),
     body: JSON.stringify({ role }),
@@ -154,7 +154,7 @@ export async function updateMemberRole(companyId: string, userId: string, role: 
 }
 
 export async function removeMember(companyId: string, userId: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/members/${userId}`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/members/${userId}`, {
     method: 'DELETE',
     headers: getHeaders(),
   })
@@ -166,7 +166,7 @@ export async function removeMember(companyId: string, userId: string): Promise<v
 }
 
 export async function leaveCompany(companyId: string): Promise<{ success: boolean; message: string }> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/leave`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/leave`, {
     method: 'POST',
     headers: getHeaders(),
   })
@@ -180,7 +180,7 @@ export async function leaveCompany(companyId: string): Promise<{ success: boolea
 }
 
 export async function listMembershipEvents(companyId: string, limit = 100, offset = 0): Promise<MembershipEventPublic[]> {
-  const response = await fetch(`${API_BASE}/companies/${companyId}/membership-events?limit=${limit}&offset=${offset}`, {
+  const response = await authFetch(`${API_BASE}/companies/${companyId}/membership-events?limit=${limit}&offset=${offset}`, {
     headers: getHeaders(),
   })
 

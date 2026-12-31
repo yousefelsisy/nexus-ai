@@ -1,6 +1,6 @@
 """Memory API endpoints with access control."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,9 +24,23 @@ logger = structlog.get_logger()
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
+def _reject_past_expiry(v: datetime | None) -> datetime | None:
+    # A past expiry (typo'd year) used to create a memory that was
+    # immediately invisible in every list/search — silent data loss
+    # (cycle hunt 2026-12-30 23:33, backend).
+    if v is not None:
+        aware = v if v.tzinfo is not None else v.replace(tzinfo=UTC)
+        if aware <= datetime.now(UTC):
+            raise ValueError("expires_at must be in the future")
+    return v
+
+
 
 class MemoryCreate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1, max_length=100_000)
@@ -36,6 +50,11 @@ class MemoryCreate(BaseModel):
     task_id: str | None = None
     pinned: bool = False
     expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _expires_in_future(cls, v: datetime | None) -> datetime | None:
+        return _reject_past_expiry(v)
     source: str = MemorySource.MANUAL.value
 
     @field_validator("title")
@@ -70,13 +89,21 @@ class MemoryCreate(BaseModel):
 
 
 class MemoryUpdate(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     title: str | None = Field(default=None, max_length=255)
     content: str | None = Field(default=None, max_length=100_000)
     pinned: bool | None = None
     archived: bool | None = None
     expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _expires_in_future(cls, v: datetime | None) -> datetime | None:
+        return _reject_past_expiry(v)
 
     @field_validator("title")
     @classmethod
@@ -111,7 +138,10 @@ class MemoryPublic(BaseModel):
 
 
 class MemorySearchRequest(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     q: str = Field(min_length=1, max_length=500)
     scope: str | None = None
@@ -128,7 +158,10 @@ class MemorySearchResponse(BaseModel):
 
 
 class RetentionRunRequest(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # extra="forbid": a mistyped field name must 422, not be
+    # silently ignored while a default takes its place
+    # (cycle hunt 2026-12-30 23:33, backend).
+    model_config = ConfigDict(protected_namespaces=(), extra="forbid")
 
     company_id: str | None = None
     policy: str = "archive"  # "archive" or "delete"

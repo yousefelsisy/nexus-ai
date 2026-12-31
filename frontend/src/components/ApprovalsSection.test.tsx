@@ -59,3 +59,19 @@ describe('ApprovalsSection keyboard', () => {
     expect(await screen.findByText(/لا توجد طلبات موافقة/)).toBeTruthy()
   })
 })
+
+describe('ApprovalsSection focus after decision (cycle 2026-12-30 23:33)', () => {
+  it('lands focus on the heading when the last request is decided', async () => {
+    mockList.mockResolvedValueOnce(pending)
+    render(<ApprovalsSection companyId="c1" />)
+    const approve = await screen.findByRole('button', { name: 'موافقة وتشغيل' })
+    mockList.mockResolvedValueOnce([])
+    approve.focus()
+    fireEvent.click(approve)
+    await screen.findByText(/لا توجد طلبات موافقة/)
+    // requestAnimationFrame in act()
+    await new Promise(r => requestAnimationFrame(r))
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.tagName).toBe('H2')
+  })
+})
