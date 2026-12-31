@@ -1,0 +1,78 @@
+name: Temp publish v0.11.8
+
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check or publish
+        required: true
+        type: choice
+        default: check
+        options:
+          - check
+          - publish
+      url:
+        description: Package URL
+        required: true
+        type: string
+        default: https://muse.ai/files/1464093793458536/1551858283423020/s5djv6r611oeu9s6fz6j5p22/nexus-ai-v0.11.8-source.zip
+      sha256:
+        description: Expected SHA256
+        required: true
+        type: string
+        default: 55695ef0ff91ed692854c4052bb5417c82ca1c1b415614a3164ea356d9d30a25
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, verify, sync
+        env:
+          MODE: ${{ inputs.mode }}
+          PKG_URL: ${{ inputs.url }}
+          PKG_SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fL "$PKG_URL" -o /tmp/pkg.zip
+          ls -l /tmp/pkg.zip
+          echo "$PKG_SHA  /tmp/pkg.zip" | sha256sum -c -
+          mkdir -p /tmp/pkg
+          unzip -q /tmp/pkg.zip -d /tmp/pkg
+          SRC=/tmp/pkg
+          entries=$(find /tmp/pkg -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$entries" -eq 1 ]; then
+            only=$(find /tmp/pkg -mindepth 1 -maxdepth 1)
+            if [ -d "$only" ]; then SRC="$only"; fi
+          fi
+          echo "SRC=$SRC"
+          count=$(find "$SRC" -type f | wc -l)
+          echo "file_count=$count"
+          test "$count" -eq 521
+          if [ -e "$SRC/tools" ]; then echo "ERROR tools/ present"; exit 1; fi
+          rsync -a --delete --exclude='/.git/' --exclude='/.github/workflows/temp-publish.yml' "$SRC"/ ./
+          if [ -e tools ]; then echo "ERROR tools/ after sync"; exit 1; fi
+          git add -A
+          echo "=== name-status ==="
+          git diff --cached --name-status
+          echo "=== diff stat ==="
+          git diff --cached --stat
+          deletions=$(git diff --cached --name-only --diff-filter=D | wc -l)
+          additions=$(git diff --cached --name-only --diff-filter=A | wc -l)
+          modifications=$(git diff --cached --name-only --diff-filter=M | wc -l)
+          echo "deletions=$deletions additions=$additions modifications=$modifications"
+          {
+            echo "mode=$MODE file_count=$count deletions=$deletions additions=$additions modifications=$modifications"
+            echo '```'
+            git diff --cached --name-status
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$deletions" -ne 0 ]; then echo "ERROR deletions present, stopping"; exit 1; fi
+          if [ "$MODE" = "check" ]; then echo "CHECK OK - no commit"; exit 0; fi
+          git config user.name "yousefelsisy"
+          git config user.email "yousefelsisy@users.noreply.github.com"
+          git commit -m "Release v0.11.8"
+          git push origin HEAD:main
